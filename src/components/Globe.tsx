@@ -44,6 +44,7 @@ import { Button } from "@/components/ui/button"
  * 量不出来（老浏览器 / 没有 canvas）返回 null，调用方退回估法。
  */
 const LABEL_FONT = '9.35px ui-monospace, SFMono-Regular, "IBM Plex Mono", monospace'
+const LABEL_OFFSET = 3
 let labelCtx: CanvasRenderingContext2D | null | undefined
 const MAP_MODE_KEY = "jikasei:map_mode"
 const MAP_SPIN_KEY = "jikasei:map_spin"
@@ -182,6 +183,7 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
   const mapClipId = useId()
   const flowClipId = useId()
   const flowMaskId = useId()
+  const flowLabelMaskId = useId()
   const beaconGlowId = useId()
   const choiceId = useId()
   const regionListId = useId()
@@ -449,8 +451,8 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
   // 圆心附近 ±18 的机器（正在转到中缝上的那几台）如果每帧重新判左右，标签会在两摞之间
   // 来回跳。读它是幂等的：同一帧算多少次结果都一样，只是把"上一帧选的那一侧"记下来。
   // eslint-disable-next-line react/refs -- 跨帧记忆，见上
-  const placed = mode === "3d" ? layoutLabels(cam, points, sides.current, labelMax, frame.cx, measured)
-    : flatPoints.filter((point) => point.visible)
+  const globePlaced = mode === "3d" ? layoutLabels(cam, points, sides.current, labelMax, frame.cx, measured) : []
+  const placed = mode === "3d" ? globePlaced : flatPoints.filter((point) => point.visible)
   const globeCenter = mode === "3d" && flowPoint ? globeFlowPoint(cam, flowPoint.ll) : null
   const flatFlowCenter = flowPoint && flatPoints.find((point) => point.key === flowPoint.key)
   const flowCenter = globeCenter
@@ -460,6 +462,8 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
   const flowPaths = mode === "3d" ? globeFlowPaths(globeFlows, cam)
     : flowNode && flatFlowCenter ? mapFlowPaths(flatPoints, flatFlowCenter, flowNode.online, markerScale, flat) : []
   const flowBounds = mode === "2d" && flowPaths.length ? flowMapBounds(flat) : null
+  const flowLabels = flowPaths.length > 0 ? globePlaced.flatMap((point) => point.labels) : []
+  const flowLabelGap = 4 * pixelScale
   // 不同城市的信标仍保留真实位置；重叠点击区按最近中心分开，不再被上层的针盖住。
   const hitAreas = mapHitAreas(placed, 9 * markerScale)
   const aim = region ? rows.find((row) => row.region.key === region)?.aim : undefined
@@ -497,6 +501,18 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
               {flowBounds && <clipPath id={flowClipId}>
                 <rect x={flowBounds.x} y={flowBounds.y} width={flowBounds.w} height={flowBounds.h} />
               </clipPath>}
+              {flowLabels.length > 0 && (
+                <mask id={flowLabelMaskId} data-map-flow-label-mask maskUnits="userSpaceOnUse"
+                  x={-canvas.pad} y={0} width={frame.w + canvas.pad * 2} height={frame.h}>
+                  <rect x={-canvas.pad} y={0} width={frame.w + canvas.pad * 2} height={frame.h} fill="white" />
+                  {/* 用当前帧的字宽给线和光点让出空白，也保留标签引线。 */}
+                  {flowLabels.map((label) => {
+                    const x = label.lx + (label.end ? -LABEL_OFFSET - label.width : LABEL_OFFSET)
+                    return <rect key={label.key} x={x - 1.5 - flowLabelGap} y={label.ly - 8 - flowLabelGap}
+                      width={label.width + 3 + 2 * flowLabelGap} height={15 + 2 * flowLabelGap} rx={flowLabelGap / 2} fill="black" />
+                  })}
+                </mask>
+              )}
               {(["online", "offline"] as const).map((state) => (
                 <radialGradient key={state} id={`${beaconGlowId}-${state}`}>
                   <stop offset="0%" stopColor={`var(--globe-pin-${state})`} stopOpacity="0.55" />
@@ -523,7 +539,8 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
             {mode === "3d" && <circle className="globe-disk" cx={frame.cx} cy={frame.cy} r={frame.r} />}
             </g>
             {flowPaths.length > 0 && (
-              <g aria-hidden="true" clipPath={flowBounds ? `url(#${flowClipId})` : undefined}>
+              <g aria-hidden="true" clipPath={flowBounds ? `url(#${flowClipId})` : undefined}
+                mask={flowLabels.length > 0 ? `url(#${flowLabelMaskId})` : undefined}>
                 {flowPaths.map((path, index) => (
                   <g key={path.key} className="globe-flow-route" data-map-flow-route={path.key} data-active={path.active}>
                     {path.front !== undefined && <defs>
@@ -543,7 +560,7 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
             )}
             <g clipPath={mode === "2d" ? `url(#${mapClipId})` : undefined}>
               {flowCenter && (
-                <circle className="globe-flow-center" data-map-flow-center data-back={flowCenterBack} cx={flowCenter.px} cy={flowCenter.py} r={8.7 * markerScale} aria-hidden="true" />
+                <circle className="globe-flow-center" data-map-flow-center={flowNode?.id} data-back={flowCenterBack} cx={flowCenter.px} cy={flowCenter.py} r={8.7 * markerScale} aria-hidden="true" />
               )}
               {marker && (
               <g className="globe-selected" aria-hidden="true">
@@ -728,7 +745,7 @@ function Pin({ p, hitArea, members, markerScale, glowId, active, tooltipOpen, ch
           : <circle className="globe-pin-highlight" cx={-0.768} cy={-0.864} r={0.384} />}
         </g>
       </g>
-      {labels.map((label) => <text key={label.key} className="globe-label" aria-hidden="true" data-label-node={label.id} data-pin-key={p.key} x={label.lx + (label.end ? -3 : 3)} y={label.ly + 3} textAnchor={label.end ? "end" : "start"}>
+      {labels.map((label) => <text key={label.key} className="globe-label" aria-hidden="true" data-label-node={label.id} data-pin-key={p.key} x={label.lx + (label.end ? -LABEL_OFFSET : LABEL_OFFSET)} y={label.ly + LABEL_OFFSET} textAnchor={label.end ? "end" : "start"}>
         {label.label}
       </text>)}
       <Tooltip.Trigger asChild>

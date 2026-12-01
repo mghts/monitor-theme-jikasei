@@ -14,6 +14,7 @@
 // 再设 MAP_INTERACTION_TOUCH_ONLY=1 可仅复验 320px/2D/亮的触屏选择完整前置步骤。
 // 临时 Chrome profile、截图与 report.json 全部保留；验收退出只终止本脚本创建的进程。
 import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -114,6 +115,7 @@ const diagnostics = []
 const exceptions = []
 let base = 'http://127.0.0.1'
 let flowCenterId
+let flowMode, hubNodeId, streamHubNodeId, flowSocket
 let locationSettings = {}
 let gruvboxOn = false
 let chrome, chromeError, ws
@@ -128,8 +130,8 @@ const server = createServer((req, res) => {
   if (url.pathname.startsWith('/api/')) {
     requests.push({ path: url.pathname + url.search, at: Date.now(), dist: servingDist })
     const body = url.pathname === '/api/me' ? { authed: false, github: false, public_page: true, site_name: '地图控件验收', history_days: 30 }
-      : url.pathname === '/api/nodes' ? { nodes }
-        : url.pathname.endsWith('/config') ? { globeOn: true, cardStyle: 'detailed', listTop: 'groups', themeMode: 'system', mapFlowCenterId: flowCenterId, gruvboxOn, ...locationSettings }
+      : url.pathname === '/api/nodes' ? { nodes, hub_node_id: hubNodeId }
+        : url.pathname.endsWith('/config') ? { globeOn: true, cardStyle: 'detailed', listTop: 'groups', themeMode: 'system', mapFlowMode: flowMode, mapFlowCenterId: flowCenterId, gruvboxOn, ...locationSettings }
           : url.pathname === '/api/version' ? { version: '1.4.0' }
             : { metrics: [], ping: [], probes: {}, loss: {}, step: 60 }
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
@@ -140,7 +142,22 @@ const server = createServer((req, res) => {
   res.writeHead(200, { 'Content-Type': TYPES[extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store' })
   res.end(readFileSync(file))
 })
-server.on('upgrade', (_req, socket) => { socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n') })
+server.on('upgrade', (req, socket) => {
+  if (req.url !== '/api/ws' || streamHubNodeId === undefined) {
+    socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n')
+    return
+  }
+  flowSocket = socket
+  const accept = createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64')
+  socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n')
+  // The seven-node migration fixture fits the 16-bit WebSocket text frame.
+  const payload = Buffer.from(JSON.stringify({ nodes, hub_node_id: streamHubNodeId }))
+  const header = Buffer.from([0x81, 126, 0, 0])
+  header.writeUInt16BE(payload.length, 2)
+  socket.write(Buffer.concat([header, payload]))
+  socket.on('error', () => socket.destroy())
+  socket.on('data', (frame) => { if ((frame[0] & 0x0f) === 8) socket.destroy() })
+})
 
 function send(method, params = {}) {
   return new Promise((resolveCall, reject) => {
@@ -1355,6 +1372,32 @@ async function flowChecks() {
   await evaluate(() => [...document.querySelectorAll('.group-tab')].find((button) => button.firstChild?.textContent.trim() === '亚太')?.click())
   await waitFor(() => !document.querySelector('[data-map-flow-center]'))
   check('当前分组不含中心时不画线路', (await snapshot()).routes.length === 0 && (await snapshot()).center === null)
+
+  flowMode = 'auto'
+  hubNodeId = null
+  streamHubNodeId = 202
+  await navigate()
+  await waitFor(() => document.querySelector('[data-map-flow-center]')?.dataset.mapFlowCenter === '202')
+  await evaluate(() => { window.mapMigrationPage = true })
+  check('自动使用 WebSocket 里的中心节点', await evaluate(() => document.querySelector('[data-map-flow-center]')?.dataset.mapFlowCenter === '202'))
+  streamHubNodeId = undefined
+  flowSocket.destroy()
+  await waitFor(() => !document.querySelector('[data-map-flow-center]'))
+  check('迁移未确认期间清除旧中心和线路', (await snapshot()).routes.length === 0)
+  hubNodeId = 205
+  await waitFor(() => document.querySelector('[data-map-flow-center]')?.dataset.mapFlowCenter === '205')
+  check('REST 降级时不刷新页面即切到新中心，旧中心仍在线', await evaluate(() => window.mapMigrationPage === true
+    && !!document.querySelector('[data-map-flow-center="205"]') && document.querySelector('.hit[data-node="201"]')?.dataset.online === '1'))
+  hubNodeId = undefined
+  await navigate()
+  check('旧 Hub 缺少中心字段时自动模式不回退到旧手动 ID', (await snapshot()).center === null)
+  flowMode = 'off'
+  hubNodeId = 205
+  await navigate()
+  check('关闭模式忽略自动中心和手动 ID', (await snapshot()).center === null)
+  hubNodeId = undefined
+  flowMode = undefined
+
   nodes = nodes.map((node) => node.id === 202 ? { ...node, online: false } : node)
   await navigate()
   const offline = await snapshot()
@@ -1389,6 +1432,52 @@ async function flowChecks() {
       await screenshot(`flow-andalusia-${selectedMode}-${width}`)
     }
   }
+
+  // These points put a raised arc through the right label at the initial
+  // longitude. Check real SVG text bounds as the projection changes.
+  nodes = [
+    makeNode(81, 'Center', 'JP', ''), makeNode(82, 'Source', 'AU', ''),
+    makeNode(83, 'Label carries text', 'NZ', ''), makeNode(84, 'Left region', 'SG', ''),
+  ]
+  locationSettings = { mapNodeLocations: '81|JP|Center|166|50\n82|AU|Source|166|-50\n83|NZ|Label carries text|152|2\n84|SG|Left region|40|0' }
+  flowCenterId = '81'
+  const protectedLabels = () => evaluate(() => {
+    const svg = document.querySelector('svg[data-map-canvas]')
+    const mask = svg.querySelector('[data-map-flow-label-mask]')
+    if (!mask) return null
+    const labels = [...svg.querySelectorAll('.globe-label')].map((label) => label.getBBox())
+    const shields = [...mask.querySelectorAll('rect[fill="black"]')].map((rect) => rect.getBBox())
+    const group = svg.querySelector('.globe-flow-route')?.parentElement
+    const paths = [...group.querySelectorAll('.globe-flow-track')].filter((path) => path.getTotalLength() > 0)
+    const crossings = paths.flatMap((path) => {
+      const length = path.getTotalLength()
+      return Array.from({ length: Math.ceil(length) }, (_, index) => path.getPointAtLength(index))
+    }).filter((p) => labels.some((box) => p.x >= box.x && p.x <= box.x + box.width && p.y >= box.y && p.y <= box.y + box.height)).length
+    const gap = Math.min(...labels.map((box, index) => {
+      const shield = shields[index]
+      return !shield ? 0 : Math.min(box.x - shield.x, box.y - shield.y,
+        shield.x + shield.width - box.x - box.width, shield.y + shield.height - box.y - box.height)
+    })) * svg.getScreenCTM().a
+    return { count: labels.length, shields: shields.length, groupMask: group.getAttribute('mask') === `url(#${mask.id})`,
+      gap, crossings, longitude: Number(svg.dataset.cameraLongitude), positions: shields.map(({ x, y }) => [x, y]) }
+  })
+  for (const width of [1440, 320]) {
+    await viewport(width, width === 320 ? 844 : 1000)
+    await preferences('3d', '0')
+    await waitFor(() => !!document.querySelector('[data-map-flow-label-mask]'))
+    const initial = await protectedLabels()
+    check(`3D/${width}：实际穿过文字的流向线由同一遮罩让开`, initial.crossings > 0 && initial.groupMask
+      && initial.count === initial.shields && initial.gap > 2.5, JSON.stringify(initial))
+    await screenshot(`flow-3d-label-clearance-${width}`)
+    if (width === 1440) {
+      await mouseDrag(31, 0)
+      const rotated = await protectedLabels()
+      check('3D 转动时遮罩跟随标签并留有间距', rotated.longitude !== initial.longitude
+        && JSON.stringify(rotated.positions) !== JSON.stringify(initial.positions) && rotated.groupMask && rotated.count === rotated.shields
+        && rotated.gap > 2.5, JSON.stringify(rotated))
+    }
+  }
+  locationSettings = {}
   flowCenterId = undefined
   nodes = ordinaryNodes
   await preferences(null, null)
@@ -2108,6 +2197,7 @@ try {
   pending.clear()
   ws?.close()
   chrome?.kill('SIGTERM')
+  flowSocket?.destroy()
   server.closeAllConnections()
   await new Promise((resolveClose) => server.close(resolveClose))
 }

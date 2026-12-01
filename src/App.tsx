@@ -238,7 +238,9 @@ export default function App() {
   const farmUrl = useLocalFarm()
   const [me, setMe] = useState<Me | null>(null)
   const [meError, setMeError] = useState("")
-  const { nodes, error, closed } = useNodes()
+  const { nodes, hubNodeId, error, closed } = useNodes()
+  const flowCenterId = config.mapFlowMode === "auto" ? hubNodeId
+    : config.mapFlowMode === "manual" ? Number(config.mapFlowCenterId) || null : null
   const locations = useMemo(() => ({
     confirmed: confirmedLocations(config.mapNodeLocations),
     confirmedOnly: !configReady || config.mapConfirmedOnly,
@@ -557,7 +559,7 @@ export default function App() {
             {hasSummary(config.listTop) && <SummaryCards nodes={found.shown} finance={finance} searching={found.active} billingRates={billingRates} />}
             {/* 节点地球：概览卡片之下、列表之上（上游就是这个次序）。 */}
             {globeOn && (
-              <Globe nodes={view.shown} locations={locations} flowCenterId={Number(config.mapFlowCenterId) || null} region={regions.current} regionGroup={regions.group} onRegion={(key, group) => { setRegion(key); setRegionGroup(group) }} onOpen={go} onWarm={warmDetail} />
+              <Globe nodes={view.shown} locations={locations} flowCenterId={flowCenterId} region={regions.current} regionGroup={regions.group} onRegion={(key, group) => { setRegion(key); setRegionGroup(group) }} onOpen={go} onWarm={warmDetail} />
             )}
             {found.active && found.shown.length === 0 ? (
               <p className="text-sm text-muted-foreground" role="status">没有匹配「{found.query.trim()}」的节点</p>

@@ -81,6 +81,10 @@ const sorted = (o: unknown) => JSON.stringify(Object.fromEntries(Object.entries(
 eq(sorted(normalizeConfig(null)), sorted(DEFAULTS), "什么都没存 → 全默认")
 eq(sorted(normalizeConfig({})), sorted(DEFAULTS), "空对象 → 全默认")
 eq(DEFAULTS.mapFlowCenterId, "", "旧配置默认不画地图流向")
+eq(normalizeConfig({ mapFlowCenterId: "42" }).mapFlowMode, "manual", "旧站保留手动中心")
+eq(normalizeConfig({ mapFlowMode: "auto", mapFlowCenterId: "42" }).mapFlowMode, "auto", "自动模式优先于旧手动 ID")
+eq(normalizeConfig({ mapFlowMode: "off", mapFlowCenterId: "42" }).mapFlowMode, "off", "关闭模式忽略旧手动 ID")
+eq(normalizeConfig({ mapFlowMode: "invalid" }).mapFlowMode, "manual", "无效模式回到默认")
 eq(normalizeConfig({ mapFlowCenterId: " 0042 " }).mapFlowCenterId, "42", "中心节点按整数 ID 匹配")
 for (const value of [0, 42, null, "", "-1", "0", "1.5", "1e2", "9007199254740992", "Frankfurt"]) {
   eq(normalizeConfig({ mapFlowCenterId: value }).mapFlowCenterId, "", "无效中心节点 ID 关闭流向")
@@ -144,12 +148,13 @@ eq(normalizeConfig({ cardStyle: "detail", showSummary: true }).latencyStyle, "br
 //   1.35.0 新增可选「Gruvbox 配色」→ **9 个**。
 //   1.36.0 地图流向由站长指定中心节点 → **10 个**，仍使用现有分组。
 //   1.45.0 新增地点更正与确认模式 → **12 个**，地图设置独立成节。
+//   1.47.0 增加自动、手动和关闭流向的下拉菜单 → **13 个**。
 //   后续增加仍需有对应用户需求，避免后台配置无关扩张。
 const manifest = JSON.parse(readFileSync(new URL("../../theme.json", import.meta.url), "utf8"))
 const fields = manifest.config.filter((f: { type: string }) => f.type !== "title")
-eq(fields.length, 12, "12 个设置项（含节点地点更正和确认模式）")
-eq(manifest.config.slice(0, 6).map((f: { key?: string; label: string }) => f.key ?? f.label),
-  ["地图", "globeOn", "mapFlowCenterId", "mapNodeLocations", "mapConfirmedOnly", "列表与卡片"],
+eq(fields.length, 13, "13 个设置项（含地图流向模式）")
+eq(manifest.config.slice(0, 7).map((f: { key?: string; label: string }) => f.key ?? f.label),
+  ["地图", "globeOn", "mapFlowMode", "mapFlowCenterId", "mapNodeLocations", "mapConfirmedOnly", "列表与卡片"],
   "地图配置独立成节")
 eq(normalizeConfig({ mapNodeLocations: "40|US|North Bergen|-74.01208|40.80427", mapConfirmedOnly: true }).mapConfirmedOnly, true,
   "确认模式保留站长显式设置")
@@ -158,6 +163,8 @@ eq(normalizeConfig({ mapNodeLocations: [], mapConfirmedOnly: "true" }).mapNodeLo
 const keys = fields.map((f: { key: string }) => f.key).sort()
 eq(keys, Object.keys(DEFAULTS).sort(), "theme.json 的字段与 DEFAULTS 的键一致")
 const flowField = fields.find((f: { key: string }) => f.key === "mapFlowCenterId")
+const flowModeField = fields.find((f: { key: string }) => f.key === "mapFlowMode")
+eq(flowModeField?.options?.map((option: { value: string }) => option.value), ["auto", "manual", "off"], "地图流向有三种模式")
 eq(flowField?.type, "text", "中心节点 ID 由后台文本字段配置")
 eq(flowField?.default, DEFAULTS.mapFlowCenterId, "旧站不启用流向示意")
 const gruvboxField = fields.find((f: { key: string }) => f.key === "gruvboxOn")

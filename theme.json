@@ -2,7 +2,7 @@
   "name": "Monitor M",
   "short": "jikasei",
   "description": "Monitor 第三方主题，提供节点地图、五种列表布局、资源与延迟图表、月度预算和到期提醒。",
-  "version": "1.46.1",
+  "version": "1.47.0",
   "author": "mghts · 原作 akanotanin",
   "url": "https://github.com/mghts/monitor-theme-jikasei",
   "config": [
@@ -18,11 +18,23 @@
       "help": "关闭后隐藏地图、地区列表和顶栏开关。"
     },
     {
+      "type": "select",
+      "key": "mapFlowMode",
+      "label": "地图流向",
+      "default": "manual",
+      "options": [
+        { "value": "auto", "label": "自动跟随 Hub" },
+        { "value": "manual", "label": "手动指定节点" },
+        { "value": "off", "label": "关闭" }
+      ],
+      "help": "自动模式需要 Hub 提供识别结果，确定中心后连线随之更新。"
+    },
+    {
       "type": "text",
       "key": "mapFlowCenterId",
       "label": "地图流向中心节点 ID",
       "default": "",
-      "help": "填节点详情地址 /node/ 后的数字。留空关闭连线。连线仅作示意。"
+      "help": "仅在手动模式使用。填节点详情地址 /node/ 后的数字，留空关闭连线。"
     },
     {
       "type": "text",

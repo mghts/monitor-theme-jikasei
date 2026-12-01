@@ -39,7 +39,9 @@ export type ThemeConfig = {
    * （与 `cardStyle` 同一套口径：站点级设置存 hub、访客偏好才落本地）。
    */
   globeOn: boolean
-  /** 流向示意的中心节点 ID；空串关闭。 */
+  /** 自动读取 Hub 确认的节点，或使用手动 ID，或关闭连线。 */
+  mapFlowMode: "auto" | "manual" | "off"
+  /** 手动模式的中心节点 ID；空串关闭连线。 */
   mapFlowCenterId: string
   /** 管理员确认的地点，每行 节点ID|国家码|地点名称|经度|纬度。 */
   mapNodeLocations: string
@@ -133,6 +135,7 @@ export const DEFAULTS: ThemeConfig = {
   // 地球默认显示：它本来就是这块页面的招牌，站长要更安静的版面可以在后台关掉；
   // 关掉是**整块关**（地球不渲染、顶栏那枚开关也一起不出现），不是「访客还能自己开回来」的默认档。
   globeOn: true,
+  mapFlowMode: "manual",
   mapFlowCenterId: "",
   mapNodeLocations: "",
   mapConfirmedOnly: false,
@@ -253,6 +256,7 @@ export function normalizeConfig(saved: unknown): ThemeConfig {
       : DEFAULTS.remarkPlacement,
     // 开关：只认真布尔。老站点配置里没有这个键（→ 默认显示）；写成 "false" 这种字符串不算数。
     globeOn: typeof s.globeOn === "boolean" ? s.globeOn : DEFAULTS.globeOn,
+    mapFlowMode: s.mapFlowMode === "auto" || s.mapFlowMode === "off" ? s.mapFlowMode : DEFAULTS.mapFlowMode,
     mapFlowCenterId: Number.isSafeInteger(flowCenterId) && flowCenterId > 0 ? String(flowCenterId) : DEFAULTS.mapFlowCenterId,
     mapNodeLocations: typeof s.mapNodeLocations === "string" ? s.mapNodeLocations : DEFAULTS.mapNodeLocations,
     mapConfirmedOnly: typeof s.mapConfirmedOnly === "boolean" ? s.mapConfirmedOnly : DEFAULTS.mapConfirmedOnly,

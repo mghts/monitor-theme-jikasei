@@ -194,7 +194,7 @@ export function safeNodes(nodes: unknown): Node[] {
  * back to polling if it cannot be established.
  */
 export function useNodes() {
-  const [nodes, setNodes] = useState<Node[] | null>(null)
+  const [snapshot, setSnapshot] = useState<{ nodes: Node[]; hubNodeId: number | null } | null>(null)
   const [error, setError] = useState<string | null>(null)
   // Set when the hub answers 401: the status page has been closed to anonymous
   // callers since this tab loaded. The hub also ends the stream, so this surfaces
@@ -205,18 +205,23 @@ export function useNodes() {
   useEffect(() => {
     const url = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/ws`
     const readNodes = (data: unknown) => {
-      if (!data || typeof data !== "object" || !Array.isArray((data as { nodes?: unknown }).nodes)) {
+      const frame = data as { nodes?: unknown; hub_node_id?: unknown } | null
+      if (!frame || !Array.isArray(frame.nodes)) {
         throw new Error("节点数据格式错误")
       }
-      return safeNodes((data as { nodes: unknown[] }).nodes)
+      const id = frame.hub_node_id
+      return {
+        nodes: safeNodes(frame.nodes),
+        hubNodeId: typeof id === "number" && Number.isSafeInteger(id) && id > 0 ? id : null,
+      }
     }
     return startNodeTransport({
       fetchNodes: (signal) => api<unknown>("/nodes", { signal }).then(readNodes),
       openSocket: () => new WebSocket(url),
       parseMessage: (data) => readNodes(JSON.parse(data)),
-      receive: (safe) => {
-        sample(safe)
-        setNodes(safe)
+      receive: (frame) => {
+        sample(frame.nodes)
+        setSnapshot(frame)
         setError(null)
         setClosed(false)
       },
@@ -227,5 +232,5 @@ export function useNodes() {
     })
   }, [])
 
-  return { nodes, error, closed }
+  return { nodes: snapshot?.nodes ?? null, hubNodeId: snapshot?.hubNodeId ?? null, error, closed }
 }

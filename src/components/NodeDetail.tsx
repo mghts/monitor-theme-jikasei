@@ -414,9 +414,11 @@ export function NodeDetail({ node, embedded = false, onOpenDetail, historyDays, 
         <Fact label="内存 / 硬盘" value={`${bytes(node.mem_total)} / ${bytes(node.disk_total)}`} />
         <Fact
           label="架构"
-          value={[node.arch, machineType(node.virt), m ? `${m.procs} 进程` : ""]
-            .filter(Boolean)
-            .join(" · ")}
+          value={[
+            node.arch,
+            machineType(node.virt),
+            m ? `${m.procs} ${m.procs === 1 ? "process" : "processes"}` : "",
+          ].filter(Boolean).join(" · ")}
         />
         <Fact label="今日流量" value={`↓ ${bytes(node.day_rx)} · ↑ ${bytes(node.day_tx)}`} />
         {/* 最后一格是「在线时间」：取代原先标题行上那枚状态徽章。它顶掉的是「续费」

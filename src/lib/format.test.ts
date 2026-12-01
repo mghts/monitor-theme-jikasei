@@ -16,7 +16,7 @@ function eq(got: unknown, want: unknown, what: string) {
   }
 }
 
-eq(machineType("physical"), "物理机", "显示识别到的物理机")
+eq(machineType("physical"), "Bare Metal", "显示识别到的物理机")
 eq(machineType("unknown"), "机型未知", "显示未识别的机型")
 eq(machineType("none"), "", "旧采集结果不显示机型")
 eq(machineType(""), "", "兼容缺少机型的旧 Agent")

@@ -203,7 +203,7 @@ export function clockFor(hours: number): (ms: number) => string {
 export function machineType(virt: string): string {
   switch (virt) {
     case "none": return ""
-    case "physical": return "物理机"
+    case "physical": return "Bare Metal"
     case "unknown": return "机型未知"
     default: return virt
   }

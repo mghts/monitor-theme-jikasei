@@ -161,8 +161,6 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
   const pageGroups = [...new Set(pageRows.map((row) => row.group))].map((group) => ({ group, rows: pageRows.filter((row) => row.group === group) }))
   // 窄屏预留最高一页的高度与 4px 行内绘制/焦点余量，末页不跳动且不裁切。
   const regionListHeight = Math.max(32, ...pagination.heights) + 4
-  // 「全部节点」的悬停说明列出无法定位的节点台数。
-  const unplaced = nodes.length - rows.reduce((sum, row) => sum + row.count, 0)
 
   // 初始视角与上游一致：东经 80°、北纬 30°（亚洲那一面，机器最密的地方）。
   const [view, setView] = useState({ lon: 80, lat: 30 })
@@ -596,7 +594,7 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
             <div className="globe-node-heading">
               <div>
                 <Dialog.Title>选择节点</Dialog.Title>
-                <Dialog.Description>{choicePoint?.region.label} · {choiceMembers.length} 台节点，选择要查看的详情</Dialog.Description>
+                <Dialog.Description>{choicePoint?.region.label} · {choiceMembers.length} 台节点</Dialog.Description>
               </div>
               <Dialog.Close asChild><Button variant="ghost" size="icon-sm" aria-label="关闭节点选择" data-map-node-close><X /></Button></Dialog.Close>
             </div>
@@ -633,7 +631,7 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
               className="globe-reg globe-reg-all"
               aria-pressed={!region}
               onClick={() => pick(null)}
-              title={unplaced > 0 ? `共 ${nodes.length} 台，其中 ${unplaced} 台认不出国家（不上地球与地区列表）` : `共 ${nodes.length} 台`}
+              title={`共 ${nodes.length} 台`}
             >
               <span>全部节点</span>
               <b>{nodes.length}</b>

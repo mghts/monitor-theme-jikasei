@@ -198,8 +198,8 @@ const PROBE = `(() => {
 const inspect = () => js(PROBE)
 const chartOf = (charts, prefix) => charts.find((chart) => chart.title.startsWith(prefix))
 async function pageState() {
-  return js(`(() => ({missing:[...document.querySelectorAll('p')].find((p)=>p.textContent.startsWith('当前 Hub 或这段历史未提供'))?.textContent.trim()??null,
-    means:[...document.querySelectorAll('p')].find((p)=>p.textContent.includes('为采样区间均值'))?.textContent.trim()??null,
+  return js(`(() => ({missing:[...document.querySelectorAll('p')].find((p)=>p.textContent.startsWith('缺少历史数据'))?.textContent.trim()??null,
+    means:[...document.querySelectorAll('p')].find((p)=>p.textContent.includes('区间均值'))?.textContent.trim()??null,
     empty:document.body.textContent.includes('这段时间没有历史数据'),width:innerWidth,scrollWidth:document.documentElement.scrollWidth,
     dark:document.documentElement.classList.contains('dark')}))()`)
 }
@@ -270,7 +270,7 @@ function verifySeries(name, charts, fields) {
   }
 }
 function verifyMissing(name,state,names) {
-  const actual=state.missing?.match(/未提供 (.+) 数据/)?.[1]?.split('、')||[]
+  const actual=state.missing?.match(/^缺少历史数据（(.+)）$/)?.[1]?.split('、')||[]
   check(`${name}: 缺字段说明准确，不伪造零`, JSON.stringify(actual)===JSON.stringify(names),state.missing||'无缺字段说明')
 }
 
@@ -294,7 +294,7 @@ try {
     verifySeries('modern',charts,EXTRA)
     const state=await pageState()
     verifyMissing('modern',state,[])
-    check('注明采样区间均值和 Hub 取整',!!state.means&&state.means.includes('采样区间均值')&&state.means.includes('Hub 取整'),state.means||'')
+    check('注明区间均值和计数取整',!!state.means&&state.means.includes('区间均值')&&state.means.includes('计数取整'),state.means||'')
   }
   const tip=await hover('CPU',20,.5)
   check('真实鼠标悬停显示 CPU 名称和百分比',!!tip&&tip.text.includes('CPU')&&tip.text.includes('%'),JSON.stringify(tip))
@@ -452,7 +452,7 @@ if (!REAL && !UPSTREAM) {
       paths:[...(svg?.querySelectorAll('path[data-series]')||[])].map(p=>({key:p.dataset.series,d:p.getAttribute('d'),moves:(p.getAttribute('d').match(/M/g)||[]).length})),
       bands:svg?.querySelectorAll('path[fill-opacity="0.16"]').length??0,
       connect:document.querySelector('[data-latency-option="connect-gaps"]')?.checked,
-      empty:document.body.textContent.includes('没有选中任何探测'),
+      empty:document.body.textContent.includes('未选择探测线路'),
       legend:[...document.querySelectorAll('button')].filter(b=>/^线路 [AB]$/.test(b.textContent.trim())).map(b=>b.textContent.trim())}
   })()`)
   await openLatency('omitted-buckets')

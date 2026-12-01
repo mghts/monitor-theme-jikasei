@@ -2,7 +2,7 @@
   "name": "Monitor M",
   "short": "jikasei",
   "description": "Monitor 第三方主题，提供节点地图、五种列表布局、资源与延迟图表、月度预算和到期提醒。",
-  "version": "1.45.0",
+  "version": "1.45.1",
   "author": "mghts · 原作 akanotanin",
   "url": "https://github.com/mghts/monitor-theme-jikasei",
   "config": [
@@ -15,28 +15,28 @@
       "key": "globeOn",
       "label": "节点地球",
       "default": true,
-      "help": "显示节点地图与地区列表，支持 3D / 2D 切换。关闭后隐藏整个区域及顶栏开关；开启时访客可自行隐藏。"
+      "help": "关闭后隐藏地图、地区列表和顶栏开关。"
     },
     {
       "type": "text",
       "key": "mapFlowCenterId",
       "label": "地图流向中心节点 ID",
       "default": "",
-      "help": "填写主题中中心节点详情 /node/ 后的数字 ID。留空关闭。连线示意各地点向该节点汇聚，光点不代表实测流量。"
+      "help": "填节点详情地址 /node/ 后的数字。留空关闭连线。连线仅作示意。"
     },
     {
       "type": "text",
       "key": "mapNodeLocations",
       "label": "节点地点更正",
       "default": "",
-      "help": "每行填写 节点ID|国家码|地点名称|经度|纬度。填写城市或乡镇的代表点，地点与坐标会公开显示。删除该行恢复自动识别。"
+      "help": "每行填 节点ID|国家码|地点名称|经度|纬度。地点与坐标公开显示。移除该行恢复自动识别。"
     },
     {
       "type": "boolean",
       "key": "mapConfirmedOnly",
-      "label": "城市仅显示已确认地点",
+      "label": "仅显示已确认的城市",
       "default": false,
-      "help": "开启后，地点更正中已确认的节点按指定地点显示，其余节点按国家显示或归入「未定位」。"
+      "help": "未确认的节点按国家显示，缺少国家信息时归入「未定位」。"
     },
     {
       "type": "title",
@@ -54,26 +54,26 @@
         },
         {
           "value": "groups",
-          "label": "只显示分组标签"
+          "label": "仅分组"
         },
         {
           "value": "summary",
-          "label": "只显示概览卡片·原版"
+          "label": "仅基础概览"
         },
         {
           "value": "budget",
-          "label": "只显示概览卡片·计费版"
+          "label": "仅计费概览"
         },
         {
           "value": "both",
-          "label": "两个都显示·概览卡片原版"
+          "label": "分组和基础概览"
         },
         {
           "value": "bothBudget",
-          "label": "两个都显示·概览卡片计费版"
+          "label": "分组和计费概览"
         }
       ],
-      "help": "选择分组标签和概览卡片的显示方式。计费版显示月度预算、最近到期节点和已过期台数。"
+      "help": "计费概览包含月度预算和到期信息。"
     },
     {
       "type": "select",
@@ -83,26 +83,26 @@
       "options": [
         {
           "value": "classic",
-          "label": "经典：网络速率与总量分两行，延迟在浮层中显示"
+          "label": "经典"
         },
         {
           "value": "plain",
-          "label": "简约：网络数据合并为一行，不含延迟"
+          "label": "简约"
         },
         {
           "value": "latency",
-          "label": "延迟：简约布局，附三网延迟"
+          "label": "延迟"
         },
         {
           "value": "detailed",
-          "label": "详细：包含延迟、在线时长、价格与到期信息"
+          "label": "详细"
         },
         {
           "value": "compact",
-          "label": "紧凑：每行一个节点，可展开延迟图"
+          "label": "紧凑"
         }
       ],
-      "help": "设置默认布局，访客可在顶栏自行切换。"
+      "help": "访客可在顶栏切换布局。"
     },
     {
       "type": "title",
@@ -116,29 +116,29 @@
       "options": [
         {
           "value": "both",
-          "label": "卡片与详情页都显示"
+          "label": "卡片和详情页"
         },
         {
           "value": "card",
-          "label": "只在卡片上显示"
+          "label": "仅卡片"
         },
         {
           "value": "detail",
-          "label": "只在整页详情里显示"
+          "label": "仅详情页"
         },
         {
           "value": "none",
           "label": "都不显示"
         }
       ],
-      "help": "在后台节点中填写备注，逗号分隔为多个标签，留空不显示。公开备注对访客可见，私有备注仅管理员可见。"
+      "help": "备注用逗号分隔。私有备注仅管理员可见。"
     },
     {
       "type": "text",
       "key": "pingLines",
       "label": "显示的延迟线路",
       "default": "",
-      "help": "每行一个 ping 任务名，最多三条；留空自动取前三条。"
+      "help": "每行填一个延迟监控名称，最多三条。留空取前三条。"
     },
     {
       "type": "select",
@@ -148,7 +148,7 @@
       "options": [
         {
           "value": "broken",
-          "label": "折线，保留断点（默认）"
+          "label": "折线，保留断点"
         },
         {
           "value": "connected",
@@ -163,7 +163,7 @@
           "label": "连续平滑曲线"
         }
       ],
-      "help": "统一首页卡片、浮层、紧凑展开与节点详情的默认线形；仅影响显示，不改变丢包或无响应数据。"
+      "help": "应用于首页和详情的延迟图。"
     },
     {
       "type": "title",
@@ -174,7 +174,7 @@
       "key": "exchangeRates",
       "label": "自定义汇率",
       "default": "",
-      "help": "可选，留空自动获取最新每日参考价。每行 CODE=人民币汇率，例如 USD=7.1；代表1单位该币种等于多少人民币。自定义值优先，可补充无公开报价的币种。"
+      "help": "每行一条，例如 USD=7.1 表示 1 美元折合 7.1 元。未填写的币种使用每日参考价。"
     },
     {
       "type": "title",
@@ -184,8 +184,7 @@
       "type": "boolean",
       "key": "gruvboxOn",
       "label": "Gruvbox 配色",
-      "default": false,
-      "help": "启用暖灰暗色与米纸亮色配色。明暗仍由主题模式和访客偏好决定。"
+      "default": false
     },
     {
       "type": "select",
@@ -210,7 +209,7 @@
           "label": "暗色"
         }
       ],
-      "help": "设置站点明暗。自动模式按北京时间 19:00–07:00 使用暗色；访客可自行切换。"
+      "help": "自动模式在北京时间 19:00–07:00 使用暗色。"
     }
   ]
 }

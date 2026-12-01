@@ -256,7 +256,7 @@ function NodesBlock({ fleet, searching = false }: { fleet: Fleet; searching?: bo
 /** 「最忙节点」那块读数：CPU 占用最高的在线节点。 */
 function BusiestBlock({ fleet }: { fleet: Fleet }) {
   return (
-    <Block title="最忙节点" hint="当前筛选范围内 CPU 使用率最高的在线节点">
+    <Block title="最忙节点" hint="在线节点中 CPU 使用率最高">
       {/* 四列刚切换时，允许满载读数缩到 15px，保留完整的 CPU 前缀与百分比。 */}
       <Big minSize={15} tone={fleet.busiest ? "cpu" : undefined}>{fleet.busiest ? `CPU ${fleet.busiest.cpu.toFixed(1)}%` : "—"}</Big>
       <Foot>
@@ -290,7 +290,7 @@ export function SummaryCards({ nodes, finance, searching, billingRates }: {
   const oldQuote = Date.now() - Date.parse(`${fx.snapshot.date}T00:00:00Z`) >= 3 * 86_400_000
   const status = needsFx ? `每日参考价 · ${fx.snapshot.date} · ${stateLabel}${oldQuote ? "（旧报价）" : ""}` : "自定义汇率"
   const received = fx.origin === "builtin" ? "随主题提供的离线报价" : `获取于 ${new Date(fx.snapshot.fetchedAtMs).toLocaleString("zh-CN")}`
-  const fxHint = showFx ? `。${status}。${needsFx ? `${received}；来源：Currency API；数据按日发布，具体付款以成交汇率为准。` : "使用站点设置中的自定义报价。"}${budget.skipped.length ? `${budget.skipped.length} 种币种缺少报价，未计入。` : ""}${custom.invalid ? `忽略 ${custom.invalid} 项无效自定义汇率。` : ""}` : ""
+  const fxHint = showFx ? `。${status}。${needsFx ? `${received}，来源为 Currency API。` : ""}${budget.skipped.length ? `${budget.skipped.length} 种币种缺少报价，未计入。` : ""}${custom.invalid ? `忽略 ${custom.invalid} 项无效自定义汇率。` : ""}` : ""
 
   return (
     /* 版式照参考站：`sm` 起两列、`lg` 起四列。**手机是一列而不是参考站的两列**——参考站每张
@@ -301,11 +301,11 @@ export function SummaryCards({ nodes, finance, searching, billingRates }: {
         <>
           {/* 第一张卡：月度预算 + 最近到期；到期提醒不受价格与汇率可用性影响。 */}
           <Pair>
-            <Block title="月度预算" fx={showFx ? fx : undefined} hint={`各节点的价格按计费周期摊到每个月后相加；一次性买断与没填价格的不计入。${note}${fxHint}`}>
+            <Block title="月度预算" fx={showFx ? fx : undefined} hint={`按计费周期折算，排除一次性买断和未填价格的节点。${note}${fxHint}`}>
               <Big tone={budget.monthly === null ? undefined : "budget"}>{budget.monthly === null ? "—" : `≈${cny(budget.monthly)}`}</Big>
               <Foot>{budget.monthlyCount ? `${monthlyCoverage} 台计费` : budget.skipped.length ? "缺少汇率" : "未记录价格"}</Foot>
             </Block>
-            <Block title="最近到期" hint={`当前筛选节点中下一台到期的节点${next ? `：${next.name}，${next.days === 0 ? "今天到期" : `剩余 ${next.days} 天`}` : ""}。7 天内到期 ${expiry.withinWeek} 台，包含今天及第 7 天。已过期 ${expiry.expired} 台。无到期日与一次性买断不计入。不要求价格或汇率。`}>
+            <Block title="最近到期" hint={`7 天内到期 ${expiry.withinWeek} 台（含今天及第 7 天），已过期 ${expiry.expired} 台。无到期日和一次性买断的节点不计入。`}>
               <Big tone={next ? next.days < 3 ? "expiry-urgent" : next.days < 7 ? "expiry-warn" : undefined : undefined}>
                 {next ? next.days === 0 ? "今天到期" : `${next.days} 天` : "—"}
               </Big>

@@ -1,5 +1,5 @@
 // 顶栏搜索（名称 / 地区 / 系统）的验收：收起是一枚方形图标、点开就地长成输入框（往左边长、
-// 150ms 过渡）、失焦收回去但**词留着**、窄屏是顶栏下多一行、空态说没说清怎么取消。
+// 150ms 过渡）、失焦后保留关键词、窄屏展开搜索栏与空结果提示。
 //
 // 用法：node tools/verify_search.mjs [baseUrl]
 //   不给 baseUrl：本机起静态服务器伺服 dist/ + 桩 /api/*（六台夹具机器，判据只由代码决定）。
@@ -84,7 +84,12 @@ if (!REAL) {
   console.log(`直接打真站: ${BASE}（本机不伺服 dist；夹具那些「搜出几台」的断言跳过）`)
 }
 
-const CHROME = ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe', '/usr/bin/google-chrome'].find((p) => existsSync(p)) || 'chrome'
+const CHROME = [
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  'C:/Program Files/Google/Chrome/Application/chrome.exe',
+  'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
+  '/usr/bin/google-chrome',
+].find((p) => existsSync(p)) || 'chrome'
 let chrome, dbgPort, wsUrl = null
 for (let attempt = 0; attempt < 2 && !wsUrl; attempt++) {
   dbgPort = 9970 + Math.floor(Math.random() * 40)
@@ -144,7 +149,7 @@ const PROBE = `(() => {
     const lines = card.innerText.split('\\n').map((s) => s.trim()).filter(Boolean)
     if (lines[0] === '节点') { fleet = lines; break }
   }
-  const notes = [...document.querySelectorAll('main p')].map((p) => p.innerText.replace(/\\s+/g, ' ').trim()).filter((t) => t.includes('——'))
+  const notes = [...document.querySelectorAll('main p[role="status"]')].map((p) => p.innerText.trim())
   const rowEl = q('header > div')
   const live = rowInput && rowInput.offsetParent !== null ? rowInput : input
   return JSON.stringify({
@@ -206,15 +211,12 @@ const clickSquare = async () => {
   if (!b) { console.log('    （找不到顶栏那格输入框，点不了）'); return }
   await clickAt(b.x, b.y)
 }
-// 打字：Ctrl+A 再 Delete（真实按键，React 的受控值才跟着变），再 insertText。
+// 选中输入框里的文本，再用 CDP 输入，避免依赖操作系统的全选快捷键。
 const type = async (text) => {
-  await js(`(() => { const el = ${VISIBLE('.search-input')}; el?.focus(); return el === document.activeElement })()`)
+  await js(`(() => { const el = ${VISIBLE('.search-input')}; el?.focus(); el?.select() })()`)
   await sleep(250)   // 桌面那版要先把框长开（150ms 过渡）再打字
-  for (const key of [['a', 'KeyA', 65, 2], ['Delete', 'Delete', 46, 0]]) {
-    await send('Input.dispatchKeyEvent', { type: 'keyDown', key: key[0], code: key[1], windowsVirtualKeyCode: key[2], modifiers: key[3] })
-    await send('Input.dispatchKeyEvent', { type: 'keyUp', key: key[0], code: key[1], windowsVirtualKeyCode: key[2], modifiers: key[3] })
-  }
   if (text) await send('Input.insertText', { text })
+  else await key('Backspace', 'Backspace', 8)
   await sleep(250)
 }
 const key = async (k, code, vk) => {
@@ -268,6 +270,7 @@ const EXPECT = [
   ['北美', ['US-SJC-01']],
   ['north america', ['US-SJC-01']],
   ['美西', []],
+  ['ssd', []],
   // ── 反向回归：整串名称不该被城市同义词扩散（东京那条正则要锚定） ──
   ['东京一号', ['东京一号']],
 ]
@@ -332,8 +335,8 @@ if (!REAL) {
       check(`搜「${term}」时概览跟着收窄（${want.length} / ${want.length}）`, now.fleet?.[1] === `${want.length} / ${want.length}`, `概览 ${JSON.stringify(now.fleet)}`)
       check(`搜「${term}」时清空按钮出现了（有焦点、框长开着）`, !!now.clear, JSON.stringify(now.clear))
     } else {
-      check('搜不到时：说清了怎么取消（空态文案带原词、且提到 ×）',
-        now.notes.length === 1 && now.notes[0].includes(term) && now.notes[0].includes('×'), JSON.stringify(now.notes))
+      check('搜不到时显示简短的空结果提示',
+        now.notes.length === 1 && now.notes[0] === `没有匹配「${term}」的节点`, JSON.stringify(now.notes))
       check('搜不到时概览底行写「没有匹配的节点」（不是「还没有节点」）', now.fleet?.[2] === '没有匹配的节点', `概览 ${JSON.stringify(now.fleet)}`)
       await shot('desktop-empty', 'main', 8)
     }

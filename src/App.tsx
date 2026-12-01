@@ -559,18 +559,10 @@ export default function App() {
             {globeOn && (
               <Globe nodes={view.shown} locations={locations} flowCenterId={Number(config.mapFlowCenterId) || null} region={regions.current} regionGroup={regions.group} onRegion={(key, group) => { setRegion(key); setRegionGroup(group) }} onOpen={go} onWarm={warmDetail} />
             )}
-            {/* 一台都剩不下时说清楚是谁把它筛没的，并指回去哪儿取消 —— 否则访客只看到
-                一大片空白，会以为站点坏了。搜索那一层排在前面：它是最后叠上去、也是访客
-                刚刚动手的那一层（文案写「当前筛选下」，地区那层也在时同样成立）。 */}
             {found.active && found.shown.length === 0 ? (
-              <p className="text-sm text-muted-foreground">
-                当前筛选下没有匹配「{found.query.trim()}」的节点 —— 名称、地区、系统三处都能搜
-                （多个词用空格隔开，要同时命中）；点搜索框里那枚 × 清掉。
-              </p>
+              <p className="text-sm text-muted-foreground" role="status">没有匹配「{found.query.trim()}」的节点</p>
             ) : globeOn && regions.shown.length === 0 && view.shown.length > 0 ? (
-              <p className="text-sm text-muted-foreground">
-                这个地区里当前没有节点 —— 点上面那一列的「全部」取消筛选。
-              </p>
+              <p className="text-sm text-muted-foreground" role="status">该地区暂无节点</p>
             ) : null}
             <NodeList view={listView} group={group} onGroup={setGroup} sort={nodeSort} onSort={chooseNodeSort} onReverseSort={reverseNodeSort} onOpen={go} onWarm={warmDetail}
               latencyLines={config.pingLines}

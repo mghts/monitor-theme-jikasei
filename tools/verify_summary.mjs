@@ -591,8 +591,8 @@ let classicNet = null
     budgetHint.includes('1 EUR = ¥7.6172') && budgetHint.includes('1 USD = ¥6.7179') &&
     !budgetHint.includes('1 CNY'),
     budgetHint)
-  check('预算版：最近到期提示包含7天范围与价格/汇率独立口径',
-    valueHint.includes('7 天内到期 0 台，包含今天及第 7 天') && valueHint.includes('无到期日') && valueHint.includes('不要求价格或汇率'), valueHint)
+  check('预算版：最近到期提示包含 7 天范围和排除条件',
+    valueHint.includes('7 天内到期 0 台（含今天及第 7 天）') && valueHint.includes('无到期日') && valueHint.includes('一次性买断'), valueHint)
   check('预算版：折算日期写在提示里（不写来源站点）', budgetHint.includes(FIXTURE_DATE) && !/https?:\/\/|[a-z0-9-]+\.(com|net|org|io)/.test(budgetHint), budgetHint)
 }
 
@@ -604,7 +604,7 @@ let classicNet = null
   check('没填价格：到期提醒仍然可用',
     block(free, '最近到期').text === '最近到期 | 15 天 | Node A', block(free, '最近到期').text)
   check('没填价格：提示里只写「按参考汇率折算成人民币」（没有汇率可列）',
-    block(free, '月度预算').hint === '各节点的价格按计费周期摊到每个月后相加；一次性买断与没填价格的不计入。按参考汇率折算成人民币',
+    block(free, '月度预算').hint === '按计费周期折算，排除一次性买断和未填价格的节点。按参考汇率折算成人民币',
     block(free, '月度预算').hint)
 
   const once = await render({ listTop: 'budget' }, 'once', 'once')

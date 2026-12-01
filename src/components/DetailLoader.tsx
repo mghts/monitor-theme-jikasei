@@ -10,7 +10,7 @@ type DetailModule = { default: ComponentType<DetailProps> }
 function DetailLoadFailure({ embedded, onLoadFailureBack }: DetailProps) {
   return (
     <div data-detail-load-error role="alert" className="space-y-3 py-8 text-center text-sm">
-      <p className="text-muted-foreground">详情加载失败，请刷新页面后重试。</p>
+      <p className="text-muted-foreground">详情加载失败，请刷新页面</p>
       <div className="flex justify-center gap-2">
         <Button data-detail-reload size="sm" onClick={() => location.reload()}>刷新页面</Button>
         <Button data-detail-back variant="outline" size="sm" onClick={onLoadFailureBack}>{embedded ? "收起展开" : "返回列表"}</Button>

@@ -470,7 +470,7 @@ export function NodeDetail({ node, embedded = false, onOpenDetail, historyDays, 
               />
               削峰
             </label>
-            <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground" title="跨过丢包或缺测样本连接有效延迟点；不补写延迟数据">
+            <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground" title="跨过丢包和缺测点连接曲线">
               <input
                 type="checkbox"
                 data-latency-option="connect-gaps"
@@ -480,7 +480,7 @@ export function NodeDetail({ node, embedded = false, onOpenDetail, historyDays, 
               />
               连接断点
             </label>
-            <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground" title="让曲线平滑经过有效采样点；不改变采样值，也不替代削峰">
+            <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground" title="平滑绘制有效采样点">
               <input
                 type="checkbox"
                 data-latency-option="smooth-lines"
@@ -559,9 +559,6 @@ export function NodeDetail({ node, embedded = false, onOpenDetail, historyDays, 
             </span>
           )}
         </div>
-        {tab === "latency" && (connectGaps || smoothLines || latencyStyle !== siteDefault) && (
-          <p className="text-[11px] text-muted-foreground">曲线样式同步首页卡片，仅影响线条显示；丢包与无响应仍按原始采样展示。</p>
-        )}
         {(updatedAt > 0 || refreshing) && (
           <p className="text-[11px] text-muted-foreground" role="status">
             {updatedAt > 0 && <span title={new Date(updatedAt).toLocaleString("zh-CN")}>历史更新于 {new Date(updatedAt).toLocaleTimeString("zh-CN")}</span>}
@@ -570,7 +567,7 @@ export function NodeDetail({ node, embedded = false, onOpenDetail, historyDays, 
         )}
         {failed && updatedAt > 0 && (
           <p className="text-xs text-destructive" role="alert">
-            刷新失败：{failed}；当前保留上次结果。<button className="ml-1 underline" onClick={() => reload.current()}>重试</button>
+            刷新失败，显示上次结果。<button className="ml-1 underline" title={failed} onClick={() => reload.current()}>重试</button>
           </p>
         )}
       </div>
@@ -609,7 +606,7 @@ export function NodeDetail({ node, embedded = false, onOpenDetail, historyDays, 
                 resolves at layout instead of coming back 0. */}
             <div className="min-h-0 w-full flex-1 text-muted-foreground">
               {shownProbes.length === 0 ? (
-                <p className="py-8 text-center text-sm">没有选中任何探测</p>
+                <p className="py-8 text-center text-sm">未选择探测线路</p>
               ) : (
                 <TimeChart
                   rows={pingRows}
@@ -703,12 +700,12 @@ export function NodeDetail({ node, embedded = false, onOpenDetail, historyDays, 
         <div className="space-y-5">
           {missingHistory && (
             <p className="text-xs text-muted-foreground">
-              当前 Hub 或这段历史未提供 {missingHistory} 数据
+              缺少历史数据（{missingHistory}）
             </p>
           )}
           {(available.swap_used || available.tcp || available.udp || available.procs) && (
             <p className="text-xs text-muted-foreground">
-              Swap、连接数与进程数为采样区间均值；连接数、进程数由 Hub 取整。
+              Swap、连接数和进程数显示区间均值，计数取整。
             </p>
           )}
           <Panel title="CPU">

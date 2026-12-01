@@ -200,6 +200,15 @@ export function clockFor(hours: number): (ms: number) => string {
  * codename in brackets, "GNU/Linux", "(R)", a core count already printed
  * separately. Stripping it is what makes the line fit.
  */
+export function machineType(virt: string): string {
+  switch (virt) {
+    case "none": return ""
+    case "physical": return "物理机"
+    case "unknown": return "机型未知"
+    default: return virt
+  }
+}
+
 export function osName(name: string): string {
   return name.replace("GNU/Linux ", "").replace(/\s*\([^)]*\)\s*$/, "")
 }

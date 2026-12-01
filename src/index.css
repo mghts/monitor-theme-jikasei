@@ -701,8 +701,14 @@
       再挤一枚叉就成了「两枚图标叠在一起」。展开／收起的动效由 `transition-all` 负责。 */
 .search-input::-webkit-search-cancel-button,
 .search-input::-webkit-search-decoration { -webkit-appearance: none; appearance: none; }
-.search-field .search-clear { display: none; }
-.search-field:focus-within .search-clear { display: grid; }
+.search-field .search-clear {
+  position: absolute;
+  display: none;
+}
+.search-field-row:focus-within .search-clear { display: grid; }
+@media (min-width: 40rem) {
+  .search-field-wide:focus-within .search-clear { display: grid; }
+}
 
 /* 触屏命中区：**外观一点不动，只把可点范围往外撑**。
    手指比鼠标粗 —— Apple 的通行线是 44×44，WCAG 2.2 的硬线（2.5.8）是 24×24。

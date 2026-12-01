@@ -8,7 +8,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Country, deployed, RemarkChips } from "@/components/NodeCard"
 import { api, type Node } from "@/lib/api"
 import {
-  axisBytes, axisTop, bytes, despike, cpuName, offlineSeconds, osName, rate, uptime,
+  axisBytes, axisTop, bytes, despike, cpuName, machineType, offlineSeconds, osName, rate, uptime,
 } from "@/lib/format"
 import { hasDetailRemarks, remarkChips } from "@/lib/notes"
 import { latencyLineOptions, latencyStyleFromOptions, remarksOnCards, type RemarkPlacement } from "@/lib/site-settings"
@@ -414,7 +414,7 @@ export function NodeDetail({ node, embedded = false, onOpenDetail, historyDays, 
         <Fact label="内存 / 硬盘" value={`${bytes(node.mem_total)} / ${bytes(node.disk_total)}`} />
         <Fact
           label="架构"
-          value={[node.arch, node.virt !== "none" ? node.virt : "", m ? `${m.procs} 进程` : ""]
+          value={[node.arch, machineType(node.virt), m ? `${m.procs} 进程` : ""]
             .filter(Boolean)
             .join(" · ")}
         />

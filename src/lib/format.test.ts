@@ -4,7 +4,7 @@
 //
 // Nothing imports it, so the bundle never includes it.
 import {
-  axisBytes, axisTop, bytes, cpuName, daysUntil, despike, offlineSeconds, osName, pair, quarters, rate, timeTicks, uptime,
+  axisBytes, axisTop, bytes, cpuName, daysUntil, despike, machineType, offlineSeconds, osName, pair, quarters, rate, timeTicks, uptime,
 } from "./format.ts"
 
 let failed = 0
@@ -15,6 +15,12 @@ function eq(got: unknown, want: unknown, what: string) {
     console.error(`✗ ${what}\n    得到 ${a}\n    期望 ${b}`)
   }
 }
+
+eq(machineType("physical"), "物理机", "显示识别到的物理机")
+eq(machineType("unknown"), "机型未知", "显示未识别的机型")
+eq(machineType("none"), "", "旧采集结果不显示机型")
+eq(machineType(""), "", "兼容缺少机型的旧 Agent")
+eq(machineType("kvm"), "kvm", "保留已识别的虚拟化类型")
 
 // bytes: the significant-digit ladder, and the sub-byte case that would
 // otherwise print "512 undefined".

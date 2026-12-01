@@ -153,7 +153,7 @@ const PROBE = `(() => {
   const rowEl = q('header > div')
   const live = rowInput && rowInput.offsetParent !== null ? rowInput : input
   return JSON.stringify({
-    input: box(input), wide: box(wide), icon: box(icon), neighborIcon: box(q('header .globe-toggle svg')), toggle: box(q('.search-toggle')), row: box(rowWrap), rowInput: box(rowInput), clear: box(q('.search-clear')),
+    input: box(input), wide: box(wide), icon: box(icon), neighborIcon: box(q('header .globe-toggle svg')), toggle: box(q('.search-toggle')), row: box(rowWrap), rowInput: box(rowInput), clear: box(live?.closest('.search-field')?.querySelector('.search-clear')),
     header: box(q('header')), headerRow: rowEl ? { scrollW: rowEl.scrollWidth, clientW: rowEl.clientWidth } : null, siteName: box(q('header button')),
     main: box(q('main')), themeButton: box(q('header button[title="切换主题"]')),
     inputInHeader: !!(input && q('header').contains(input)), rowInHeader: !!(rowWrap && q('header').contains(rowWrap)),
@@ -171,6 +171,9 @@ const PROBE = `(() => {
 let pass = 0, fail = 0
 const check = (name, ok, extra = '') => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${extra ? ' — ' + extra : ''}`); pass += ok ? 1 : 0; fail += ok ? 0 : 1 }
 const probe = async () => JSON.parse(await js(PROBE))
+const clearInside = (input, clear) => !!(input && clear?.rendered && clear.w > 0 &&
+  Math.abs(input.right - clear.right - 6) <= 1 &&
+  clear.x > input.x && clear.y >= input.y && clear.y + clear.h <= input.y + input.h)
 const settle = async () => {
   for (let i = 0; i < Math.ceil(SETTLE / 200) + 10; i++) {
     const ok = await js('!!document.querySelector(\'.search-input\') && document.fonts.status === "loaded" && !!document.querySelector(\'[data-card-style] > [data-slot="card"]\')')
@@ -328,12 +331,12 @@ if (!REAL) {
   for (const [term, want] of EXPECT) {
     await type(term)
     const now = await probe()
+    check(`搜「${term}」时清空按钮在输入框内`, clearInside(now.input, now.clear), JSON.stringify(now.clear))
     check(`搜「${term}」→ ${want.length ? want.join(' / ') : '一台都不剩'}`,
       now.count === want.length && JSON.stringify(now.names) === JSON.stringify(want),
       `卡片 ${now.count} 张：${JSON.stringify(now.names)}`)
     if (want.length) {
       check(`搜「${term}」时概览跟着收窄（${want.length} / ${want.length}）`, now.fleet?.[1] === `${want.length} / ${want.length}`, `概览 ${JSON.stringify(now.fleet)}`)
-      check(`搜「${term}」时清空按钮出现了（有焦点、框长开着）`, !!now.clear, JSON.stringify(now.clear))
     } else {
       check('搜不到时显示简短的空结果提示',
         now.notes.length === 1 && now.notes[0] === `没有匹配「${term}」的节点`, JSON.stringify(now.notes))
@@ -344,8 +347,8 @@ if (!REAL) {
   }
   // 清空：点框里那枚 ×
   await type('东京')
-  await js(`${VISIBLE('.search-clear')}?.click()`)
-  await sleep(300)
+  const { clear: button } = await probe()
+  if (button) await clickAt(button.x + button.w / 2, button.y + button.h / 2)
   const cleared = await probe()
   check('点清空：回到六台、概览回 6 / 6、清空按钮消失、框还长开着',
     cleared.count === 6 && cleared.fleet?.[1] === '6 / 6' && cleared.clear === null && cleared.value === '' && cleared.input?.w === 240,
@@ -402,9 +405,9 @@ if (!REAL) {
   await type('日本')
   const hits = await probe()
   check('窄屏搜「日本」：也收窄到那两台', hits.count === 2 && JSON.stringify(hits.names) === JSON.stringify(['东京一号', '东京二号']), `卡片 ${hits.count} 张：${JSON.stringify(hits.names)}`)
+  check('窄屏清空按钮在输入框内', clearInside(hits.rowInput, hits.clear), JSON.stringify(hits.clear))
   await shot('mobile-hit', 'main', 8)
-  await js(`${VISIBLE('.search-clear')}?.click()`)
-  await sleep(300)
+  if (hits.clear) await clickAt(hits.clear.x + hits.clear.w / 2, hits.clear.y + hits.clear.h / 2)
   const cleared = await probe()
   check('窄屏点清空：回到六台且这一行还开着', cleared.count === 6 && cleared.row !== null && cleared.value === '', `卡片 ${cleared.count}；行还在=${cleared.row !== null}`)
 }

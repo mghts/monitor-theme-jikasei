@@ -143,7 +143,7 @@ function Field({ value, onChange, onActivate, onClose, autoFocus, className, tit
       {value !== "" && (
         <button
           type="button"
-          className="search-clear tap tap-y-6 absolute right-1.5 z-[2] size-6 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
+          className="search-clear tap tap-y-6 right-1.5 z-[2] size-6 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
           onClick={() => {
             onChange("")
             // 清完把焦点留在框里：接着打下一个词不用再点一次。

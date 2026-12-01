@@ -30,7 +30,7 @@ const START = 1790300000
 const node = {
   id: 1, name: '东京一号', group: '东京', country: 'JP', os: 'Debian GNU/Linux 12 (bookworm)',
   sort: 1, online: true, public: true, country_pin: '', last_seen: 1790311292,
-  kernel: '6.1.0', arch: 'x86_64', virt: 'kvm', cpu_name: 'AMD EPYC 7763', cpu_cores: 2, mem_total: 2147483648,
+  kernel: '6.1.0', arch: 'x86_64', virt: 'physical', cpu_name: 'AMD EPYC 7763', cpu_cores: 2, mem_total: 2147483648,
   swap_total: 2147483648, disk_total: 42949672960, traffic_limit: 536870912000, traffic_mode: 'sum', billing_cycle: 'monthly',
   currency: 'CNY', price: 349, expires_at: '2027-07-21', expires_in: 299, month_start: '2026-09-21',
   traffic_reset_day: 21, day_rx: 2140585887, day_tx: 2191393745, month_rx: 4650258264, month_tx: 4351673970,
@@ -277,6 +277,9 @@ function verifyMissing(name,state,names) {
 try {
   console.log(`DETAIL dist=${DIST} evidence=${SHOTS}`)
   const initial=await open(`${BASE}/node/1`,7)
+  if (!REAL && !UPSTREAM) {
+    check('架构显示物理机', await js('document.body.innerText.includes("x86_64 · 物理机")'))
+  }
   const charts=initial
   const count=REAL||UPSTREAM?charts.length:7
   check('资源面板完整（旧四图及可用新增三图）', charts.length===count && ([4,5,6,7].includes(count)),charts.map(c=>c.title).join('/'))

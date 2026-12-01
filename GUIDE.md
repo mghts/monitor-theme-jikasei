@@ -168,6 +168,8 @@ python3 tools/location_suggestions.py find --index places.sqlite --country US --
 
 ## 资源与延迟图表
 
+节点详情的「架构」显示 Agent 上报的机型，例如「物理机」、`kvm` 或「机型未知」。
+
 资源页签包含 CPU、内存、Swap、网络速率、硬盘、TCP / UDP 与进程历史，共用所选时间范围与同一次历史请求。
 Swap 以字节计，连接数和进程数使用整数刻度。新增四项历史序列是区间均值，计数由 Hub 取整，不代表瞬时峰值。
 TCP 为实线，UDP 为虚线，分别处理缺测。合法零值正常绘制，非法或缺失值保留断点，不用实时指标补齐历史。

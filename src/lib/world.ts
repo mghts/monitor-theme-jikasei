@@ -1,9 +1,9 @@
+import { ADDITIONAL_COUNTRIES } from "./country-locations.ts"
+
 /**
- * 地球用的静态地理数据：海岸线、国家落点、城市线索。全部原样搬自上游（它的 `js/app.js`
- * 里 `window.ProbeLand` 那一段），没有一处是我自己描的 —— 复刻的意义就在于线要跟原站一根一根对上。
+ * 地球用的静态地理数据：上游岸线、国家代表点及城市线索。
  *
- * 为什么是静态导入而不是懒加载：整份数据 **原始 19.4 KB / gzip 6.6 KB**，而地球就长在
- * 列表页顶上，晚一步到会先空出一块再撑开（那一下叫布局位移，比 6.6 KB 贵）。
+ * 数据随主题加载，首页地图可直接使用。
  *
  * 三个精度档各用哪一份见 `globe.ts` 的 `globeProfile()`：`low` 只有 8 个环的粗岸线
  * （约 120 个点，窄屏用），`medium`/`high` 用下面这份完整岸线（79 个环、1483 个点，
@@ -112,17 +112,11 @@ export const COARSE_WORLD_OUTLINES: Ring[] = [
 ]
 
 /**
- * ISO 3166-1 alpha-2 → 该国在地球上的落点（经度, 纬度）。节点没有自己的经纬度时
- * （monitor 的 `/api/nodes` 只给 `country`，不给经纬度），就落在这里，同一国的多台
- * 再按名字散开（见 `globe.ts` 的 `nodeGeo`）。
- *
- * ★ 头 12 行是原站那张表的原样（前 6 行两两一组保持原顺序，值一字未动）；后面那些是
- * 2026-10 有意扩的：原表之外的国家，机器在**整个地区功能里看不见**（不上地球、不进
- * 地区列表、不能按它筛选）—— 第三方站点的大机群（几十台、多国）会撞上这个。
- * 坐标取主要机房城市/首都，城市级近似对「一枚针」足够；旗帜包内本来就齐（258 面），
- * 扩表不需要补素材。表外的国家仍是不上地球，不硬塞一个坐标。
+ * 国家码对应的地图代表点（经度、纬度）。优先保留原先 87 个国家和地区的代表点，
+ * 其余 ISO 3166-1 alpha-2 代码使用 Natural Earth 标签点。
  */
 export const COUNTRY_LL: Record<string, [number, number]> = {
+  ...Object.fromEntries(Object.entries(ADDITIONAL_COUNTRIES).map(([code, [, lon, lat]]) => [code, [lon, lat]])),
   HK: [114.2, 22.3], JP: [139.7, 35.7], DE: [8.7, 50.1], NL: [4.9, 52.4],
   US: [-98.6, 39.8], TW: [121.0, 23.7], AU: [134.5, -25.7], SG: [103.82, 1.35],
   KR: [127.8, 36.3], GB: [-2.5, 54.5], FR: [2.2, 46.2], CN: [104.2, 35.8],
@@ -155,6 +149,7 @@ export const COUNTRY_LL: Record<string, [number, number]> = {
 
 /** 英文国家/地区全名（由 Intl/CLDR 生成的静态表）；不依赖浏览器的 Intl.DisplayNames 支持。 */
 export const COUNTRY_NAMES: Record<string, string> = {
+  ...Object.fromEntries(Object.entries(ADDITIONAL_COUNTRIES).map(([code, [name]]) => [code, name])),
   HK: "Hong Kong", JP: "Japan", DE: "Germany", NL: "Netherlands",
   US: "United States", TW: "Taiwan", AU: "Australia", SG: "Singapore",
   KR: "South Korea", GB: "United Kingdom", FR: "France", CN: "China",
@@ -197,6 +192,8 @@ export const CITY_HINTS: { country: string; match: RegExp; ll: [number, number];
   { country: 'US', match: /\b(SJC|SAN JOSE)\b|圣何塞/i, ll: [-121.8863, 37.3382], name: 'San Jose' },
   { country: 'US', match: /\b(LAX|LOS ANGELES)\b|洛杉矶/i, ll: [-118.2437, 34.0522], name: 'Los Angeles' },
   { country: 'US', match: /\b(NYC|NEW YORK)\b|纽约/i, ll: [-74.006, 40.7128], name: 'New York' },
+  // GeoNames 5101879，North Bergen 的地点代表点。
+  { country: 'US', match: /\b(NORTH BERGEN)\b|北卑爾根|北卑尔根/i, ll: [-74.01208, 40.80427], name: 'North Bergen' },
   { country: 'US', match: /\b(ORD|CHICAGO)\b|芝加哥/i, ll: [-87.6298, 41.8781], name: 'Chicago' },
   { country: 'US', match: /\b(SEA|SEATTLE)\b|西雅图/i, ll: [-122.3321, 47.6062], name: 'Seattle' },
   { country: 'US', match: /\b(DAL|DFW|DALLAS)\b|达拉斯/i, ll: [-96.797, 32.7767], name: 'Dallas' },
@@ -298,6 +295,9 @@ export const CITY_HINTS: { country: string; match: RegExp; ll: [number, number];
   { country: 'BG', match: /\b(DOBRICH)\b/i, ll: [27.8419, 43.5795], name: 'Dobrich' },
   // UN/LOCODE https://service.unece.org/trade/locode/md.htm (4701N 02850E)；现 IATA RMO: https://airport.md/files/Specifications-Travel-Retail-EN.pdf
   { country: 'MD', match: /\b(CHISINAU|KISHINEV|KIV|RMO)\b|基希讷乌|基希訥烏/i, ll: [28.8333, 47.0167], name: 'Chisinau' },
+  // GeoNames 785842、3183875，城市代表点。
+  { country: 'MK', match: /\b(SKOPJE|SHKUP|SKP)\b|斯科普里/i, ll: [21.43141, 41.99646], name: 'Skopje' },
+  { country: 'AL', match: /\b(TIRANA|TIRANE|TIA)\b|地拉那/i, ll: [19.81866, 41.32744], name: 'Tirana' },
   { country: 'UA', match: /\b(KYIV|KIEV|KBP)\b|基辅|基輔/i, ll: [30.5234, 50.4501], name: 'Kyiv' },
   { country: 'LV', match: /\b(RIGA|RIX)\b|里加/i, ll: [24.1052, 56.9496], name: 'Riga' },
   { country: 'EE', match: /\b(TALLINN|TLL)\b|塔林/i, ll: [24.7536, 59.437], name: 'Tallinn' },

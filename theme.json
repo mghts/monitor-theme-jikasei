@@ -2,13 +2,13 @@
   "name": "Monitor M",
   "short": "jikasei",
   "description": "Monitor 第三方主题，提供节点地图、五种列表布局、资源与延迟图表、月度预算和到期提醒。",
-  "version": "1.44.0",
+  "version": "1.45.0",
   "author": "mghts · 原作 akanotanin",
   "url": "https://github.com/mghts/monitor-theme-jikasei",
   "config": [
     {
       "type": "title",
-      "label": "列表与卡片"
+      "label": "地图"
     },
     {
       "type": "boolean",
@@ -23,6 +23,24 @@
       "label": "地图流向中心节点 ID",
       "default": "",
       "help": "填写主题中中心节点详情 /node/ 后的数字 ID。留空关闭。连线示意各地点向该节点汇聚，光点不代表实测流量。"
+    },
+    {
+      "type": "text",
+      "key": "mapNodeLocations",
+      "label": "节点地点更正",
+      "default": "",
+      "help": "每行填写 节点ID|国家码|地点名称|经度|纬度。填写城市或乡镇的代表点，地点与坐标会公开显示。删除该行恢复自动识别。"
+    },
+    {
+      "type": "boolean",
+      "key": "mapConfirmedOnly",
+      "label": "城市仅显示已确认地点",
+      "default": false,
+      "help": "开启后，地点更正中已确认的节点按指定地点显示，其余节点按国家显示或归入「未定位」。"
+    },
+    {
+      "type": "title",
+      "label": "列表与卡片"
     },
     {
       "type": "select",

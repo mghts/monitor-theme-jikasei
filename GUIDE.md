@@ -18,9 +18,11 @@
 
 | 分组 | 设置项 | 默认值 | 说明 |
 |---|---|---|---|
-| 列表与卡片 | 节点地球 | 开启 | 显示地图与地区列表；关闭后同时隐藏顶栏地图开关。 |
+| 地图 | 节点地球 | 开启 | 显示地图与地区列表；关闭后同时隐藏顶栏地图开关。 |
 | | 地图流向中心节点 ID | 空 | 填中心节点详情地址 `/node/<ID>` 的数字部分；空值关闭。 |
-| | 列表页顶部 | 两个都显示·概览卡片计费版 | 分组标签与概览可分别显示或隐藏，概览可选原版或计费版。 |
+| | 节点地点更正 | 空 | 按节点 ID 保存已核实的城市或乡镇及其代表坐标。 |
+| | 城市仅显示已确认地点 | 关闭 | 开启后，待确认节点按国家显示或归入「未定位」。 |
+| 列表与卡片 | 列表页顶部 | 两个都显示·概览卡片计费版 | 分组标签与概览可分别显示或隐藏，概览可选原版或计费版。 |
 | | 卡片形态 | 详细 | 经典、简约、延迟、详细、紧凑。 |
 | 节点信息 | 备注显示位置 | 卡片与详情页都显示 | 也可仅卡片、仅详情或全部隐藏。 |
 | | 显示的延迟线路 | 空 | 每行一个 ping 任务名，最多三条；留空按后台顺序取前三条，无法匹配的名称跳过。 |
@@ -87,7 +89,12 @@ Hub 明确返回未知时长 `null` 时，仅显示离线状态。
 
 ### 地点与节点
 
-地图按国家码与节点名、分组中的城市线索定位。同地点合并为一枚信标，不以节点数量设置门槛。
+地图优先使用管理员按节点 ID 确认的地点。普通模式按国家码与节点名、分组中的城市线索匹配。
+同地点合并为一枚信标。仅知道国家时，显示国家全名和国家代表点。国家表覆盖 249 个
+[ISO 3166-1 两字母代码](https://www.ripe.net/community/internet-governance/internet-technical-community/the-rir-system/list-of-country-codes-and-rirs/)。
+新增国家代表点来自 [Natural Earth Admin 0 Map Units](https://www.naturalearthdata.com/downloads/10m-cultural-vectors/10m-admin-0-details/)，
+UM 取其中 Midway Islands 标签点。North Bergen、Skopje、Tirana 的地点代表点来自
+[GeoNames（CC BY 4.0）](https://www.geonames.org/export/)。
 未确认城市时显示国家或地区全名；仅确认行政区时保留行政区名与代表点，不推断城市或机房位置。
 安达卢西亚支持 `Andalusia`、`Andalucía` 与中文名称，代表点来自
 [Eurostat/GISCO 的 ES61 地区标签点](https://gisco-services.ec.europa.eu/distribution/v2/nuts/geojson/NUTS_LB_2024_4326_LEVL_2.geojson)。
@@ -98,12 +105,48 @@ Hub 明确返回未知时长 `null` 时，仅显示离线状态。
 悬停可查看全部成员与状态；点击单节点直接进入详情，多节点先选择成员。
 选择窗口支持键盘、触屏、实时更新与关闭后的焦点恢复。
 
+### 确认或更正节点地点
+
+核实服务商标注的机房城市后，在后台「主题 → 主题设置 → 节点地点更正」每行保存一条
+`节点ID|国家码|地点名称|经度|纬度`。节点 ID 是主题详情地址 `/node/<ID>` 的数字部分。
+仅填写公开节点的城市或乡镇代表点。此设置的地点和坐标对访客可见。
+
+```text
+40|US|North Bergen|-74.01208|40.80427
+```
+
+地图、地区列表和地区筛选共用更正结果。改节点名称、国家码或 IP 后仍按同一节点 ID 生效。
+同一 ID 有多条时使用最后一条有效记录。删除该行即可恢复自动定位。若需要逐台确认，
+开启「城市仅显示已确认地点」。未确认时，只显示已有的国家级信息，也可从「未定位」查找缺少国家码的节点。
+
+### 在 Hub 主机上生成地点建议
+
+可选脚本 `tools/location_suggestions.py` 按公网 IPv4、IPv6、连接来源的顺序使用本机 MaxMind City MMDB，
+再用 GeoNames 在对应国家检索节点名中的地点及别名。脚本读取 Hub v1.4.1 的 SQLite 数据库，
+以只读方式查询公开节点，输出候选、IP 估计的精度半径及可复制的 `setting`。原始 IP 留在本机。
+IP 显示相邻城市、同名地点有多个候选或数据库缺少记录时，以管理员核实的城市和代表点为准。
+脚本随 Release 源码提供。
+
+准备 Python 3、[MaxMind City MMDB](https://dev.maxmind.com/geoip/geolite2-free-geolocation-data/)、
+[GeoNames 全量导出 `allCountries.zip`](https://download.geonames.org/export/dump/readme.txt)，
+并在工具的 Python 环境中安装 `maxminddb`。GeoNames 文件用于索引全部有人居住的地点，包含小城和乡镇。
+
+```sh
+python3 tools/location_suggestions.py build --dump allCountries.zip --index places.sqlite
+python3 tools/location_suggestions.py suggest --index places.sqlite --hub-db /path/to/monitor.db --city-db GeoLite2-City.mmdb
+python3 tools/location_suggestions.py find --index places.sqlite --country US --query 'North Bergen' --node 40
+```
+
+`suggest` 可用 `--node ID` 只查新节点，`find` 也接受 GeoNames 地点 ID。
+确认后将一条 `setting` 粘贴到主题设置的「节点地点更正」。地名库无结果时可直接录入核实过的坐标。
+更新 GeoNames 索引时生成新文件，再用新路径执行查询。
+
 ### 地区列表
 
 桌面地图与地区面板等宽，地图基准高度为 260px。地区按节点分组展示，组内桌面三列，720px 及以下两列。
 分组沿节点顺序排列，「未分组」置后，组内按台数降序。同城在各组分别计数。
 「地区分布」右侧显示当前顶部分组范围内跨所有分页的地区条目数，与「全部节点」右侧的节点总数对齐。
-无法定位的节点仍计入节点总数。
+无法定位的节点归入各分组的「未定位」，支持点击筛选，无地图落点。
 地区列表按实际高度分页，完整条目放不下时排到下一页；桌面依据侧栏高度，窄屏最多 240px，不使用内部滚动。
 同一分组跨页时重复显示标题，面板高度保持稳定，「全部节点」始终可见。
 

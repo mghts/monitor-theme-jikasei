@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { api, groupView, useNodes } from "@/lib/api"
 import { regionView } from "@/lib/globe"
+import { confirmedLocations } from "@/lib/map-locations"
 import { captureResourceReadings, defaultSortDirection, isResourceSort, savedNodeSort, saveNodeSort, sortNodes, type NodeSort, type NodeSortChoice, type NodeSortPreference } from "@/lib/node-sort"
 import { hasDetailRemarks } from "@/lib/notes"
 import { searchNodes } from "@/lib/search"
@@ -218,7 +219,7 @@ function useTheme(siteMode: ThemeMode, gruvboxOn: boolean) {
 }
 
 export default function App() {
-  const config = useThemeConfig()
+  const { config, ready: configReady } = useThemeConfig()
   const [latencyChoice, setLatencyChoice] = useState<{ siteDefault: LatencyStyle; style: LatencyStyle } | null>(null)
   // 配置异步到达或默认档变化时，旧默认下的临时选择失效，所有延迟曲线一起跟随新默认。
   const latencyStyle = latencyChoice?.siteDefault === config.latencyStyle ? latencyChoice.style : config.latencyStyle
@@ -238,6 +239,10 @@ export default function App() {
   const [me, setMe] = useState<Me | null>(null)
   const [meError, setMeError] = useState("")
   const { nodes, error, closed } = useNodes()
+  const locations = useMemo(() => ({
+    confirmed: confirmedLocations(config.mapNodeLocations),
+    confirmedOnly: !configReady || config.mapConfirmedOnly,
+  }), [config.mapNodeLocations, config.mapConfirmedOnly, configReady])
   const [open, go] = useNodeRoute()
   const [nodeSort, setNodeSort] = useState<NodeSortPreference>(savedNodeSort)
   // The list's group tab, held here so it survives a visit to a node's page.
@@ -352,11 +357,11 @@ export default function App() {
   //     切分组时地球上的针与地区台数一起变；
   //   · 下面的列表再按地区收窄一层（`listView`）。
   // 这样「上头写着 JP 4 台、下面只剩 2 张卡片」不会出现：地球是分组的地图，不是列表的地图。
-  const regions = regionView(view.shown, globeOn ? region : null, regionGroup)
+  const regions = regionView(view.shown, globeOn ? region : null, regionGroup, locations)
   // 再叠一层搜索（口径见 @/lib/search）：这一层与地区筛选同一套——**下面那张列表与上面
   // 那行概览卡片一起收窄**，地球仍然是「分组的地图」（它画的是分组里有哪些地方，
   // 不是搜索结果热力图；地区列表点一行照样能把列表收窄到那个地区）。
-  const found = searchNodes(regions.shown, query)
+  const found = searchNodes(regions.shown, query, locations)
   const finance = isBudgetLayout(config.listTop)
   const billingRates = useBillingRates(found.shown, config.exchangeRates, open === null && (finance || nodeSort.mode === "monthly"))
   if (!nodeSort.readings && nodes?.length && isResourceSort(nodeSort.mode)) {
@@ -552,7 +557,7 @@ export default function App() {
             {hasSummary(config.listTop) && <SummaryCards nodes={found.shown} finance={finance} searching={found.active} billingRates={billingRates} />}
             {/* 节点地球：概览卡片之下、列表之上（上游就是这个次序）。 */}
             {globeOn && (
-              <Globe nodes={view.shown} flowCenterId={Number(config.mapFlowCenterId) || null} region={regions.current} regionGroup={regions.group} onRegion={(key, group) => { setRegion(key); setRegionGroup(group) }} onOpen={go} onWarm={warmDetail} />
+              <Globe nodes={view.shown} locations={locations} flowCenterId={Number(config.mapFlowCenterId) || null} region={regions.current} regionGroup={regions.group} onRegion={(key, group) => { setRegion(key); setRegionGroup(group) }} onOpen={go} onWarm={warmDetail} />
             )}
             {/* 一台都剩不下时说清楚是谁把它筛没的，并指回去哪儿取消 —— 否则访客只看到
                 一大片空白，会以为站点坏了。搜索那一层排在前面：它是最后叠上去、也是访客

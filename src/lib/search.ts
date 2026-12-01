@@ -3,6 +3,7 @@ import type { Node } from "@/lib/api"
 // （Node 自己剥类型），而 Node 不认 tsconfig 里那个 `@/` 别名 —— 值导入一律写相对路径，
 // 类型导入保留别名（会被剥掉，不影响运行）。本仓库已有的 lib 互引用也都是这么写的。
 import { regionOf } from "./globe.ts"
+import type { MapLocations } from "./map-locations.ts"
 import { CITY_HINTS } from "./world.ts"
 
 /**
@@ -188,9 +189,9 @@ export function searchTerms(query: string): string[] {
 }
 
 /** 一台机器**能被搜到的全部文本**（小写）。导出它是为了让单测逐字钉住都收了哪些字段。 */
-export function searchText(node: Node): string {
-  const region = regionOf(node)
-  const code = (node.country || "").trim().toUpperCase()
+export function searchText(node: Node, locations?: MapLocations): string {
+  const region = regionOf(node, locations)
+  const code = region?.code ?? (node.country || "").trim().toUpperCase()
   return [
     node.name,
     node.group ?? "",
@@ -243,14 +244,14 @@ function matchersFor(term: string): ((text: string) => boolean)[] {
 }
 
 /** 按关键词收窄一组节点。空词＝没在搜（原样返回，连数组都不必重建）。 */
-export function searchNodes(nodes: Node[], query: string): SearchResult {
+export function searchNodes(nodes: Node[], query: string, locations?: MapLocations): SearchResult {
   const terms = searchTerms(query)
   if (terms.length === 0) {
     return { shown: nodes, query, terms, active: false, hit: nodes.length, total: nodes.length }
   }
   const matchers = terms.map(matchersFor)
   const shown = nodes.filter((node) => {
-    const text = searchText(node)
+    const text = searchText(node, locations)
     // 词之间「且」：每个词那一组里命中一枚就算这个词过了。
     return matchers.every((group) => group.some((match) => match(text)))
   })

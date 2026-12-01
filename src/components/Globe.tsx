@@ -10,6 +10,7 @@ import { COARSE_WORLD_OUTLINES, WORLD_OUTLINES } from "@/lib/world"
 import { flatCamera, flatNodes, mapHitAreas, mapPaths, mapViewport, prepareMapRings, type FlatNode } from "@/lib/map"
 import { flowMapBounds, globeFlowPaths, globeFlowPoint, globeFlowView, mapFlowPaths, prepareGlobeFlows } from "@/lib/map-flow"
 import type { Node } from "@/lib/api"
+import type { MapLocations } from "@/lib/map-locations"
 import { Button } from "@/components/ui/button"
 
 /**
@@ -75,9 +76,10 @@ function measureLabel(text: string): number | null {
   return labelCtx.measureText(text).width
 }
 
-export function Globe({ nodes, flowCenterId, region, regionGroup, onRegion, onOpen, onWarm }: {
+export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onRegion, onOpen, onWarm }: {
   /** 当前分组里的节点（与概览卡片、下面的列表同一批）。 */
   nodes: Node[]
+  locations: MapLocations
   flowCenterId: number | null
   /** 选中的地区键（null = 全部）。 */
   region: string | null
@@ -103,14 +105,14 @@ export function Globe({ nodes, flowCenterId, region, regionGroup, onRegion, onOp
     [profile],
   )
   const flatPrep = useMemo(() => prepareMapRings(WORLD_OUTLINES), [])
-  const points = useMemo(() => globeNodes(nodes), [nodes])
+  const points = useMemo(() => globeNodes(nodes, locations), [nodes, locations])
   const labelCount = points.length
   const pointByKey = useMemo(() => new Map(points.map((point) => [point.key, point])), [points])
   const nodeById = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes])
   const flowNode = flowCenterId === null ? undefined : nodeById.get(flowCenterId)
   const flowPoint = flowNode && points.find((point) => point.nodeIds.includes(flowNode.id))
   const globeFlows = useMemo(() => flowNode && flowPoint ? prepareGlobeFlows(points, flowPoint, flowNode.online) : [], [points, flowPoint, flowNode])
-  const rows = useMemo(() => groupedRegionRows(nodes).flatMap(({ group, rows }) => rows.map((row) => ({ ...row, group }))), [nodes])
+  const rows = useMemo(() => groupedRegionRows(nodes, locations).flatMap(({ group, rows }) => rows.map((row) => ({ ...row, group }))), [nodes, locations])
   const sideBySide = useSyncExternalStore((notify) => subscribe(SIDE_BY_SIDE, notify), () => SIDE_BY_SIDE.matches)
   const regionHost = useRef<HTMLDivElement>(null)
   const [regionLayout, setRegionLayout] = useState({ height: sideBySide ? 180 : 236, columns: narrow ? 2 : 3, rowHeight: sideBySide ? 20 : 32, rowGap: 6, groupHeight: 30, groupGap: 10, pagerHeight: sideBySide ? 40 : 48 })
@@ -354,10 +356,10 @@ export function Globe({ nodes, flowCenterId, region, regionGroup, onRegion, onOp
       return
     }
     onRegion(key, group)
+    setPinned(Boolean(aim))
     if (aim) {
       setView({ lon: wrapLon(aim[0]), lat: clampLat(aim[1]) })
       setFlatView({ lon: wrapLon(aim[0]), lat: Math.max(-flatLatLimit, Math.min(flatLatLimit, aim[1])) })
-      setPinned(true)
     }
   }
 
@@ -651,7 +653,7 @@ export function Globe({ nodes, flowCenterId, region, regionGroup, onRegion, onOp
                         data-region-group={group}
                         aria-pressed={region === row.region.key && (regionGroup === null || regionGroup === group)}
                         onClick={() => pick(row.region.key, row.aim, group)}
-                        title={`${group || "未分组"} · ${row.region.label} · ${row.region.code} · ${row.count} 台${row.offline > 0 ? ` · ${row.offline} 台离线` : ""}`}
+                        title={`${group || "未分组"} · ${row.region.label}${row.region.code ? ` · ${row.region.code}` : ""} · ${row.count} 台${row.offline > 0 ? ` · ${row.offline} 台离线` : ""}`}
                       >
                         <span>
                           <RegionFlag code={row.region.code} />

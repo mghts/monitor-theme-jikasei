@@ -3,6 +3,7 @@
 // MAP_BASELINE_DIST 可指向保留的旧 dist，实测同夹具的地图尺寸作为前后对照。
 // MAP_CHECK_GROUP=interactions 仅运行节点悬停、选择与实时更新，便于失败后定向复验。
 // MAP_CHECK_GROUP=locations 仅运行小队同地点合并、地点引线、缩放与准确详情。
+// MAP_CHECK_GROUP=location-confirmation 验收国家回退、已确认地点与未定位筛选。
 // MAP_CHECK_GROUP=mobile-layout 对比保留旧版的手机上下留白，并检查标签、控件与节点交互。
 // MAP_CHECK_GROUP=flow 仅验收中心节点、流向动效、离线与分组。
 // MAP_CHECK_GROUP=appearance 验收简化界面、地点标签及放大的球体布局。
@@ -28,6 +29,7 @@ const DIST = resolve(process.env.MAP_DIST || 'dist')
 const BASELINE_DIST = process.env.MAP_BASELINE_DIST ? resolve(process.env.MAP_BASELINE_DIST) : null
 const INTERACTIONS_ONLY = process.env.MAP_CHECK_GROUP === 'interactions'
 const LOCATIONS_ONLY = process.env.MAP_CHECK_GROUP === 'locations'
+const LOCATION_CONFIRMATION_ONLY = process.env.MAP_CHECK_GROUP === 'location-confirmation'
 const MOBILE_LAYOUT_ONLY = process.env.MAP_CHECK_GROUP === 'mobile-layout'
 const NEIGHBORS_ONLY = LOCATIONS_ONLY && process.env.MAP_LOCATION_NEIGHBORS_ONLY === '1'
 const FLOW_ONLY = process.env.MAP_CHECK_GROUP === 'flow'
@@ -35,7 +37,7 @@ const APPEARANCE_ONLY = process.env.MAP_CHECK_GROUP === 'appearance'
 const COLORS_ONLY = process.env.MAP_CHECK_GROUP === 'colors'
 const COMPACT_ONLY = process.env.MAP_CHECK_GROUP === 'compact'
 const PAGINATION_ONLY = process.env.MAP_CHECK_GROUP === 'pagination'
-const TARGETED = INTERACTIONS_ONLY || LOCATIONS_ONLY || MOBILE_LAYOUT_ONLY || FLOW_ONLY || APPEARANCE_ONLY || COLORS_ONLY || COMPACT_ONLY || PAGINATION_ONLY
+const TARGETED = INTERACTIONS_ONLY || LOCATIONS_ONLY || LOCATION_CONFIRMATION_ONLY || MOBILE_LAYOUT_ONLY || FLOW_ONLY || APPEARANCE_ONLY || COLORS_ONLY || COMPACT_ONLY || PAGINATION_ONLY
 const TOUCH_ONLY = INTERACTIONS_ONLY && process.env.MAP_INTERACTION_TOUCH_ONLY === '1'
 let servingDist = MOBILE_LAYOUT_ONLY ? BASELINE_DIST || DIST : TARGETED ? DIST : BASELINE_DIST || DIST
 const CHROME = process.env.CHROME_PATH || [
@@ -112,6 +114,7 @@ const diagnostics = []
 const exceptions = []
 let base = 'http://127.0.0.1'
 let flowCenterId
+let locationSettings = {}
 let gruvboxOn = false
 let chrome, chromeError, ws
 let commandId = 0
@@ -126,7 +129,7 @@ const server = createServer((req, res) => {
     requests.push({ path: url.pathname + url.search, at: Date.now(), dist: servingDist })
     const body = url.pathname === '/api/me' ? { authed: false, github: false, public_page: true, site_name: '地图控件验收', history_days: 30 }
       : url.pathname === '/api/nodes' ? { nodes }
-        : url.pathname.endsWith('/config') ? { globeOn: true, cardStyle: 'detailed', listTop: 'groups', themeMode: 'system', mapFlowCenterId: flowCenterId, gruvboxOn }
+        : url.pathname.endsWith('/config') ? { globeOn: true, cardStyle: 'detailed', listTop: 'groups', themeMode: 'system', mapFlowCenterId: flowCenterId, gruvboxOn, ...locationSettings }
           : url.pathname === '/api/version' ? { version: '1.4.0' }
             : { metrics: [], ping: [], probes: {}, loss: {}, step: 60 }
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
@@ -1593,6 +1596,48 @@ async function compactRegionChecks() {
   servingDist = DIST
 }
 
+async function locationConfirmationChecks() {
+  nodes = [
+    makeNode(40, 'North Bergen-01', 'US', 'Fixtures'),
+    makeNode(41, 'Skopje-01', 'MK', 'Fixtures'),
+    makeNode(43, 'Tirana-01', 'AL', 'Fixtures'),
+    makeNode(44, '未知地点', '', 'Fixtures'),
+    makeNode(45, '刚添加的节点', 'BF', 'Fixtures'),
+  ]
+  const chooseRegion = (key) => evaluate((value) => {
+    const button = [...document.querySelectorAll('[data-region-key]')].find((row) => row.dataset.regionKey === value)
+    if (!button) throw Error(`找不到地区 ${value}`)
+    button.click()
+  }, key)
+  const countries = [
+    ['US · North Bergen', 40], ['MK · Skopje', 41], ['AL · Tirana', 43], ['BF', 45],
+  ]
+  for (const modeName of ['2d', '3d']) {
+    await preferences(modeName, '0')
+    for (const [key, id] of countries) {
+      await chooseRegion(key)
+      await waitFor((value) => document.querySelector(`.hit[data-node="${value}"]`) &&
+        document.querySelectorAll('[data-slot="card"] h3').length === 1, id)
+      check(`${modeName} ${key} 的信标与节点筛选一致`, true)
+    }
+    await chooseRegion('unlocated')
+    await waitFor(() => document.querySelector('[data-slot="card"] h3')?.textContent === '未知地点')
+    check(`${modeName} 未定位可筛选且无信标`, await evaluate(() => !document.querySelector('.hit[data-node="44"]')))
+    await screenshot(`location-confirmation-${modeName}`)
+  }
+  locationSettings = {
+    mapConfirmedOnly: true,
+    mapNodeLocations: '40|US|North Bergen|-74.01208|40.80427\n44|GB|自定义小镇|0|52',
+  }
+  await preferences('2d', '0')
+  await waitFor(() => !!document.querySelector('.hit[data-node="44"]'))
+  check('确认模式保留已确认地点并将未确认城市回退到国家', await evaluate(() => {
+    const keys = [...document.querySelectorAll('[data-region-key]')].map((row) => row.dataset.regionKey)
+    return keys.includes('US · North Bergen') && keys.includes('MK') && keys.includes('AL') &&
+      keys.some((key) => key.includes('自定义小镇')) && !keys.includes('MK · Skopje') && !keys.includes('unlocated')
+  }))
+}
+
 async function paginationChecks() {
   const original = nodes
   const places = [...new Map(CITY_HINTS.map((hint) => [hint.country + hint.name, hint])).values()].slice(0, 18)
@@ -1852,6 +1897,7 @@ try {
   if (COLORS_ONLY) await colorChecks()
   if (COMPACT_ONLY) await compactRegionChecks()
   if (PAGINATION_ONLY) await paginationChecks()
+  if (LOCATION_CONFIRMATION_ONLY) await locationConfirmationChecks()
   if (MOBILE_LAYOUT_ONLY) await mobileLayoutChecks()
   if (!TARGETED) {
   const initial = await state('first-visit')
@@ -2048,7 +2094,7 @@ try {
   await aggregateMarkerChecks()
   await flowChecks()
   }
-  if (!MOBILE_LAYOUT_ONLY && !FLOW_ONLY && !APPEARANCE_ONLY && !COLORS_ONLY && !COMPACT_ONLY && !PAGINATION_ONLY) {
+  if (!MOBILE_LAYOUT_ONLY && !FLOW_ONLY && !APPEARANCE_ONLY && !COLORS_ONLY && !COMPACT_ONLY && !PAGINATION_ONLY && !LOCATION_CONFIRMATION_ONLY) {
     if (!LOCATIONS_ONLY) await nodeInteractionChecks()
     if (!TOUCH_ONLY) await smallLocationChecks()
   }
@@ -2056,7 +2102,7 @@ try {
 } catch (error) {
   check('地图控件回归脚本完成', false, error.stack || String(error))
 } finally {
-  writeFileSync(join(OUT, 'report.json'), JSON.stringify({ output: OUT, dist: DIST, baselineDist: BASELINE_DIST, checkGroup: PAGINATION_ONLY ? 'pagination' : COMPACT_ONLY ? 'compact' : COLORS_ONLY ? 'colors' : APPEARANCE_ONLY ? 'appearance' : FLOW_ONLY ? 'flow' : MOBILE_LAYOUT_ONLY ? 'mobile-layout' : LOCATIONS_ONLY ? 'locations' : INTERACTIONS_ONLY ? 'interactions' : 'all', touchOnly: TOUCH_ONLY, neighborsOnly: NEIGHBORS_ONLY, base, preferences: { modeKey: MODE_KEY, spinKey: SPIN_KEY }, results, evidence, diagnostics, requests, exceptions }, null, 2))
+  writeFileSync(join(OUT, 'report.json'), JSON.stringify({ output: OUT, dist: DIST, baselineDist: BASELINE_DIST, checkGroup: process.env.MAP_CHECK_GROUP || 'all', touchOnly: TOUCH_ONLY, neighborsOnly: NEIGHBORS_ONLY, base, preferences: { modeKey: MODE_KEY, spinKey: SPIN_KEY }, results, evidence, diagnostics, requests, exceptions }, null, 2))
   writeFileSync(join(OUT, 'checks.log'), results.map((r) => `${r.ok ? 'PASS' : 'FAIL'}  ${r.name}${r.detail ? ' — ' + r.detail : ''}`).join('\n') + '\n')
   for (const call of pending.values()) { clearTimeout(call.timer); call.reject(new Error('CDP 已关闭')) }
   pending.clear()

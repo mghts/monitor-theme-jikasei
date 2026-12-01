@@ -160,8 +160,8 @@ export function useLocalFarm(): string {
  * 读回本站的设置。任何失败都回落默认值：后台没存过（Hub 回 `{}`）、旧 hub 没这个接口、
  * 反代拦了——都不该让公开页白屏或缺一块。收窄与迁移见 `normalizeConfig`。
  */
-export function useThemeConfig(): ThemeConfig {
-  const [config, setConfig] = useState(DEFAULTS)
+export function useThemeConfig() {
+  const [config, setConfig] = useState<ThemeConfig | null>(null)
   useEffect(() => {
     let active = true
     api<Partial<ThemeConfig>>(`/themes/${SHORT}/config`)
@@ -171,9 +171,9 @@ export function useThemeConfig(): ThemeConfig {
         setConfig(normalizeConfig(saved))
       })
       .catch(() => {
-        // 取不到设置（旧 hub、反代拦了）就维持默认值：公开页照常渲染，不该白屏或缺一块。
+        // 公开页继续用默认配置。没有读到地点确认设置时，地图只显示国家级位置。
       })
     return () => { active = false }
   }, [])
-  return config
+  return { config: config ?? DEFAULTS, ready: config !== null }
 }

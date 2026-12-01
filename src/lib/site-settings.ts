@@ -41,6 +41,10 @@ export type ThemeConfig = {
   globeOn: boolean
   /** 流向示意的中心节点 ID；空串关闭。 */
   mapFlowCenterId: string
+  /** 管理员确认的地点，每行 节点ID|国家码|地点名称|经度|纬度。 */
+  mapNodeLocations: string
+  /** 开启后，未手动确认的地点回退到国家级。 */
+  mapConfirmedOnly: boolean
   /** 站点用哪一档明暗：随系统 / 随北京时间自动 / 固定亮 / 固定暗（访客自己的开关优先）。 */
   themeMode: ThemeMode
   /** 可选 Gruvbox 配色；只存 Hub，与明暗模式独立，旧站默认关闭。 */
@@ -130,6 +134,8 @@ export const DEFAULTS: ThemeConfig = {
   // 关掉是**整块关**（地球不渲染、顶栏那枚开关也一起不出现），不是「访客还能自己开回来」的默认档。
   globeOn: true,
   mapFlowCenterId: "",
+  mapNodeLocations: "",
+  mapConfirmedOnly: false,
   // 明暗默认「随系统」：与 1.25.0 之前的行为一致（那时没有这一项，就是跟着系统走）。
   themeMode: "system",
   gruvboxOn: false,
@@ -248,6 +254,8 @@ export function normalizeConfig(saved: unknown): ThemeConfig {
     // 开关：只认真布尔。老站点配置里没有这个键（→ 默认显示）；写成 "false" 这种字符串不算数。
     globeOn: typeof s.globeOn === "boolean" ? s.globeOn : DEFAULTS.globeOn,
     mapFlowCenterId: Number.isSafeInteger(flowCenterId) && flowCenterId > 0 ? String(flowCenterId) : DEFAULTS.mapFlowCenterId,
+    mapNodeLocations: typeof s.mapNodeLocations === "string" ? s.mapNodeLocations : DEFAULTS.mapNodeLocations,
+    mapConfirmedOnly: typeof s.mapConfirmedOnly === "boolean" ? s.mapConfirmedOnly : DEFAULTS.mapConfirmedOnly,
     // 四档明暗：认不出来的取值（旧版本、手改）回落默认，别让页面卡在一个不存在的档上。
     themeMode: THEME_MODES.includes(s.themeMode as ThemeMode) ? (s.themeMode as ThemeMode) : DEFAULTS.themeMode,
     gruvboxOn: typeof s.gruvboxOn === "boolean" ? s.gruvboxOn : DEFAULTS.gruvboxOn,

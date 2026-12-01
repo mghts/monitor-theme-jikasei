@@ -143,14 +143,17 @@ eq(normalizeConfig({ cardStyle: "detail", showSummary: true }).latencyStyle, "br
 //   1.33.0 用户要求全球币种自动折算，新增「自定义汇率」作为无公开报价币种的补充 → **8 个**。
 //   1.35.0 新增可选「Gruvbox 配色」→ **9 个**。
 //   1.36.0 地图流向由站长指定中心节点 → **10 个**，仍使用现有分组。
+//   1.45.0 新增地点更正与确认模式 → **12 个**，地图设置独立成节。
 //   后续增加仍需有对应用户需求，避免后台配置无关扩张。
 const manifest = JSON.parse(readFileSync(new URL("../../theme.json", import.meta.url), "utf8"))
 const fields = manifest.config.filter((f: { type: string }) => f.type !== "title")
-if (fields.length > 10) {
-  failed++
-  console.error(`✗ theme.json 的非标题设置项有 ${fields.length} 个（> 10）：请核对新增字段的需求与布局`)
-}
-eq(fields.length, 10, "10 个设置项（含地图流向中心节点）")
+eq(fields.length, 12, "12 个设置项（含节点地点更正和确认模式）")
+eq(manifest.config.slice(0, 6).map((f: { key?: string; label: string }) => f.key ?? f.label),
+  ["地图", "globeOn", "mapFlowCenterId", "mapNodeLocations", "mapConfirmedOnly", "列表与卡片"],
+  "地图配置独立成节")
+eq(normalizeConfig({ mapNodeLocations: "40|US|North Bergen|-74.01208|40.80427", mapConfirmedOnly: true }).mapConfirmedOnly, true,
+  "确认模式保留站长显式设置")
+eq(normalizeConfig({ mapNodeLocations: [], mapConfirmedOnly: "true" }).mapNodeLocations, "", "无效的更正类型回退空设置")
 // 两边的 key 必须一一对上：面板按 theme.json 画表单，页面按 DEFAULTS 兜底。
 const keys = fields.map((f: { key: string }) => f.key).sort()
 eq(keys, Object.keys(DEFAULTS).sort(), "theme.json 的字段与 DEFAULTS 的键一致")

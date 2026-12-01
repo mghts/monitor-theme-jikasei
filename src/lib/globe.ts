@@ -17,6 +17,7 @@
  * 落在背面的点直接丢、跨过边缘的线段裁到边缘上，否则地球背面的大陆会翻到正面来。
  */
 import { CITY_HINTS, COUNTRY_CITY_FALLBACK, COUNTRY_LL, COUNTRY_NAMES, type Ring } from "./world.ts"
+import type { MapLocations } from "./map-locations.ts"
 import type { Node } from "@/lib/api"
 
 /** 画布与圆盘。上游 SVG 的 `viewBox="0 0 460 240"` 就是这几个数，改它们等于换一套构图。 */
@@ -653,17 +654,25 @@ export type Region = {
  *   ① 上游把 HK/TW 一并写成 CN（`displayRegionCountry`），这里**照实写 HK/TW** ——
  *      hub 给的就是 ISO 码，卡片上那面旗子也是按它取的，地球不该是另一套说法。
  *   ② 上游给认不出国家的节点一个 [80,30] 的兜底落点（它在图上是一枚假针），
- *      这里直接 `null` —— 认不出就不上地球，也不占地区列表的一行；下面的列表照旧有它。
+ *      这里直接 `null`。地区列表将其归入「未定位」，地图没有落点。
  *
  * ★ 城名的来源有**两层**（与上游 `fallbackCity` 同一顺序）：名字/分组里的同国线索优先，
  * 认不出时保留 `COUNTRY_CITY_FALLBACK` 的历史地区键，但显示名一律使用国家/地区全名。
  * 兜底这一层移植时漏过一次：HK 于是裂成「HK」与「HK · Hong Kong」两行，同一面旗并排
  * 出现两次（站长截图里那条就是它）；上游因为无条件兜底，一个 HK 永远只有一行。
  */
-export function regionOf(node: Node): Region | null {
+export function regionOf(node: Node, locations?: MapLocations): Region | null {
+  const confirmed = locations?.confirmed.get(node.id)
+  if (confirmed) {
+    const { code, label, base } = confirmed
+    const known = CITY_HINTS.some((hint) => hint.country === code && hint.name === label &&
+      hint.ll[0] === base[0] && hint.ll[1] === base[1])
+    const key = known ? `${code} · ${label}` : `${code} · ${label} @ ${base.join(",")}`
+    return { key, code, city: label, label, base }
+  }
   const code = (node.country || "").trim().toUpperCase()
   if (!code) return null
-  const hint = cityHint(node)
+  const hint = locations?.confirmedOnly ? null : cityHint(node)
   const base = hint?.ll ?? COUNTRY_LL[code]
   if (!base) return null
   const city = hint?.name ?? COUNTRY_CITY_FALLBACK[code] ?? ""
@@ -707,24 +716,27 @@ export function mergeRegion(_total: number, count: number): boolean {
  * 只与唯一的已识别地区合并，以兜底为显示落点；多个候选则保持独立，避免串联不同城市。
  * 这个显示归一化不修改 regionOf / regionRows，也不把未知节点认作某个城市。
  */
-export function globeNodes(nodes: Node[]): GlobeNode[] {
+export function globeNodes(nodes: Node[], locations?: MapLocations): GlobeNode[] {
   const placed: GlobeNode[] = []
   type Member = { node: Node; index: number; region: Region; knownCity: boolean }
-  const byRegion = new Map<string, { region: Region; members: Member[] }>()
+  const byRegion = new Map<string, { region: Region; members: Member[]; confirmed: boolean }>()
   nodes.forEach((node, index) => {
-    const region = regionOf(node)
+    const region = regionOf(node, locations)
     if (!region) return
-    const knownCity = cityHint(node) !== null
-    const bucket = byRegion.get(region.key) ?? { region, members: [] }
+    const confirmed = locations?.confirmed.has(node.id) ?? false
+    const knownCity = confirmed || (!locations?.confirmedOnly && cityHint(node) !== null)
+    const bucket = byRegion.get(region.key) ?? { region, members: [], confirmed: false }
     bucket.members.push({ node, index, region, knownCity })
-    // 历史 HK 等地区键可以同时含已识别与兜底成员；兜底坐标作为稳定显示锚点。
-    if (!knownCity) bucket.region = region
+    // 历史 HK 等地区键共用锚点。已确认坐标优先，其余沿用原来的兜底锚点。
+    if (confirmed || (!bucket.confirmed && !knownCity)) bucket.region = region
+    bucket.confirmed ||= confirmed
     byRegion.set(region.key, bucket)
   })
   for (const [key, bucket] of byRegion) {
-    if (!bucket.members.some((member) => !member.knownCity)) continue
+    if (bucket.confirmed || !bucket.members.some((member) => !member.knownCity)) continue
     const candidates = [...byRegion].filter(([otherKey, other]) =>
-      otherKey !== key && other.region.code === bucket.region.code && other.members.every((member) => member.knownCity)
+      otherKey !== key && other.region.code === bucket.region.code && !other.confirmed &&
+      other.members.every((member) => member.knownCity)
       && Math.abs(wrapLon(other.region.base[0] - bucket.region.base[0])) <= 0.05
       && Math.abs(other.region.base[1] - bucket.region.base[1]) <= 0.05,
     )
@@ -778,23 +790,26 @@ export function globeNodes(nodes: Node[]): GlobeNode[] {
 }
 
 /** 地区列表的一行。`offline` 是这一地区里离线的台数（行上那枚小点与悬停文案用它）。 */
-export type RegionRow = { region: Region; count: number; aim: [number, number]; offline: number }
-export function regionRows(nodes: Node[]): RegionRow[] {
+const UNLOCATED_REGION = { key: "unlocated", code: "", label: "未定位" }
+export type RegionRow = { region: Pick<Region, "key" | "code" | "label">; count: number; aim?: [number, number]; offline: number }
+export function regionRows(nodes: Node[], locations?: MapLocations): RegionRow[] {
   const map = new Map<string, RegionRow>()
   for (const node of nodes) {
-    const region = regionOf(node)
-    if (!region) continue
+    const place = regionOf(node, locations)
+    const region = place ?? UNLOCATED_REGION
     const row = map.get(region.key)
     if (row) {
       row.count += 1
       if (!node.online) row.offline += 1
-    } else map.set(region.key, { region, count: 1, aim: region.base, offline: node.online ? 0 : 1 })
+      if (place && locations?.confirmed.has(node.id)) row.aim = place.base
+    } else map.set(region.key, { region, count: 1, aim: place?.base, offline: node.online ? 0 : 1 })
   }
-  return [...map.values()].sort((a, b) => b.count - a.count || (a.region.key < b.region.key ? -1 : a.region.key > b.region.key ? 1 : 0))
+  return [...map.values()].sort((a, b) => Number(!a.aim) - Number(!b.aim) ||
+    b.count - a.count || (a.region.key < b.region.key ? -1 : a.region.key > b.region.key ? 1 : 0))
 }
 
 /** 分组沿用节点顺序，未分组放在最后；同一地点在不同组内分别计数。 */
-export function groupedRegionRows(nodes: Node[]): { group: string; rows: RegionRow[] }[] {
+export function groupedRegionRows(nodes: Node[], locations?: MapLocations): { group: string; rows: RegionRow[] }[] {
   const groups = new Map<string, Node[]>()
   for (const node of nodes) {
     const group = node.group ?? ""
@@ -803,8 +818,7 @@ export function groupedRegionRows(nodes: Node[]): { group: string; rows: RegionR
     else groups.set(group, [node])
   }
   return [...groups].sort(([a], [b]) => Number(!a) - Number(!b))
-    .map(([group, members]) => ({ group, rows: regionRows(members) }))
-    .filter(({ rows }) => rows.length > 0)
+    .map(([group, members]) => ({ group, rows: regionRows(members, locations) }))
 }
 
 export type RegionPageLayout = {
@@ -850,10 +864,11 @@ export function paginateRegionRows<T extends { group: string }>(rows: T[], layou
  * 选中地区的筛选：选中的地区已经不在了（节点下线/改名/换了分组）就回落「全部」，
  * 而不是停在一个什么都看不见的筛选上 —— 与 `groupView` 同一套归一化思路。
  */
-export function regionView(nodes: Node[], current: string | null, group: string | null = null) {
-  const rows = regionRows(nodes)
+export function regionView(nodes: Node[], current: string | null, group: string | null = null, locations?: MapLocations) {
+  const rows = regionRows(nodes, locations)
   const candidates = group === null ? nodes : nodes.filter((node) => (node.group ?? "") === group)
-  const shown = current === null ? [] : candidates.filter((node) => regionOf(node)?.key === current)
+  const shown = current === null ? [] : candidates.filter((node) =>
+    (regionOf(node, locations)?.key ?? UNLOCATED_REGION.key) === current)
   const valid = shown.length > 0 ? current : null
   return { rows, current: valid, group: valid === null ? null : group, shown: valid === null ? nodes : shown, total: nodes.length }
 }

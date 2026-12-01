@@ -9,6 +9,7 @@ import {
   layoutLabels, links, paginateRegionRows, prepareRings, regionOf, regionRows, regionView, sweepLonAt, sweepOpacity, trimLabel, VIEW, wrapLon, zoomView,
 } from "./globe.ts"
 import { CITY_HINTS, COARSE_WORLD_OUTLINES, COUNTRY_LL, COUNTRY_NAMES, WORLD_OUTLINES } from "./world.ts"
+import { confirmedLocations } from "./map-locations.ts"
 import type { Node } from "./api.ts"
 
 let failed = 0
@@ -207,6 +208,20 @@ for (const code of Object.keys(COUNTRY_LL)) {
   const region = regionOf(node(27, "Unnamed-01", code))
   ok(Boolean(region?.label && region.label !== code && region.label.length > 2), `${code} 兜底显示全名而非裸 ISO 码`)
 }
+// Independent code list: RIPE NCC's ISO 3166-1 alpha-2 table, 2026-12-01.
+const isoCountries = `
+AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW
+BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI
+FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN
+IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME
+MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF
+PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV
+SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS YE
+YT ZA ZM ZW
+`.trim().split(/\s+/)
+eq(Object.keys(COUNTRY_LL).sort(), isoCountries, "国家代表点覆盖独立 ISO 清单")
+ok(Object.values(COUNTRY_LL).every(([lon, lat]) => Number.isFinite(lon) && Math.abs(lon) <= 180 &&
+  Number.isFinite(lat) && Math.abs(lat) <= 90), "所有国家点都有有效经纬度")
 
 // 公开 /api/nodes 中未识别的地点；Johor、Andalusia 只确认行政区，不能虚构具体城市。
 const namedRegions: [string, string, string, [number, number]][] = [
@@ -219,10 +234,13 @@ const namedRegions: [string, string, string, [number, number]][] = [
   ["Valdivia-01", "CL", "Valdivia", [-73.2333, -39.8]],
   ["Xi’an-01", "CN", "Xi'an", [108.9398, 34.3416]],
   ["Andalusia-01, ES (JCloud)", "ES", "Andalusia", [-4.5756, 37.4634]],
+  ["North Bergen-01, US (FireVPS)", "US", "North Bergen", [-74.01208, 40.80427]],
+  ["Skopje-01, MK (Host.AL)", "MK", "Skopje", [21.43141, 41.99646]],
+  ["Tirana-01, AL (Host.AL)", "AL", "Tirana", [19.81866, 41.32744]],
 ]
 for (const [name, code, city, base] of namedRegions) {
   eq(regionOf(node(32, name, code)), { key: `${code} · ${city}`, code, city, label: city, base }, `${name} 按真实名称与所属国家识别`)
-  eq(cityHint(node(32, name, "US")), null, `${name} 不跨国匹配为美国城市`)
+  eq(cityHint(node(32, name, code === "US" ? "DE" : "US")), null, `${name} 不跨国匹配`)
 }
 for (const [name, code, city] of [
   ["Chișinău_01", "MD", "Chisinau"], ["Chişinău-01", "MD", "Chisinau"], ["基希讷乌一号", "MD", "Chisinau"],
@@ -255,7 +273,6 @@ eq(cityHint(node(28, "示例 Ashburn", "US"))?.name, "Ashburn", "新补的美国
 eq(regionOf(node(28, "示例 Ashburn", "US"))?.key, "US · Ashburn", "新线索进地区键（不再落裸的 US）")
 eq(regionOf(node(29, "某台机器", "RU"))?.key, "RU", "表外国家扩进来了（RU 现在上地球、进地区列表）")
 eq(regionOf(node(30, "某台机器二", "ZA"))?.key, "ZA", "同上（ZA）")
-ok(Object.keys(COUNTRY_LL).length >= 80, `国家表已覆盖常见 IDC 国家（${Object.keys(COUNTRY_LL).length} 国）`)
 ok(regionOf(node(31, "莫斯科一号", "RU"))?.key === "RU · Moscow", "莫斯科这类新城市线索也按城市落")
 
 const fleet = [
@@ -378,8 +395,8 @@ const rows = regionRows(fleet)
 //   —— 上游 `fallbackCity` 的兜底城名。漏掉它就会并排出现「HK」与「HK · Hong Kong」两行
 //   （同一面旗、同一个地方两行，站长截图里就是它）。四个 JP 名字里都没有城市线索，
 //   也一起落 `JP · Japan`（旧版这里会显示裸的「JP」）。
-eq(rows.map((r) => [r.region.key, r.count]), [["JP · Japan", 4], ["HK · Hong Kong", 2], ["CN", 1], ["CN · Guangzhou", 1], ["KR · Seoul", 1]], "地区分桶与台数（按台数从多到少）")
-eq(rows.reduce((sum, r) => sum + r.count, 0), 9, "各地区台数合计 = 有落点的机器数")
+eq(rows.map((r) => [r.region.key, r.count]), [["JP · Japan", 4], ["HK · Hong Kong", 2], ["CN", 1], ["CN · Guangzhou", 1], ["KR · Seoul", 1], ["unlocated", 1]], "地区分桶与台数（未定位放在末尾）")
+eq(rows.reduce((sum, r) => sum + r.count, 0), fleet.length, "各地区台数合计覆盖所有节点")
 // ★ 地区行也把离线台数带出来：列表里才看得见哪个地区有机器离线（行上那枚小点用它）。
 eq(rows.find((r) => r.region.key === "JP · Japan")?.offline, 0, "全在线的地区离线台数为 0")
 const offlineRows = regionRows(fleet.map((n) => (n.id === 7 ? { ...n, online: false } : n)))
@@ -406,6 +423,7 @@ const groupedFleet = [
 eq(groupedRegionRows(groupedFleet).map(({ group, rows }) => [group, rows.map((row) => [row.region.key, row.count, row.offline])]), [
   ["A", [["JP · Tokyo", 2, 0], ["JP · Osaka", 1, 0]]],
   ["B", [["JP · Tokyo", 1, 1]]],
+  ["无位置", [["unlocated", 1, 0]]],
   ["", [["JP · Tokyo", 1, 0]]],
 ], "分组标题沿节点顺序，组内独立合计，未分组在最后，不编造缺失地点")
 eq(regionView(groupedFleet, "JP · Tokyo", "A").shown.map((n) => n.id), [3100, 3102], "点击 A 组东京只筛出 A 组两台")
@@ -414,6 +432,23 @@ eq(regionView(groupedFleet, "JP · Tokyo", "").shown.map((n) => n.id), [3104], "
 eq(regionView(groupedFleet, "JP · Tokyo").shown.length, 4, "旧的全分组地区筛选仍兼容")
 eq(regionView(groupedFleet, "JP · Tokyo", "不存在").current, null, "分组失效时回落全部，不误筛其他分组的同城")
 eq(regionView(groupedFleet, null, "A").shown.length, 6, "取消地区选择同时取消地区内分组筛选")
+eq(regionView(groupedFleet, "unlocated", "无位置").shown.map((n) => n.id), [3105], "未定位也可以按组筛选")
+eq(regionRows(groupedFleet).find((row) => row.region.key === "unlocated")?.aim, undefined, "未定位没有地图落点")
+
+const confirmed = confirmedLocations("40|us|North Bergen|-74.01208|40.80427\r\n41|MK|Skopje|21.43141|41.99646\n42|GB|小镇|0|1\n43|AL|错误|1|91\n44|XX|错误|1|1\n45|US|缺经度||1\n46|US|非法数值|0x1|1\n40|US|无效重复|181|1")
+eq([...confirmed.keys()], [40, 41, 42], "设置逐行校验 ISO 代码、经纬范围和空值")
+const strict = { confirmed, confirmedOnly: true }
+const confirmationFleet = [node(40, "节点改名", "JP"), node(41, "Skopje-01", ""), node(42, "自定义地点", ""), node(43, "Tirana-01", "AL")]
+eq(globeNodes(confirmationFleet, strict).map((point) => point.region.label), ["North Bergen", "Skopje", "小镇", "Albania"], "已确认地点按 ID 生效，待确认只到国家级")
+eq(regionView(confirmationFleet, "US · North Bergen", null, strict).shown.map((n) => n.id), [40], "更正也用于地区筛选")
+const twins = confirmedLocations("50|US|Springfield|-89.65|39.8\n51|US|Springfield|-93.29|37.21")
+eq(globeNodes([node(50, "一", "US"), node(51, "二", "US")], { confirmed: twins, confirmedOnly: true }).length, 2,
+  "同国同名的两个自定义城市按坐标独立显示")
+const hkConfirmation = { confirmed: confirmedLocations("52|HK|Hong Kong|114.1694|22.3193"), confirmedOnly: true }
+for (const pair of [[node(52, "已核实", "HK"), node(53, "未核实", "HK")], [node(53, "未核实", "HK"), node(52, "已核实", "HK")]]) {
+  eq(globeNodes(pair, hkConfirmation)[0].ll, [114.1694, 22.3193], "共用地区键时确认坐标优先，地图结果与节点顺序无关")
+  eq(regionRows(pair, hkConfirmation)[0].aim, [114.1694, 22.3193], "共用地区键时右侧列表也使用确认坐标")
+}
 
 // 标题/行间距也必须计入分页预算；不能只数地区个数。
 const pageLayout = { height: 100, columns: 3, rowHeight: 20, rowGap: 6, groupHeight: 24, groupGap: 10 }
@@ -551,7 +586,6 @@ ok(WORLD_OUTLINES.every((r) => r.every(([lon, lat]) => Number.isFinite(lon) && N
 eq(COARSE_WORLD_OUTLINES.length, 8, "粗岸线 8 个环")
 // ★ 2026-10：国家表从原站那 12 国有意扩到常见 IDC 国家全集（表外国家在地区功能里
 //   完全看不见）。原表那 12 条要**逐字不变**，扩的是新增条目。
-eq(Object.keys(COUNTRY_LL).length, 87, "国家落点表覆盖到常见 IDC 国家（原站 12 国 + 75 国扩展）")
 eq(["HK", "JP", "DE", "NL", "US", "TW", "AU", "SG", "KR", "GB", "FR", "CN"].map((cc) => [cc, COUNTRY_LL[cc]]), [
   ["HK", [114.2, 22.3]], ["JP", [139.7, 35.7]], ["DE", [8.7, 50.1]], ["NL", [4.9, 52.4]],
   ["US", [-98.6, 39.8]], ["TW", [121.0, 23.7]], ["AU", [134.5, -25.7]], ["SG", [103.82, 1.35]],

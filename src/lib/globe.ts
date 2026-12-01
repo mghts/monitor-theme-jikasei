@@ -24,6 +24,14 @@ import type { Node } from "@/lib/api"
 export const VIEW = { w: 460, h: 240, cx: 230, cy: 120, r: 104 } as const
 export type GlobeView = Readonly<{ w: number; h: number; cx: number; cy: number; r: number }>
 export const GLOBE_ZOOM = { min: 50, max: 150, step: 5, default: 100 } as const
+export const GLOBE_LABEL = {
+  fontSize: 12,
+  strokeWidth: 3,
+  textOffset: 4,
+  sideOffset: 15,
+  lineGap: 16,
+  verticalInset: 12,
+} as const
 
 /** 缩放投影半径，保留文字大小；给完整圆盘、密集标签与底部说明留出空间。 */
 export function zoomView(percent: number, labelCount = 0): GlobeView {
@@ -31,8 +39,7 @@ export function zoomView(percent: number, labelCount = 0): GlobeView {
   const r = VIEW.r * zoom / 100
   // 左右数量差最多 2；用全部落点预留空间，避免自转过程中可见数量变化导致高度跳动。
   const rows = Math.ceil(Math.max(0, Number.isFinite(labelCount) ? labelCount : 0) / 2) + 1
-  const gap = rows > 14 ? 11 : 13
-  const h = Math.max(VIEW.h, r * 2 + 32, 24 + (rows - 1) * gap)
+  const h = Math.max(VIEW.h, r * 2 + 32, 2 * GLOBE_LABEL.verticalInset + (rows - 1) * GLOBE_LABEL.lineGap)
   return { w: VIEW.w, h, cx: VIEW.cx, cy: h / 2, r }
 }
 
@@ -571,35 +578,19 @@ export function globeCaption(lon: number, lat: number, quality: Quality): string
 
 /* ------------------------------------------------------------------ 节点落点 */
 
-/**
- * 标签宽度：等宽字体下一个半角 5.05、一个全角 8.6（上游同一份估法）。
- * 这是给「左右两摞标签要留多宽」用的，不需要像素级准确，只需要中西文有区别。
- *
- * ★ 它只是**兜底**：等宽字体实际字宽 ≈0.6em，这份估法偏小一成（上游也是这么估的），
- * 拿它判「这行字放不放得下」会漏 —— 漏了那半句话就被 SVG 的视口直接裁掉、页面上什么都不报。
- * 所以组件会传一个**真量**的函数进来（`measureText`，字体与 `.globe-label` 同一套）；
- * 量不出来（老浏览器、没有 canvas）才退回这里。
- */
-export function labelWidth(text: string): number {
-  let w = 0
-  for (let i = 0; i < text.length; i += 1) w += text.charCodeAt(i) > 255 ? 8.6 : 5.05
-  return w + 2
-}
-
-/** 保守字宽（上面那份 × 1.18）：用来判"这行字放不放得下"，宁可估宽一点。 */
+/** Canvas 不可用时按字号保守估计字宽，并计入描边。 */
 export function inkWidth(text: string): number {
-  return labelWidth(text) * 1.18
+  let width = GLOBE_LABEL.strokeWidth
+  for (const ch of text) width += GLOBE_LABEL.fontSize * (ch.charCodeAt(0) > 255 ? 1.1 : 0.65)
+  return width
 }
 
 /** 真量一行字有多宽（用户单位）。组件用 canvas 的 `measureText` 实现，纯函数层不认识 DOM。 */
 export type LabelMeasure = (text: string) => number
 
-/** `.globe-label` 是 `stroke-width: 3` + `paint-order: stroke`：墨迹比字宽每边还多 1.5。 */
-const INK_STROKE = 3
-
 /** 一行标签的墨迹宽度：给了真量函数就用它（更准、也更省字），否则退回估法。 */
 export function inkWidthWith(measure: LabelMeasure | undefined, text: string): number {
-  return measure ? measure(text) + INK_STROKE : inkWidth(text)
+  return measure ? measure(text) + GLOBE_LABEL.strokeWidth : inkWidth(text)
 }
 
 /**
@@ -915,8 +906,7 @@ export type Placed = GlobeNode & {
  *   ① 投影，投影不到的（在背面）直接不要；
  *   ② 左右分流：以圆心为界，中心附近 ±18 的按上一帧的选择留在原侧（否则在这个角度上会左右闪烁）；
  *   ③ 两侧数量差超过 2 就把**离中心最近**的那几个挪到对面（地理位置仍然主导）；
- *   ④ 每摞按 y 排序、等距铺开（间距 13，超过 14 行时压到 11），整摞居中于它们的平均高度，
- *      再夹在画布上下边界之间（各留 12）。
+ *   ④ 每摞按 y 排序并等距铺开，整摞居中于它们的平均高度，并留在画布上下边界内。
  *
  * `sides` 是跨帧记忆（信标键 → 左/右），由调用方持有（React 里放 ref）。
  *
@@ -962,10 +952,10 @@ export function layoutLabels(cam: Pick<Camera, "view" | "at">, points: GlobeNode
   const stack = (list: PlacedLabel[], x: number, end: boolean) => {
     if (!list.length) return
     list.sort((a, b) => a.py - b.py || a.index - b.index)
-    const top = 12
-    const bottom = cam.view.h - 12
-    // zoomView 按地点数计高度，通常保留 11/13 行距；错误传入过小画布时仍不越界。
-    const gap = Math.min(list.length > 14 ? 11 : 13, Math.max(0, bottom - top) / Math.max(1, list.length - 1))
+    const top = GLOBE_LABEL.verticalInset
+    const bottom = cam.view.h - top
+    // zoomView 已按地点数预留行距，较小的自定义画布仍需限制在边界内。
+    const gap = Math.min(GLOBE_LABEL.lineGap, Math.max(0, bottom - top) / Math.max(1, list.length - 1))
     const mean = list.reduce((sum, item) => sum + item.py, 0) / list.length
     let y0 = mean - ((list.length - 1) * gap) / 2
     if (y0 < top) y0 = top
@@ -980,8 +970,7 @@ export function layoutLabels(cam: Pick<Camera, "view" | "at">, points: GlobeNode
       sides.set(item.key, end ? "L" : "R")
     })
   }
-  // 两摞与圆盘保持 15 个用户单位间距。
-  const offset = cam.view.r + 15
+  const offset = cam.view.r + GLOBE_LABEL.sideOffset
   stack(left, cx - offset, true)
   stack(right, cx + offset, false)
   return visible.map(({ point, px, py, labels }) => {

@@ -185,7 +185,7 @@ function useTheme(siteMode: ThemeMode, gruvboxOn: boolean) {
     for (const old of head.querySelectorAll('meta[name="theme-color"]')) old.remove()
     const meta = document.createElement("meta")
     meta.name = "theme-color"
-    let color = gruvboxOn ? (dark ? "#1d2021" : "#f6edca") : (dark ? "#0d0c0a" : "#fafafa")
+    let color = dark ? (gruvboxOn ? "#1d2021" : "#0d0c0a") : "#ffffff"
     const probe = document.createElement("canvas")
     probe.width = probe.height = 1
     const ctx = probe.getContext("2d")

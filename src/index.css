@@ -13,9 +13,7 @@
 
 :root {
   --radius: 0.625rem;
-  /* 页面底色：参考站是 oklch(0.985) 那一档浅灰，卡片才「浮」得出来。原来两面都是纯白，
-     卡片只能靠描边+阴影区分，整页看着发闷。 */
-  --background: oklch(0.985 0 0);
+  --background: #fff;
   --foreground: oklch(0.18 0 0);
   --card: oklch(1 0 0);
   --card-foreground: oklch(0.18 0 0);
@@ -25,14 +23,13 @@
   --primary-foreground: oklch(0.99 0 0);
   --secondary: oklch(0.96 0 0);
   --secondary-foreground: oklch(0.18 0 0);
-  --muted: oklch(0.967 0.001 286.375);
+  --muted: oklch(0.967 0 0);
   --muted-foreground: oklch(0.52 0 0);
   --accent: oklch(0.955 0 0);
   --accent-foreground: oklch(0.18 0 0);
   --destructive: oklch(0.3 0 0);
-  /* 描边：参考站是这一档冷灰（带一点点蓝），比纯中性灰更像「卡片的一道线」。 */
-  --border: oklch(0.92 0.004 286.32);
-  --input: oklch(0.92 0.004 286.32);
+  --border: #e0e0e0;
+  --input: #e0e0e0;
   --ring: oklch(0.62 0 0);
   /* 九色调色板：曲线要用几组同时可分辨的线，单色阶在三组以上就只剩深浅，
      于是给延迟曲线一份真正的色相环（1-9 依次是蓝 / 橙 / 青 / 紫 / 红 / 绿 /
@@ -51,12 +48,12 @@
   --ok: oklch(0.6 0.15 155);
   --warn: oklch(0.62 0.15 70);
   /* 两种地图共用不透明陆地与岸线，避免 3D 海面叠色使陆地比 2D 更亮。 */
-  --globe-ocean: #f0f0ed;
-  --globe-land: #c1bdb2;
-  --globe-coast: #979184;
-  --globe-outline: #aaa497;
-  --globe-grid: #d2cfc6;
-  --globe-rim: rgba(61, 55, 42, 0.12);
+  --globe-ocean: #f1f1f1;
+  --globe-land: #bdbdbd;
+  --globe-coast: #8d8d8d;
+  --globe-outline: #a3a3a3;
+  --globe-grid: #cfcfcf;
+  --globe-rim: rgb(0 0 0 / 12%);
   --globe-flow: #3d5352;
   --globe-flow-pulse: #234743;
   --globe-flow-center: #785722;
@@ -86,7 +83,7 @@
 
      改完的实测（卡片底 vs 文字）：正文 **12.72:1**、弱化文字 **8.21:1**、主次亮度差 0.130
      （原站 12.83:1 / 8.41:1 / 0.125，基本重合）—— 仍远高于 WCAG AA 的 4.5:1，只是不再刺眼。
-     亮色一套**没动**（站长只提了全暗模式；亮色那套是 0.18/0.985）。 */
+     这一组色值只用于暗色。 */
   --background: oklch(0.155 0.004 85);
   --foreground: oklch(0.885 0.012 85);
   /* 卡片与"抬升面"各比改前抬 0.01：底色 0.145→0.155 之后，原来那两档间距会被压掉 9%
@@ -137,28 +134,10 @@
      the green. */
 }
 
-/* 可选 Gruvbox：暖灰与米纸底适度拉开层次，进度条仍跟随中性前景色。
-   概览重点读数、选中状态与图表使用少量彩色；不改布局、线形或数据口径。
+/* Gruvbox 亮色沿用中性底色，图表、状态和重点读数使用 Gruvbox 色值。
    色板来源：https://github.com/morhetz/gruvbox/blob/master/colors/gruvbox.vim */
 :root[data-palette="gruvbox"] {
-  --background: #f6edca;
-  --foreground: #282828;
-  --card: #f6edca;
-  --card-foreground: #282828;
-  --popover: #f6edca;
-  --popover-foreground: #282828;
-  --primary: #d79921;
-  --primary-foreground: #282828;
-  --secondary: #ebdbb2;
-  --secondary-foreground: #282828;
-  --muted: #ebdbb2;
-  --muted-foreground: #504945;
-  --accent: #ebdbb2;
-  --accent-foreground: #282828;
   --destructive: #9d0006;
-  --border: #d5c4a1;
-  --input: #d5c4a1;
-  --ring: #7c6f64;
   --chart-1: #076678;
   --chart-2: #af3a03;
   --chart-3: #427b58;
@@ -170,12 +149,6 @@
   --chart-9: #b16286;
   --ok: #79740e;
   --warn: #b57614;
-  --globe-ocean: #eee4c4;
-  --globe-land: #beb497;
-  --globe-coast: #938367;
-  --globe-outline: #a18f70;
-  --globe-grid: #cfc3a4;
-  --globe-rim: rgba(60, 56, 54, 0.13);
   --globe-flow: #3c5238;
   --globe-flow-pulse: #2d4935;
   --globe-flow-center: #76551f;
@@ -533,14 +506,10 @@
 .globe-node-options button:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .globe-selected-ring { fill: none; stroke: var(--foreground); stroke-width: 1.2; stroke-dasharray: 2 2; }
 .globe-selected-core { fill: var(--foreground); stroke: var(--card); stroke-width: 1.4; }
-/* 标签底下垫一道卡片底色的描边（paint-order: stroke）：引线从文字后面穿过去时
-   文字仍然读得出来。字体大小与字距照上游。 */
+/* 用卡片底色在文字背后描边，让标签在地图与引线上保持清晰。 */
 .globe-label {
   fill: var(--muted-foreground);
-  font-family: ui-monospace, SFMono-Regular, "IBM Plex Mono", monospace;
-  font-size: 9.35px;
   stroke: var(--card);
-  stroke-width: 3;
   paint-order: stroke;
   stroke-linejoin: round;
 }

@@ -4,7 +4,7 @@ import { Dialog, Tooltip } from "radix-ui"
 
 import {
   camera, clampLat, globeNodes, globeProfile, graticule, inkWidthWith, landPaths, layoutLabels,
-  GLOBE_ZOOM, prepareRings, groupedRegionRows, paginateRegionRows, VIEW, wrapLon, zoomView, type Placed, type Quality,
+  GLOBE_LABEL, GLOBE_ZOOM, prepareRings, groupedRegionRows, paginateRegionRows, VIEW, wrapLon, zoomView, type Placed, type PlacedLabel, type Quality,
 } from "@/lib/globe"
 import { COARSE_WORLD_OUTLINES, WORLD_OUTLINES } from "@/lib/world"
 import { flatCamera, flatNodes, mapHitAreas, mapPaths, mapViewport, prepareMapRings, type FlatNode } from "@/lib/map"
@@ -40,11 +40,10 @@ import { Button } from "@/components/ui/button"
  * 页面上什么都不报（见 references/svg-globe-port.md 第 2 条）。真量之后：
  * 放得下的不再截、放不下的截到真放得下，两侧都不再有「半个字」。
  *
- * 字体串与 index.css 的 `.globe-label` 必须一致（字号也在这里，改一处要改两处）。
  * 量不出来（老浏览器 / 没有 canvas）返回 null，调用方退回估法。
  */
-const LABEL_FONT = '9.35px ui-monospace, SFMono-Regular, "IBM Plex Mono", monospace'
-const LABEL_OFFSET = 3
+const LABEL_FONT_FAMILY = 'ui-monospace, SFMono-Regular, "IBM Plex Mono", monospace'
+const LABEL_EDGE_INSET = GLOBE_LABEL.sideOffset + GLOBE_LABEL.textOffset + 3
 let labelCtx: CanvasRenderingContext2D | null | undefined
 const MAP_MODE_KEY = "jikasei:map_mode"
 const MAP_SPIN_KEY = "jikasei:map_spin"
@@ -68,13 +67,20 @@ function measureLabel(text: string): number | null {
   if (labelCtx === undefined) {
     try {
       labelCtx = document.createElement("canvas").getContext("2d")
-      if (labelCtx) labelCtx.font = LABEL_FONT
+      if (labelCtx) labelCtx.font = `${GLOBE_LABEL.fontSize}px ${LABEL_FONT_FAMILY}`
     } catch {
       labelCtx = null
     }
   }
   if (!labelCtx) return null
   return labelCtx.measureText(text).width
+}
+
+function labelAnchor(label: PlacedLabel) {
+  return {
+    x: label.lx + (label.end ? -GLOBE_LABEL.textOffset : GLOBE_LABEL.textOffset),
+    y: label.ly + GLOBE_LABEL.textOffset,
+  }
 }
 
 export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onRegion, onOpen, onWarm }: {
@@ -403,9 +409,8 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
     const room = narrow ? 0 : (box.w / scale - globeFrame.w) / 2
     // 撑开最多 36：再长宁可截字（见 labelMax），也不能让地球被挤小一圈 ——
     // 460 的画布撑到 532 已经让圆盘小 13%，再多就不是"复刻"那个地球了。
-    // 标签距边缘的余量会跟随圆盘半径变化；默认是上游的 123。
-    const labelEdge = globeFrame.cx - globeFrame.r - 15
-    const pad = Math.max(0, Math.min(36, ink + 6 - (labelEdge + room)))
+    const labelRoom = globeFrame.cx - globeFrame.r - LABEL_EDGE_INSET
+    const pad = Math.max(0, Math.min(36, ink - (labelRoom + room)))
     return {
       pad,
       room,
@@ -432,13 +437,11 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
    *
    *   · 容器比画布**高**（桌面）：缩放由高度定死，撑开 viewBox 只改坐标框、不改缩放，
    *     但两侧的余量会**正好少掉 pad** —— 撑开的 pad 是从余量里拿的，两者相加等于
-   *     把同一段空白算两遍。可用的就是 `123 + room`。
+   *     把同一段空白算两遍。可用余量由 `room` 决定。
    *   · 容器比画布**宽**（手机按宽度贴合）：`room = 0`，撑开的 pad 让整个画布（含标签）
-   *     等比缩小，标签反而多出 pad 的余量 —— 可用的是 `123 + pad`。
-   *
-   * 取 max 两种情况都对；再用 -6 留一点墨迹余量（描边是 3，见 inkWidthWith）。
+   *     等比缩小，可用余量由 `pad` 决定。
    */
-  const labelMax = frame.cx - frame.r - 15 + Math.max(canvas.room, canvas.pad) - 6
+  const labelMax = frame.cx - frame.r - LABEL_EDGE_INSET + Math.max(canvas.room, canvas.pad)
 
   // ★ 每一帧在这里算一遍：岸线（几百个点）、经纬网和节点标记。
   // 这些函数都是纯的（标签左右侧的记忆那个 Map 由调用方持有），没有副作用。
@@ -463,7 +466,8 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
     : flowNode && flatFlowCenter ? mapFlowPaths(flatPoints, flatFlowCenter, flowNode.online, markerScale, flat) : []
   const flowBounds = mode === "2d" && flowPaths.length ? flowMapBounds(flat) : null
   const flowLabels = flowPaths.length > 0 ? globePlaced.flatMap((point) => point.labels) : []
-  const flowLabelGap = 4 * pixelScale
+  // 保留 8px 可见空隙，并给 2px 的光点描边预留一半宽度。
+  const flowLabelGap = 9 * pixelScale
   // 不同城市的信标仍保留真实位置；重叠点击区按最近中心分开，不再被上层的针盖住。
   const hitAreas = mapHitAreas(placed, 9 * markerScale)
   const aim = region ? rows.find((row) => row.region.key === region)?.aim : undefined
@@ -507,9 +511,13 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
                   <rect x={-canvas.pad} y={0} width={frame.w + canvas.pad * 2} height={frame.h} fill="white" />
                   {/* 用当前帧的字宽给线和光点让出空白，也保留标签引线。 */}
                   {flowLabels.map((label) => {
-                    const x = label.lx + (label.end ? -LABEL_OFFSET - label.width : LABEL_OFFSET)
-                    return <rect key={label.key} x={x - 1.5 - flowLabelGap} y={label.ly - 8 - flowLabelGap}
-                      width={label.width + 3 + 2 * flowLabelGap} height={15 + 2 * flowLabelGap} rx={flowLabelGap / 2} fill="black" />
+                    const { x, y } = labelAnchor(label)
+                    const halfStroke = GLOBE_LABEL.strokeWidth / 2
+                    const left = label.end ? x - label.width + halfStroke : x - halfStroke
+                    const top = y - GLOBE_LABEL.fontSize - halfStroke
+                    const height = GLOBE_LABEL.fontSize * 1.4 + GLOBE_LABEL.strokeWidth
+                    return <rect key={label.key} x={left - flowLabelGap} y={top - flowLabelGap}
+                      width={label.width + 2 * flowLabelGap} height={height + 2 * flowLabelGap} fill="black" />
                   })}
                 </mask>
               )}
@@ -745,7 +753,8 @@ function Pin({ p, hitArea, members, markerScale, glowId, active, tooltipOpen, ch
           : <circle className="globe-pin-highlight" cx={-0.768} cy={-0.864} r={0.384} />}
         </g>
       </g>
-      {labels.map((label) => <text key={label.key} className="globe-label" aria-hidden="true" data-label-node={label.id} data-pin-key={p.key} x={label.lx + (label.end ? -LABEL_OFFSET : LABEL_OFFSET)} y={label.ly + LABEL_OFFSET} textAnchor={label.end ? "end" : "start"}>
+      {labels.map((label) => <text key={label.key} className="globe-label" aria-hidden="true" data-label-node={label.id} data-pin-key={p.key}
+        {...labelAnchor(label)} fontFamily={LABEL_FONT_FAMILY} fontSize={GLOBE_LABEL.fontSize} strokeWidth={GLOBE_LABEL.strokeWidth} textAnchor={label.end ? "end" : "start"}>
         {label.label}
       </text>)}
       <Tooltip.Trigger asChild>

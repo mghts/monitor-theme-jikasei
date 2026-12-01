@@ -550,8 +550,7 @@ eq(trimLabel("短", 200), "短", "放得下就不截")
 const tight = trimLabel("JP · Example Tokyo Datacenter Gen 2", 120)
 ok(tight.endsWith("…") && tight.length < "JP · Example Tokyo Datacenter Gen 2".length, `超长的要截：${tight}`)
 ok(inkWidth(tight) <= 120, `截完必须真的放得下（${inkWidth(tight).toFixed(1)} ≤ 120）`)
-eq(inkWidth("abcd"), labelWidthOf4(), "inkWidth = 那份估法 × 1.18（保守一档）")
-function labelWidthOf4() { return (5.05 * 4 + 2) * 1.18 }
+ok(inkWidth("abcd") > 4 * 12 * 0.6 + 3, "无 Canvas 时，按放大后的等宽字和描边保守估宽")
 
 // 同一份节点、给定很小的余量：每一行都截到余量之内，位置排布不受影响。
 const tightlaid = layoutLabels(cam, placed, new Map(), 100)

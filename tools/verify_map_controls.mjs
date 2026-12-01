@@ -1445,7 +1445,11 @@ async function flowChecks() {
     const svg = document.querySelector('svg[data-map-canvas]')
     const mask = svg.querySelector('[data-map-flow-label-mask]')
     if (!mask) return null
-    const labels = [...svg.querySelectorAll('.globe-label')].map((label) => label.getBBox())
+    const labels = [...svg.querySelectorAll('.globe-label')].map((label) => {
+      const { x, y, width, height } = label.getBBox()
+      const style = getComputedStyle(label)
+      return { x, y, width, height, fontSize: parseFloat(style.fontSize), halfStroke: parseFloat(style.strokeWidth) / 2 }
+    })
     const shields = [...mask.querySelectorAll('rect[fill="black"]')].map((rect) => rect.getBBox())
     const group = svg.querySelector('.globe-flow-route')?.parentElement
     const paths = [...group.querySelectorAll('.globe-flow-track')].filter((path) => path.getTotalLength() > 0)
@@ -1456,10 +1460,10 @@ async function flowChecks() {
     const gap = Math.min(...labels.map((box, index) => {
       const shield = shields[index]
       return !shield ? 0 : Math.min(box.x - shield.x, box.y - shield.y,
-        shield.x + shield.width - box.x - box.width, shield.y + shield.height - box.y - box.height)
-    })) * svg.getScreenCTM().a
+        shield.x + shield.width - box.x - box.width, shield.y + shield.height - box.y - box.height) - box.halfStroke
+    })) * svg.getScreenCTM().a - 1 // 移动光点的描边不随 SVG 缩放。
     return { count: labels.length, shields: shields.length, groupMask: group.getAttribute('mask') === `url(#${mask.id})`,
-      gap, crossings, longitude: Number(svg.dataset.cameraLongitude), positions: shields.map(({ x, y }) => [x, y]) }
+      gap, fontSize: Math.min(...labels.map((box) => box.fontSize)), crossings, longitude: Number(svg.dataset.cameraLongitude), positions: shields.map(({ x, y }) => [x, y]) }
   })
   for (const width of [1440, 320]) {
     await viewport(width, width === 320 ? 844 : 1000)
@@ -1467,15 +1471,25 @@ async function flowChecks() {
     await waitFor(() => !!document.querySelector('[data-map-flow-label-mask]'))
     const initial = await protectedLabels()
     check(`3D/${width}：实际穿过文字的流向线由同一遮罩让开`, initial.crossings > 0 && initial.groupMask
-      && initial.count === initial.shields && initial.gap > 2.5, JSON.stringify(initial))
+      && initial.count === initial.shields && initial.fontSize >= 12 && initial.gap >= 7.5, JSON.stringify(initial))
     await screenshot(`flow-3d-label-clearance-${width}`)
     if (width === 1440) {
       await mouseDrag(31, 0)
       const rotated = await protectedLabels()
       check('3D 转动时遮罩跟随标签并留有间距', rotated.longitude !== initial.longitude
         && JSON.stringify(rotated.positions) !== JSON.stringify(initial.positions) && rotated.groupMask && rotated.count === rotated.shields
-        && rotated.gap > 2.5, JSON.stringify(rotated))
+        && rotated.gap >= 7.5, JSON.stringify(rotated))
     }
+    await evaluate(() => {
+      const input = document.querySelector('.globe-controls input')
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '150')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await waitFor(() => document.querySelector('.globe-controls output')?.textContent === '150%')
+    await sleep(250)
+    const zoomed = await protectedLabels()
+    check(`3D/${width}：放大到 150% 仍在文字描边外给光点留白`, zoomed.groupMask && zoomed.count === zoomed.shields
+      && zoomed.gap >= 7.5, JSON.stringify(zoomed))
   }
   locationSettings = {}
   flowCenterId = undefined
@@ -1566,7 +1580,7 @@ async function compactRegionChecks() {
     }
   }
   const places = [...new Map(CITY_HINTS.map((hint) => [hint.country + ' · ' + hint.name, hint])).values()].slice(0, 36)
-  const expectedKeys = places.map((hint) => hint.country + ' · ' + hint.name).sort()
+  const expectedKeys = [...places.map((hint) => hint.country + ' · ' + hint.name), 'unlocated'].sort()
   const fixture = places.map((hint, i) => makeNode(2000 + i, hint.name + '-01', hint.country, i < 32 ? '多地区' : '少地区'))
   nodes = [...fixture, makeNode(2999, '无位置节点', '', '多地区')]
   flowCenterId = '2000'
@@ -1575,15 +1589,15 @@ async function compactRegionChecks() {
     await preferences(selectedMode, '0')
     const tag = '地区分页/' + width + '/' + selectedMode
     const first = await panel(), initialMap = await state(tag + '/first')
-    check(tag + '：页数、每页容量与全部台数准确', first.total === 36 && first.all === 37 && first.pages >= 2 && first.keys.length > 0 && first.keys.length < 36 && first.prev === true && first.next === false)
-    check(tag + '：地区总数和全部节点数在右侧对齐', first.regionCount === 36 && first.allLabel === '全部节点' && first.countsAligned, JSON.stringify(first))
+    check(tag + '：页数、每页容量与全部台数准确', first.total === expectedKeys.length && first.all === 37 && first.pages >= 2 && first.keys.length > 0 && first.keys.length < expectedKeys.length && first.prev === true && first.next === false)
+    check(tag + '：地区总数和全部节点数在右侧对齐', first.regionCount === expectedKeys.length && first.allLabel === '全部节点' && first.countsAligned, JSON.stringify(first))
     const seen = [...first.keys]
     for (let page = 2; page <= first.pages; page++) {
       await turn(true, width === 320)
       const current = await panel(), snapshot = await state(tag + '/' + page)
       seen.push(...current.keys)
       check(tag + '：第 ' + page + ' 页不撑高面板、不改变地图或筛选', current.page === page && Math.abs(current.height - first.height) <= 1 && geometry(snapshot) === geometry(initialMap) && snapshot.cards.length === 37 && !snapshot.overflow)
-      check(tag + '：第 ' + page + ' 页保留地区总数和节点总数', current.regionCount === 36 && current.all === 37)
+      check(tag + '：第 ' + page + ' 页保留地区总数和节点总数', current.regionCount === expectedKeys.length && current.all === 37)
     }
     const last = await panel()
     check(tag + '：所有地区可翻页到达且无重复遗漏，末页正确禁用', JSON.stringify(seen.sort()) === JSON.stringify(expectedKeys) && last.next === true && last.prev === false)
@@ -1623,12 +1637,12 @@ async function compactRegionChecks() {
   await sleep(250)
   check('改变窗口宽度后选中地区仍在当前页', (await panel()).keys.includes(resizeKey) && (await state()).cards.length === 1)
   await allRegions()
-  await turn()
+  if ((await panel()).page === 1) await turn()
   nodes = fixture.slice(0, 5)
   await waitFor(() => document.querySelector('.globe-regions')?.dataset.regionTotal === '5')
   check('实时删除地区后纠正页码，未出现空白页', (await panel()).page === 1 && (await panel()).pages === 1 && (await panel()).keys.length === 5)
   nodes = [...fixture, makeNode(2999, '无位置节点', '', '多地区')]
-  await waitFor(() => document.querySelector('.globe-regions')?.dataset.regionTotal === '36')
+  await waitFor((count) => Number(document.querySelector('.globe-regions')?.dataset.regionTotal) === count, expectedKeys.length)
   check('实时恢复地区后不复活旧末页', (await panel()).page === 1 && (await panel()).keys.length > 0)
   nodes = [
     makeNode(3100, 'Tokyo A1', 'JP', '常用节点'), makeNode(3101, 'Tokyo A2', 'JP', '常用节点', false),
@@ -1654,9 +1668,9 @@ async function compactRegionChecks() {
       }
     })
     const tag = '分组地区/' + width + '/' + selectedMode
-    check(tag + '：标题独占整行，组内列数正确，未分组独立展示', grouped.titles.length >= 2 && grouped.titles.every((title, i) => title === ['常用节点', '备用节点', '未分组'][i]) && grouped.columns.every((n) => n === (width <= 720 ? 2 : 3)) && grouped.fullTitles, JSON.stringify(grouped))
+    check(tag + '：标题独占整行，组内列数正确，未分组独立展示', grouped.titles.length >= 2 && grouped.titles.every((title, i) => title === ['常用节点', '备用节点', '无位置', '未分组'][i]) && grouped.columns.every((n) => n === (width <= 720 ? 2 : 3)) && grouped.fullTitles, JSON.stringify(grouped))
     if (width >= 900) check(tag + '：左右等宽，地区区域较旧版加宽', Math.abs(grouped.main - grouped.side) <= 2)
-    check(tag + '：同城按组独立计数，缺失位置不编造城市', JSON.stringify(grouped.tokyo) === JSON.stringify([['常用节点', 2], ['备用节点', 1]]) && grouped.placed <= 9 && grouped.placed >= 8 && (await panel()).all === 10)
+    check(tag + '：同城按组独立计数，地区计数包含未定位节点', JSON.stringify(grouped.tokyo) === JSON.stringify([['常用节点', 2], ['备用节点', 1]]) && grouped.placed <= 10 && grouped.placed >= 8 && (await panel()).all === 10)
     layoutChecks(tag, await state())
     if ([1440, 390].includes(width)) await screenshot('grouped-regions-' + width + '-' + selectedMode + '-light')
     if (width === 1440) {
@@ -1668,8 +1682,8 @@ async function compactRegionChecks() {
     await waitFor(() => document.querySelectorAll('[data-slot="card"] h3').length === 2)
     const first = await state()
     const selected = await panel()
-    check(tag + '：点击常用东京只筛两台，地图保持全部当前节点', JSON.stringify(first.cards) === JSON.stringify(['Tokyo A1', 'Tokyo A2']) && selected.all === 10 && selected.total === 8)
-    check(tag + '：已定位时地区计数仍按分组条目统计并对齐', selected.regionCount === 8 && selected.countsAligned && await evaluate(() => document.querySelector('.globe-side-status')?.textContent === '已定位'))
+    check(tag + '：点击常用东京只筛两台，地图保持全部当前节点', JSON.stringify(first.cards) === JSON.stringify(['Tokyo A1', 'Tokyo A2']) && selected.all === 10 && selected.total === 9)
+    check(tag + '：已定位时地区计数仍按分组条目统计并对齐', selected.regionCount === 9 && selected.countsAligned && await evaluate(() => document.querySelector('.globe-side-status')?.textContent === '已定位'))
     await evaluate(() => document.querySelector('[data-region-group="备用节点"][data-region-key="JP · Tokyo"]').click())
     await waitFor(() => document.querySelectorAll('[data-slot="card"] h3').length === 1)
     check(tag + '：点击同城另一分组正确切换，不误取消选择', (await state()).cards[0] === 'Tokyo B' && await evaluate(() => document.querySelectorAll('[data-region-key][aria-pressed="true"]').length === 1))
@@ -1853,6 +1867,8 @@ async function colorChecks() {
     const paint = (selector, key = 'stroke') => rgb(getComputedStyle(svg.querySelector(selector))[key])
     return {
       land, sea, card, landFill: paint('.globe-land', 'fill'), coast: paint('.globe-coast'),
+      page: rgb(getComputedStyle(document.body).backgroundColor),
+      themeColor: rgb(document.querySelector('meta[name="theme-color"]').content),
       track: paint('.globe-flow-route[data-active="true"] .globe-flow-track:not(.globe-flow-back)'),
       trackOpacity: Number(getComputedStyle(svg.querySelector('.globe-flow-track:not(.globe-flow-back)')).opacity),
       pulse: paint('.globe-flow-pulse'), center: paint('.globe-flow-center'),
@@ -1886,6 +1902,10 @@ async function colorChecks() {
           diagnostics.push({ colors: tag, before, ...colors })
           if (before) continue
           const land = mean(colors.land), sea = mean(colors.sea)
+          if (!dark) {
+            check(tag + '：亮色页面、卡片和浏览器主题均为纯白', [colors.page, colors.card, colors.themeColor].every((rgb) => rgb.every((channel) => channel === 255)))
+            check(tag + '：亮色地图的陆地、海面及岸线为中性灰', [land, sea, colors.coast].every((rgb) => Math.max(...rgb) - Math.min(...rgb) <= 1))
+          }
           const gap = dark ? brightness(land) - brightness(sea) : brightness(sea) - brightness(land)
           check(tag + '：真实填充陆海分明', colors.land.length > 20 && colors.sea.length > 20 && gap >= 18, 'land=' + land.map(Math.round) + ', sea=' + sea.map(Math.round) + ', gap=' + gap.toFixed(1))
           const backgrounds = [land, sea, colors.card]

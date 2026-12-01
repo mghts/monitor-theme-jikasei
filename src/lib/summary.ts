@@ -1,5 +1,5 @@
 import type { Node } from "@/lib/api"
-import { daysUntil } from "./format.ts"
+import { daysUntil, osName } from "./format.ts"
 
 export type Expirations = {
   next: { id: number; name: string; days: number } | null
@@ -91,4 +91,117 @@ export function summarize(nodes: Node[]): Fleet {
     if (!fleet.busiest || m.cpu > fleet.busiest.cpu) fleet.busiest = { name: node.name, cpu: m.cpu }
   }
   return fleet
+}
+
+type Resource = { capacity: number; sampledCapacity: number; used: number; reporting: number }
+type Count = { label: string; count: number }
+
+const unreported = "未上报"
+const unidentified = "未识别"
+const missingFact = /^(?:unknown|n\/?a|-)?$/i
+const architectures = new Map([
+  ["x86_64", "x86_64"], ["amd64", "x86_64"], ["x64", "x86_64"],
+  ["aarch64", "ARM64"], ["arm64", "ARM64"],
+  ["x86", "x86"], ["i386", "x86"], ["i486", "x86"], ["i586", "x86"], ["i686", "x86"],
+])
+const virtualization = new Map([
+  ["physical", "Bare Metal"], ["none", "Bare Metal"], ["bare metal", "Bare Metal"],
+  ["kvm", "KVM"], ["lxc", "LXC"], ["lxc-libvirt", "LXC"], ["docker", "Docker"],
+  ["openvz", "OpenVZ"], ["qemu", "QEMU"], ["xen", "Xen"], ["vmware", "VMware"],
+  ["microsoft", "Hyper-V"], ["hyper-v", "Hyper-V"], ["oracle", "VirtualBox"], ["virtualbox", "VirtualBox"],
+  ["wsl", "WSL"], ["podman", "Podman"], ["bhyve", "bhyve"], ["systemd-nspawn", "systemd-nspawn"],
+])
+
+const osFamilies: [string, RegExp][] = [
+  ["Debian", /^debian\b/i], ["Ubuntu", /^ubuntu\b/i], ["Alpine", /^alpine\b/i],
+  ["CentOS Stream", /^centos stream\b/i], ["CentOS", /^centos\b/i],
+  ["Rocky Linux", /^rocky\b/i], ["AlmaLinux", /^almalinux\b/i],
+  ["Red Hat Enterprise Linux", /^(?:red hat enterprise linux|rhel)\b/i],
+  ["Fedora", /^fedora\b/i], ["Arch Linux", /^arch linux\b/i],
+  ["openSUSE", /^opensuse\b/i], ["SUSE Linux Enterprise", /^suse linux enterprise\b/i],
+  ["Oracle Linux", /^oracle linux\b/i], ["Amazon Linux", /^amazon linux\b/i],
+  ["Windows Server", /^(?:microsoft )?windows server\b/i], ["Windows", /^(?:microsoft )?windows\b/i],
+  ["macOS", /^(?:macos|mac os x|os x)\b/i],
+]
+
+const cpuBrands: [string, RegExp][] = [
+  ["Intel", /\b(?:intel|genuineintel|xeon|celeron|pentium)\b/i],
+  ["AMD", /\b(?:amd|authenticamd|epyc|ryzen|athlon|opteron)\b/i],
+  ["Apple", /\bapple\b/i], ["Amazon", /\b(?:amazon|aws|graviton\d*)\b/i],
+  ["Ampere", /\b(?:ampere|altra)\b/i], ["Qualcomm", /\b(?:qualcomm|snapdragon)\b/i],
+  ["HiSilicon", /\b(?:hisilicon|kunpeng)\b/i], ["Loongson", /\bloongson\b/i],
+  ["Hygon", /\bhygon\b/i], ["IBM", /\b(?:ibm|power\d+)\b/i],
+  ["NVIDIA", /\bnvidia\b/i], ["Broadcom", /\bbroadcom\b/i], ["Cavium", /\bcavium\b/i],
+  ["Fujitsu", /\b(?:fujitsu|a64fx)\b/i], ["Samsung", /\b(?:samsung|exynos)\b/i],
+  ["Microsoft", /\b(?:microsoft|azure-cobalt)\b/i], ["Phytium", /\bphytium\b/i],
+  ["Arm", /\b(?:arm(?:v\d+)?|neoverse|cortex)\b/i],
+]
+
+function fact(value: string): string {
+  const trimmed = value.trim().replace(/\s+/g, " ")
+  return missingFact.test(trimmed) ? "" : trimmed
+}
+
+function categorizedFact(value: string, labels: ReadonlyMap<string, string>): string {
+  const name = fact(value)
+  return labels.get(name.toLowerCase()) ?? (name || unreported)
+}
+
+function operatingSystem(value: string): string {
+  const name = fact(value)
+  if (!name) return unreported
+  return osFamilies.find(([, pattern]) => pattern.test(name))?.[0] ??
+    (osName(name).replace(/\s+v?\d+(?:[.\s]|$).*$/i, "").trim() || name)
+}
+
+function countFacts(nodes: Node[], labelOf: (node: Node) => string): Count[] {
+  const counts = new Map<string, Count>()
+  for (const node of nodes) {
+    const label = labelOf(node)
+    const key = label.toLowerCase()
+    const entry = counts.get(key) ?? { label, count: 0 }
+    entry.count++
+    counts.set(key, entry)
+  }
+  const uncertain = (label: string) => label === unreported || label === unidentified
+  return [...counts.values()].sort((a, b) => Number(uncertain(a.label)) - Number(uncertain(b.label)) ||
+    b.count - a.count || a.label.localeCompare(b.label, "zh-CN"))
+}
+
+function emptyResource(): Resource {
+  return { capacity: 0, sampledCapacity: 0, used: 0, reporting: 0 }
+}
+
+function addResource(total: Resource, capacity: number, liveCapacity = 0, liveUsed = 0) {
+  total.capacity += liveCapacity || capacity
+  if (liveCapacity <= 0 || liveUsed > liveCapacity) return
+  total.sampledCapacity += liveCapacity
+  total.used += liveUsed
+  total.reporting++
+}
+
+export function nodeStatistics(nodes: Node[]) {
+  const cpu = emptyResource()
+  const memory = emptyResource()
+  const disk = emptyResource()
+
+  for (const node of nodes) {
+    const live = node.online ? node.metrics : null
+    addResource(cpu, node.cpu_cores, live ? node.cpu_cores : 0, live ? node.cpu_cores * (live.cpu / 100) : 0)
+    addResource(memory, node.mem_total || node.metrics?.mem_total || 0, live?.mem_total, live?.mem_used)
+    addResource(disk, node.disk_total || node.metrics?.disk_total || 0, live?.disk_total, live?.disk_used)
+  }
+
+  return {
+    resources: { cpu, memory, disk },
+    specifications: {
+      arch: countFacts(nodes, ({ arch }) => categorizedFact(arch, architectures)),
+      virt: countFacts(nodes, ({ virt }) => categorizedFact(virt, virtualization)),
+      os: countFacts(nodes, ({ os }) => operatingSystem(os)),
+      cpu: countFacts(nodes, ({ cpu_name }) => {
+        const name = fact(cpu_name)
+        return name ? cpuBrands.find(([, pattern]) => pattern.test(name))?.[0] ?? unidentified : unreported
+      }),
+    },
+  }
 }

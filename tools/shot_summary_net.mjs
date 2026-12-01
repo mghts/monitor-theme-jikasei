@@ -1,4 +1,5 @@
 // 「实时网速 / 今日流量」那行两列数字的候选排法对照图 + 几何表。
+// 此脚本复现旧版四卡布局的 CSS 实验，使用该版构建。单卡布局由 verify_summary.mjs 验收。
 //
 // 用法：cd <repo> && node tools/shot_summary_net.mjs [输出前缀=shots/netfit] [端口=5341]
 //

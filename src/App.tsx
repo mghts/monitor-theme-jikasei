@@ -8,7 +8,7 @@ import { CompactList } from "@/components/CompactList"
 import { DetailLoader, warmNodeDetail } from "@/components/DetailLoader"
 import { Globe } from "@/components/Globe"
 import { SearchBox, SearchRow } from "@/components/SearchBox"
-import { SummaryCards } from "@/components/Summary"
+import { NodeOverview } from "@/components/Summary"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { api, groupView, useNodes } from "@/lib/api"
@@ -351,19 +351,20 @@ export default function App() {
 
   const sorted = [...(nodes ?? [])].sort((a, b) => a.sort - b.sort || a.id - b.id)
   const selected = sorted.find((n) => n.id === open)
-  // 分组筛选只求值一次（@/lib/api 的 groupView）：概览卡片与下面的列表吃的是同一份
+  // 分组筛选只求值一次（@/lib/api 的 groupView）：概览与下面的列表吃的是同一份
   // 「该显示哪几台」，切分组时两边一起变——参考站的内置 default 主题就是这个口径。
   const view = groupView(sorted, group, hasGroupTabs(config.listTop))
   // 地区筛选叠在分组之上，两层是同一套「该显示哪几台」的延续：
-  //   · 地球与右侧那列地区吃的是**当前分组**（`view.shown`）—— 与概览卡片同一口径，
+  //   · 地球与右侧那列地区吃的是**当前分组**（`view.shown`），
   //     切分组时地球上的针与地区台数一起变；
   //   · 下面的列表再按地区收窄一层（`listView`）。
   // 这样「上头写着 JP 4 台、下面只剩 2 张卡片」不会出现：地球是分组的地图，不是列表的地图。
   const regions = regionView(view.shown, globeOn ? region : null, regionGroup, locations)
   // 再叠一层搜索（口径见 @/lib/search）：这一层与地区筛选同一套——**下面那张列表与上面
-  // 那行概览卡片一起收窄**，地球仍然是「分组的地图」（它画的是分组里有哪些地方，
+  // 的概览一起收窄**，地球仍然是「分组的地图」（它画的是分组里有哪些地方，
   // 不是搜索结果热力图；地区列表点一行照样能把列表收窄到那个地区）。
   const found = searchNodes(regions.shown, query, locations)
+  const overviewOn = hasSummary(config.listTop)
   const finance = isBudgetLayout(config.listTop)
   const billingRates = useBillingRates(found.shown, config.exchangeRates, open === null && (finance || nodeSort.mode === "monthly"))
   if (!nodeSort.readings && nodes?.length && isResourceSort(nodeSort.mode)) {
@@ -554,12 +555,13 @@ export default function App() {
           )
         ) : (
           <>
-            {/* 概览卡片行：设置里没选它时整个不挂载（不是藏起来），首屏与没有这个功能时一致。
-                「计费版」只是同一行换一副面孔，组件另收一个 finance 开关。 */}
-            {hasSummary(config.listTop) && <SummaryCards nodes={found.shown} finance={finance} searching={found.active} billingRates={billingRates} />}
-            {/* 节点地球：概览卡片之下、列表之上（上游就是这个次序）。 */}
-            {globeOn && (
-              <Globe nodes={view.shown} locations={locations} flowCenterId={flowCenterId} region={regions.current} regionGroup={regions.group} onRegion={(key, group) => { setRegion(key); setRegionGroup(group) }} onOpen={go} onWarm={warmDetail} />
+            {(overviewOn || globeOn) && (
+              <div className="overflow-hidden rounded-xl border bg-card text-card-foreground" data-home-panel="">
+                {overviewOn && <NodeOverview nodes={found.shown} finance={finance} searching={found.active} billingRates={billingRates} />}
+                {globeOn && (
+                  <Globe nodes={view.shown} locations={locations} flowCenterId={flowCenterId} region={regions.current} regionGroup={regions.group} onRegion={(key, group) => { setRegion(key); setRegionGroup(group) }} onOpen={go} onWarm={warmDetail} />
+                )}
+              </div>
             )}
             {found.active && found.shown.length === 0 ? (
               <p className="text-sm text-muted-foreground" role="status">没有匹配「{found.query.trim()}」的节点</p>

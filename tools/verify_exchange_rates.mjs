@@ -146,8 +146,8 @@ async function navigate() {
 function inspect(infoSelector, cacheKey) {
   const rect = (element) => { const r = element.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height, right: r.right, bottom: r.bottom } }
   const cards = [...document.querySelectorAll('[data-slot="card"]')]
-  const blocks = cards.flatMap((card) => [...card.children]).filter((block) => block.firstElementChild?.textContent.trim() === '月度预算')
-  const expiry = cards.flatMap((card) => [...card.children]).find((block) => block.firstElementChild?.textContent.trim() === '最近到期')
+  const blocks = [...document.querySelectorAll('[data-summary-metric="月度预算"]')]
+  const expiry = document.querySelector('[data-summary-metric="最近到期"]')
   const info = document.querySelector(infoSelector)
   return {
     budgets: blocks.map((block) => ({ title: block.firstElementChild.textContent.trim(), number: block.children[1]?.textContent.trim(), foot: block.children[2]?.textContent.trim(), hint: block.getAttribute('title'), numberClipped: !!block.children[1] && block.children[1].scrollWidth > block.children[1].clientWidth + 1, ...rect(block) })),
@@ -179,7 +179,7 @@ async function runChecks() {
   const scenarioRequests = () => requests.filter((request) => request.scenario === scenario)
   const clearCache = () => evaluate((key) => localStorage.removeItem(key), CACHE_KEY)
   const seedCache = (cache) => evaluate((key, value) => localStorage.setItem(key, JSON.stringify(value)), CACHE_KEY, cache)
-  const waitBudget = () => waitFor(() => [...document.querySelectorAll('[data-slot="card"]')].flatMap((card) => [...card.children]).filter((block) => block.firstElementChild?.textContent.trim() === '月度预算').length === 1)
+  const waitBudget = () => waitFor(() => document.querySelectorAll('[data-summary-metric="月度预算"]').length === 1)
   const waitFx = (origin, failed = false) => waitFor((selector, expectedOrigin, expectedFailed) => {
     const info = document.querySelector(selector)
     return info?.getAttribute('data-fx-origin') === expectedOrigin && info.getAttribute('data-fx-failed') === String(expectedFailed) && info.getAttribute('data-fx-loading') === 'false'

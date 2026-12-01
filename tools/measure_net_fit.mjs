@@ -1,7 +1,8 @@
 // 只做量测：概览卡片里「今日流量 / 实时网速」那行两列数字，在哪些视口宽度下会被截断、截多少。
 // 用法：cd <repo> && node tools/measure_net_fit.mjs
 import { createServer } from 'node:http'
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { extname, join, normalize } from 'node:path'
 import { spawn } from 'node:child_process'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -67,11 +68,16 @@ const server = createServer((req, res) => {
 })
 await new Promise((r) => server.listen(PORT, '127.0.0.1', r))
 
-const CHROME = ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe'].find((p) => existsSync(p)) || 'chrome'
+const CHROME = [
+  process.env.CHROME, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  'C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
+  '/usr/bin/google-chrome', '/usr/bin/chromium',
+].find((p) => p && existsSync(p)) || 'chrome'
+const profile = mkdtempSync(join(tmpdir(), 'monitor-net-fit-chrome-'))
 const chrome = spawn(CHROME, [
   '--headless=new', `--remote-debugging-port=${CDP_PORT}`, '--remote-allow-origins=*',
   '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--hide-scrollbars',
-  '--no-proxy-server', `--user-data-dir=${process.env.LOCALAPPDATA || '/tmp'}/Temp/measure${CDP_PORT}`,
+  '--no-proxy-server', `--user-data-dir=${profile}`,
   'about:blank',
 ], { stdio: 'ignore' })
 
@@ -95,19 +101,15 @@ const js = async (expr) => (await send('Runtime.evaluate', { expression: expr, r
 await send('Runtime.enable')
 await send('Page.enable')
 
-// 卡片里那几块读数 = 卡片的直接子元素；两块并排的那一行是「grid + 恰好两个子元素」，
-// 单块读数卡片的第二行（如「/ 1」那个 span）不是栅格，必须排除掉。
+// 只量今日流量与实时网速的上下行读数，覆盖并排和堆叠两种排法。
 const PROBE = 'JSON.stringify((() => {' +
-  'const TITLES=["节点","最忙节点","今日流量","实时网速"];' +
-  'const title=(c)=>{const t=c.firstElementChild&&c.firstElementChild.firstElementChild;return ((t&&t.textContent)||"").trim()};' +
-  'const out=[...document.querySelectorAll("[data-slot=card]")].filter(c=>TITLES.includes(title(c))).map(c=>{' +
-  '  const b=c.children[0];const row=b.children[1];const cr=c.getBoundingClientRect();' +
-  '  const isGrid=!!row&&getComputedStyle(row).display==="grid"&&row.children.length===2;' +
-  '  const cells=!isGrid?null:[...row.children].map(v=>{const t=v.querySelector(".truncate")||v;' +
+  'const out=[...document.querySelectorAll("[data-summary-metric][data-network]")].map(b=>{' +
+  '  const row=b.querySelector(".summary-network-readings");const cr=b.getBoundingClientRect();' +
+  '  const cells=[...row.children].map(v=>{const t=v.querySelector(".truncate")||v;' +
   '    return {text:t.innerText.trim(), cell:v.clientWidth, need:t.scrollWidth, clip:t.scrollWidth-t.clientWidth,' +
   '      icon:v.querySelector("svg")?Math.round(v.querySelector("svg").getBoundingClientRect().width):0};});' +
-  '  return {title:title(c),cardW:Math.round(cr.width),pad:Math.round(b.getBoundingClientRect().left-cr.left),' +
-  '    rowW:Math.round(row.getBoundingClientRect().width),rowGap:getComputedStyle(row).columnGap,fs:getComputedStyle(row).fontSize,cells:isGrid?cells:null};' +
+  '  return {title:b.dataset.summaryMetric,cardW:Math.round(cr.width),' +
+  '    rowW:Math.round(row.getBoundingClientRect().width),rowGap:getComputedStyle(row).columnGap,fs:getComputedStyle(row).fontSize,cells};' +
   '});' +
   'return {cards:out};' +
 '})())'

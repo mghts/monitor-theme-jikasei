@@ -1,60 +1,23 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react"
 import { ArrowDown, ArrowUp } from "lucide-react"
 
-import { Card } from "@/components/ui/card"
 import type { Node } from "@/lib/api"
 import { bytes, rate } from "@/lib/format"
 import { budgetOf, cny, fxNote } from "@/lib/money"
 import type { useBillingRates, useExchangeRates } from "@/lib/use-exchange-rates"
-import { expirationsOf, summarize, type Fleet } from "@/lib/summary"
+import { expirationsOf, nodeStatistics, summarize, type Fleet } from "@/lib/summary"
 import { speedSeriesOf } from "@/lib/speed-history"
 
-/**
- * 列表页顶上那行概览卡片，两副面孔（主题设置的「列表页顶部」里选）：
- *
- *   原版（summary / both）——四张卡片，各一块读数：节点 / 最忙节点 / 今日流量 / 实时网速。
- *   计费版（budget / bothBudget）——四张卡片，但前两张各排两块读数：
- *     ① 月度预算 + 最近到期（口径见 lib/money.ts 与 lib/summary.ts）
- *     ② 节点 + 最忙节点（照参考图：节点挪到原先最忙节点那一侧、最忙节点往右让位，
- *        两块分居同一张卡片的两端，下沿对齐）
- *     后两张两副面孔完全一样。
- *
- * 节点与价格数据来自 `/api/nodes`；预算版需要外币折算时统一更新每日参考汇率。第四张
- * 下面那条走势线画的是访客打开页面之后自己攒下的实时速率（api.ts 的
- * `speedHistory`，每 2 秒一个采样、留最近 60 个 ≈ 2 分钟）：hub 没有「全站速率历史」
- * 这种接口，刷新页面就得重新攒，所以冷启动头几秒那里是空的。
- *
- * ★口径跟着筛选结果走：传进来的是**当前分组、地区与搜索筛选出的节点**，
- * 读数与速率走势线都取这批机器，与下面那批卡片是同一批机器。参考站（monitor 内置
- * default 主题）的概览四格也是拿筛选后的节点算的；只让列表变、这一行不动，会出现
- * 「上面写着 3 / 4 · Node B，下面只剩一个分组那两张卡片」。
- *
- * ★**搜索也吃同一套口径**：顶栏那个搜索框（`@/lib/search`）收窄之后，这一行跟着一起收窄
- * ——「上面写着 8 台、下面只搜出 2 台」与上面那句话是同一个毛病。收窄到一台不剩时，
- * 「节点」那张卡底部那行小字会写「没有匹配的节点」而不是「还没有节点」（`searching`）。
- *
- * 默认不显示（主题设置的「列表页顶部」没选它）。站点本来就有每台机器自己的卡片，
- * 不需要概览的站不必为此让出首屏；没选时这个组件整个不挂载。
- */
-
-/**
- * 一块读数：一行小标签、一行大数字、一行小字。
- *
- * 卡片是 flex、块是 flex-col，所以块里的 `mt-auto` 能把底部那行压到同排最高的那块的下沿，
- * 内容行数不同也对齐（例如「无在线节点」与「1 台离线」落在同一条基线上）。它在块本身高度
- * 有富余时才起作用；刚好装下时那行就紧跟在数字下面（`pt-1`）——也就是参考站那种三段式。
- *
- * 标签前不带图标：参考站的四张卡都没有，图标只是把标签挤窄、并把整行垫高。
- */
-function Block({ title, hint, fx, children }: {
+function Block({ title, hint, fx, transfer, children }: {
   title: string
   /** 悬停提示：统计口径与完整节点名称。 */
   hint?: string
   fx?: ReturnType<typeof useExchangeRates>
+  transfer?: boolean
   children: ReactNode
 }) {
   return (
-    <div className="flex min-w-0 flex-col" title={hint}
+    <div className="flex min-w-0 flex-col" data-summary-metric={title} data-network={transfer ? "" : undefined} title={hint}
       data-exchange-rate-status={fx ? "" : undefined} data-fx-origin={fx?.origin}
       data-fx-failed={fx ? String(fx.failed) : undefined} data-fx-loading={fx ? String(fx.loading) : undefined}>
       <div className="truncate text-xs text-muted-foreground">{title}</div>
@@ -63,16 +26,7 @@ function Block({ title, hint, fx, children }: {
   )
 }
 
-/**
- * 一块读数里的主数字。`tnum` 让数字等宽：每两秒刷一次时不会左右抖。
- *
- * ★**长数字要缩号**：这一行是 `truncate`，而价值版那两格各占一半卡宽——千位数量级的金额
- * （`≈¥2,803.13` 比 `≈¥277.01` 宽 14px）在「列数刚换」的窄列机位会被打成 `≈¥2,803.…`
- * （站长实拍；本站实测 1024 那档最紧：月度预算截 3px、剩余价值截 20px）。
- * 做法：按基准字号量一次「文本宽 ÷ 格子宽」，装不下就按比例降字号（有下限，见 BIG_MIN），
- * 换列数 / 换字体 / 换长度各重量一次；`truncate` 留着当最后一道兜底。
- * 降号只发生在真的装不下时，短读数（7 / 7）不受影响。
- */
+// 测量实际文字宽度，避免长金额在窄列出现省略号。
 const BIG_BASE = 24
 const BIG_MIN = 16
 function Big({ children, tone, minSize = BIG_MIN }: {
@@ -127,41 +81,10 @@ function Big({ children, tone, minSize = BIG_MIN }: {
   return <div ref={ref} data-readout={tone} className="tnum mt-1 truncate text-2xl font-semibold tracking-tight">{children}</div>
 }
 
-/** 一块读数底下那行小字（卡片两端对齐时它落在下沿）。 */
 function Foot({ children }: { children: ReactNode }) {
-  return <div className="tnum mt-auto truncate pt-1 text-xs text-muted-foreground">{children}</div>
+  return <div className="tnum mt-auto min-w-0 wrap-anywhere pt-1 text-xs text-muted-foreground">{children}</div>
 }
 
-/** 一张卡片：里面就一块读数（今日流量 / 实时网速，以及原版的每一张）。 */
-function Tile({ children }: { children: ReactNode }) {
-  return <Card className="min-w-0 justify-center gap-0 p-4">{children}</Card>
-}
-
-/**
- * 一张卡片里两块读数：**两块平分**（`grid-cols-2` + 同一个 `gap-x-2`），所以两张卡里的第二块
- * 读数落在同一条竖线上，而且与「今日流量 / 实时网速」两张卡里那张两列小栅格的第二列同一落点
- * —— 整行四张卡读起来是一个栅格（站长挑的排法：最素、不要分隔线）。
- *
- * 早先试过 `justify-between`（块宽按内容走）：剩余价值（≈¥191.94）比最忙节点（51.0%）宽，
- * 两张卡的右列起点差 18px（1440）/17px（390），被框出来报过；也试过固定 45% 的右列，列对齐了
- * 但与前两张卡不是一个节奏。护栏里两条都钉着（同一列 + 同一落点）。
- *
- * 下沿对齐靠 `items-stretch`（块撑满卡片高度，grid 的默认值）+ Block 里的 `mt-auto`。
- */
-function Pair({ children }: { children: ReactNode }) {
-  return (
-    <Card className="grid min-w-0 grid-cols-2 content-center gap-x-2 gap-y-0 p-4">
-      {children}
-    </Card>
-  )
-}
-
-/**
- * 一枚带方向箭头的读数。默认跟随所在行的颜色；Gruvbox 仅为上方大读数区分上下行。
- *
- * 箭头 12px、与数字的间距 4px（原为 14 / 6）：概览卡片那两列数字的宽度是按像素抠出来的，
- * 这 4px 直接进文字框（见 Unit 那段注释），观感上分辨不出。
- */
 function Val({ icon: Icon, children, tone }: {
   icon: typeof ArrowDown
   children: ReactNode
@@ -169,34 +92,19 @@ function Val({ icon: Icon, children, tone }: {
 }) {
   return (
     <span data-transfer={tone} className="tnum inline-flex min-w-0 items-center gap-1">
-      <Icon className="size-3 shrink-0" />
+      <Icon className="size-3 shrink-0" role="img" aria-label={Icon === ArrowDown ? "下行" : "上行"} />
       <span className="truncate">{children}</span>
     </span>
   )
 }
 
-/**
- * 读数里的「数字 / 单位」两段：数字保持 24px，单位（含 `/s`）降一档 —— 16px、常规字重、
- * 弱化灰，与「节点」卡里那个 `/ 4` 同一套写法。
- *
- * 为的是宽度。这一行是 `grid grid-cols-2` + `truncate`，每格的文字框 = 格宽 − 16px
- * （箭头 12 + 间距 4），而四列布局下卡片最宽 299px → 文字框最多 111px，最窄的四列
- * （1024 那档）只有 77px。24px 的「112.6 KB/s」要 109px、「1023.9 KB/s」要 122px，
- * 装不下就被静默截成「112.6 K…」——站长报过的「概览卡片有概率显示不全」就是这个：
- * 读数越长、视口越窄越容易中招。三道一起收：单位降一档（省 20px，见下）、
- * `rate()` 的三位有效数字（最长「999 KB/s」71px）、箭头与间距各收一档（省 4px）。
- *
- * 只给上面那行 24px 的大数用（今日流量 / 实时网速）：底部那行小字本来就是 12px，
- * 单位再「降档」会比数字还大。空格留在单位前而不是用 `ml-*` 撑间距——否则复制文本
- * 与读屏会把两个词黏成「112.6KB/s」。
- */
 function Unit({ children }: { children: string }) {
   const m = children.match(/^([0-9.,]+)\s*(.+)$/)
   if (!m) return <>{children}</>
   return (
     <>
       {m[1]}
-      <span className="text-base font-normal text-muted-foreground"> {m[2]}</span>
+      <span className="text-[0.75em] font-normal text-muted-foreground"> {m[2]}</span>
     </>
   )
 }
@@ -235,29 +143,23 @@ function Sparkline({ series }: { series: { rx: number; tx: number }[] }) {
   )
 }
 
-/** 「节点」那块读数：在线 / 总数 + 离线台数。两副面孔共用，块本身一模一样。 */
 function NodesBlock({ fleet, searching = false }: { fleet: Fleet; searching?: boolean }) {
   const offline = fleet.total - fleet.online
   return (
     <Block title="节点">
-      {/* 斜杠与总数照参考站降一档（16px / 常规字重 / 弱化灰），只有在线数是那个大数。
-          空格照旧留着：抹掉它复制与读屏会得到「3/4」这种黏成一团的写法。 */}
       <Big tone={fleet.online > 0 ? "online" : undefined}>
         {fleet.online} <span className="text-base font-normal text-muted-foreground">/ {fleet.total}</span>
       </Big>
       <Foot>
-        {/* 「一台都没有」有两种成因，说法得分开：站点本来就没有节点，还是搜索把当前那批全筛掉了。 */}
         {fleet.total === 0 ? (searching ? "没有匹配的节点" : "还没有节点") : offline === 0 ? "全部在线" : `${offline} 台离线`}
       </Foot>
     </Block>
   )
 }
 
-/** 「最忙节点」那块读数：CPU 占用最高的在线节点。 */
 function BusiestBlock({ fleet }: { fleet: Fleet }) {
   return (
     <Block title="最忙节点" hint="在线节点中 CPU 使用率最高">
-      {/* 四列刚切换时，允许满载读数缩到 15px，保留完整的 CPU 前缀与百分比。 */}
       <Big minSize={15} tone={fleet.busiest ? "cpu" : undefined}>{fleet.busiest ? `CPU ${fleet.busiest.cpu.toFixed(1)}%` : "—"}</Big>
       <Foot>
         <div className="truncate" title={fleet.busiest?.name}>{fleet.busiest?.name ?? "无在线节点"}</div>
@@ -266,13 +168,14 @@ function BusiestBlock({ fleet }: { fleet: Fleet }) {
   )
 }
 
-export function SummaryCards({ nodes, finance, searching, billingRates }: {
+export function NodeOverview({ nodes, finance, searching, billingRates }: {
   nodes: Node[]
   finance: boolean
   searching: boolean
   billingRates: ReturnType<typeof useBillingRates>
 }) {
   const fleet = summarize(nodes)
+  const { resources, specifications } = nodeStatistics(nodes)
   const { custom, needsFx, fx, rates } = billingRates
   const budget = budgetOf(nodes, rates)
   const expiry = expirationsOf(nodes)
@@ -293,76 +196,126 @@ export function SummaryCards({ nodes, finance, searching, billingRates }: {
   const fxHint = showFx ? `。${status}。${needsFx ? `${received}，来源为 Currency API。` : ""}${budget.skipped.length ? `${budget.skipped.length} 种币种缺少报价，未计入。` : ""}${custom.invalid ? `忽略 ${custom.invalid} 项无效自定义汇率。` : ""}` : ""
 
   return (
-    /* 版式照参考站：`sm` 起两列、`lg` 起四列。**手机是一列而不是参考站的两列**——参考站每张
-       卡只有一个大数，两个数并排也放得下；本站的「今日流量 / 实时网速」一张卡里有两个方向，
-       390px 两列时每张卡只有 173px、两个数会各自截断（护栏量过）。 */
-    <div className="summary-cards grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-      {finance ? (
-        <>
-          {/* 第一张卡：月度预算 + 最近到期；到期提醒不受价格与汇率可用性影响。 */}
-          <Pair>
-            <Block title="月度预算" fx={showFx ? fx : undefined} hint={`按计费周期折算，排除一次性买断和未填价格的节点。${note}${fxHint}`}>
-              <Big tone={budget.monthly === null ? undefined : "budget"}>{budget.monthly === null ? "—" : `≈${cny(budget.monthly)}`}</Big>
-              <Foot>{budget.monthlyCount ? `${monthlyCoverage} 台计费` : budget.skipped.length ? "缺少汇率" : "未记录价格"}</Foot>
-            </Block>
-            <Block title="最近到期" hint={`7 天内到期 ${expiry.withinWeek} 台（含今天及第 7 天），已过期 ${expiry.expired} 台。无到期日和一次性买断的节点不计入。`}>
-              <Big tone={next ? next.days < 3 ? "expiry-urgent" : next.days < 7 ? "expiry-warn" : undefined : undefined}>
-                {next ? next.days === 0 ? "今天到期" : `${next.days} 天` : "—"}
-              </Big>
-              <Foot>
-                <div className="truncate" title={next?.name}>{next ? next.name : "无待到期节点"}</div>
-                {expiry.expired > 0 && <div data-readout="expiry-urgent">已过期 {expiry.expired} 台</div>}
-              </Foot>
-            </Block>
-          </Pair>
+    <section className="summary-cards" aria-labelledby="summary-overview-title" data-summary-overview="">
+      <div className="summary-top">
+        <h2 id="summary-overview-title" className="mb-3 text-sm font-semibold">节点概览</h2>
+        <div className="summary-metrics" data-finance={finance ? "" : undefined}>
+          {finance && (
+            <>
+              <Block title="月度预算" fx={showFx ? fx : undefined} hint={`按计费周期折算，排除一次性买断和未填价格的节点。${note}${fxHint}`}>
+                <Big tone={budget.monthly === null ? undefined : "budget"}>{budget.monthly === null ? "—" : `≈${cny(budget.monthly)}`}</Big>
+                <Foot>{budget.monthlyCount ? `${monthlyCoverage} 台计费` : budget.skipped.length ? "缺少汇率" : "未记录价格"}</Foot>
+              </Block>
+              <Block title="最近到期" hint={`7 天内到期 ${expiry.withinWeek} 台（含今天及第 7 天），已过期 ${expiry.expired} 台。无到期日和一次性买断的节点不计入。`}>
+                <Big tone={next ? next.days < 3 ? "expiry-urgent" : next.days < 7 ? "expiry-warn" : undefined : undefined}>
+                  {next ? next.days === 0 ? "今天到期" : `${next.days} 天` : "—"}
+                </Big>
+                <Foot>
+                  <div className="truncate" title={next?.name}>{next ? next.name : "无待到期节点"}</div>
+                  {expiry.expired > 0 && <div data-readout="expiry-urgent">已过期 {expiry.expired} 台</div>}
+                </Foot>
+              </Block>
+            </>
+          )}
+          <NodesBlock fleet={fleet} searching={searching} />
+          <BusiestBlock fleet={fleet} />
+          <Block title="今日流量" transfer>
+            <div className="summary-network-readings">
+              <Val icon={ArrowDown} tone="rx"><Unit>{bytes(fleet.dayRx)}</Unit></Val>
+              <Val icon={ArrowUp} tone="tx"><Unit>{bytes(fleet.dayTx)}</Unit></Val>
+            </div>
+            <Foot>
+              <span className="summary-network-total">
+                <span className="summary-network-total-label">总流量</span>
+                <Val icon={ArrowDown}>{bytes(fleet.totalRx)}</Val>
+                <Val icon={ArrowUp}>{bytes(fleet.totalTx)}</Val>
+              </span>
+            </Foot>
+          </Block>
+          <Block title="实时网速" transfer>
+            <div className="summary-network-readings">
+              <Val icon={ArrowDown} tone="rx"><Unit>{rate(fleet.netRx)}</Unit></Val>
+              <Val icon={ArrowUp} tone="tx"><Unit>{rate(fleet.netTx)}</Unit></Val>
+            </div>
+            <Sparkline series={series} />
+          </Block>
+        </div>
+      </div>
+      <section className="summary-section border-t" aria-labelledby="summary-specifications-title">
+        <h2 id="summary-specifications-title" className="text-sm font-semibold">系统信息</h2>
+        <div className="summary-resources mt-3" role="group" aria-label="资源占用">
+          <ResourceRow label="CPU" resource={resources.cpu} format={cores} />
+          <ResourceRow label="内存" resource={resources.memory} format={bytes} />
+          <ResourceRow label="硬盘" resource={resources.disk} format={bytes} />
+        </div>
+        <div className="summary-specifications mt-3">
+          <Specification label="架构" entries={specifications.arch} />
+          <Specification label="虚拟化" entries={specifications.virt} />
+          <Specification label="操作系统" entries={specifications.os} />
+          <Specification label="CPU" entries={specifications.cpu} />
+        </div>
+      </section>
+    </section>
+  )
+}
 
-          {/* 第二张卡：节点 + 最忙节点，与上面同一套排法——两块读数分居卡片两端。 */}
-          <Pair>
-            <NodesBlock fleet={fleet} searching={searching} />
-            <BusiestBlock fleet={fleet} />
-          </Pair>
-        </>
-      ) : (
-        <>
-          <Tile>
-            <NodesBlock fleet={fleet} searching={searching} />
-          </Tile>
+type Statistics = ReturnType<typeof nodeStatistics>
 
-          <Tile>
-            <BusiestBlock fleet={fleet} />
-          </Tile>
-        </>
-      )}
+const coreFormat = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 1 })
+const countFormat = new Intl.NumberFormat("zh-CN")
+const cores = (value: number) => `${coreFormat.format(value)} 核`
 
-      <Tile>
-        <Block title="今日流量">
-          {/* 大数一行（今日上下行），累计并成一行小字——参考站整张卡就是「小标签 / 大数 /
-              一行小字」三段，这样四张卡等高、整行才是一个节奏。四个数一个没少。
-              栅格间距沿用 `gap-x-2`（与 Pair 同一个值）：整行四张卡的第二列因此落在同一条
-              竖线上（护栏钉着）。 */}
-          <div className="mt-1 grid grid-cols-2 gap-x-2 text-2xl font-semibold tracking-tight">
-            <Val icon={ArrowDown} tone="rx"><Unit>{bytes(fleet.dayRx)}</Unit></Val>
-            <Val icon={ArrowUp} tone="tx"><Unit>{bytes(fleet.dayTx)}</Unit></Val>
-          </div>
-          <Foot>
-            <span className="inline-flex items-center gap-1.5">
-              总流量
-              <Val icon={ArrowDown}>{bytes(fleet.totalRx)}</Val>
-              <Val icon={ArrowUp}>{bytes(fleet.totalTx)}</Val>
-            </span>
-          </Foot>
-        </Block>
-      </Tile>
+function resourcePair(used: number | null, capacity: number, format: (value: number) => string): string {
+  if (capacity <= 0) return "—"
+  const total = format(capacity)
+  if (used === null) return `—/${total}`
+  if (used === 0) return `0/${total}`
+  const unit = total.slice(total.lastIndexOf(" "))
+  const usedText = format(used)
+  return `${usedText.endsWith(unit) ? usedText.slice(0, -unit.length) : usedText}/${total}`
+}
 
-      <Tile>
-        <Block title="实时网速">
-          <div className="mt-1 grid grid-cols-2 gap-x-2 text-2xl font-semibold tracking-tight">
-            <Val icon={ArrowDown} tone="rx"><Unit>{rate(fleet.netRx)}</Unit></Val>
-            <Val icon={ArrowUp} tone="tx"><Unit>{rate(fleet.netTx)}</Unit></Val>
-          </div>
-          <Sparkline series={series} />
-        </Block>
-      </Tile>
+function ResourceRow({ label, resource, format }: {
+  label: string
+  resource: Statistics["resources"]["cpu"]
+  format: (value: number) => string
+}) {
+  const { capacity, sampledCapacity, used } = resource
+  const percentage = sampledCapacity > 0 ? used / sampledCapacity * 100 : null
+  const reading = percentage === null ? "—" : `${percentage.toFixed(1)}%`
+  const sampleHint = percentage === null || sampledCapacity === capacity ? undefined
+    : `在线采样 ${resourcePair(used, sampledCapacity, format)}`
+
+  return (
+    <div data-summary-resource={label}>
+      <div className="summary-resource-reading tnum text-xs">
+        <span className="text-muted-foreground">{label}</span>
+        <span className="min-w-0 wrap-anywhere font-semibold" title="已用/总量">{resourcePair(percentage === null ? null : used, capacity, format)}</span>
+        <span className="font-semibold text-summary-usage" title={sampleHint}>{reading}</span>
+      </div>
+      <div className="summary-rail mt-1" role={percentage === null ? undefined : "meter"}
+        aria-label={`${label}占用率`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percentage ?? undefined}
+        aria-valuetext={sampleHint ? `${reading}，${sampleHint}` : reading}>
+        {percentage !== null && <div className="summary-resource-fill" style={{ width: `${percentage}%` }} />}
+      </div>
+    </div>
+  )
+}
+
+function Specification({ label, entries }: { label: string; entries: Statistics["specifications"]["arch"] }) {
+  return (
+    <div data-summary-specification={label} className="min-w-0">
+      <h3 className="text-xs font-medium text-muted-foreground">{label}</h3>
+      {entries.length ? (
+        <ul className="mt-1.5 space-y-1">
+          {entries.map(({ label: name, count }) => (
+            <li key={name} className="flex items-baseline justify-between gap-2 text-xs">
+              <span className="min-w-0 wrap-anywhere">{name}</span>
+              <span className="tnum shrink-0 text-muted-foreground">{countFormat.format(count)} 台</span>
+            </li>
+          ))}
+        </ul>
+      ) : <p className="mt-1.5 text-xs text-muted-foreground">—</p>}
     </div>
   )
 }

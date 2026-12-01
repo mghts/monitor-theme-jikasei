@@ -1,7 +1,7 @@
 // 概览卡片的合计口径：全站加总、掉线的机器不贡献速率、最忙的那台按 CPU 占用选。
 // 跑法同另外两个：`npm test`（Node 自己剥类型，不需要 runner）。
 // 没有任何东西 import 它，所以不进 bundle。
-import { expirationsOf, summarize, type Fleet } from "./summary.ts"
+import { expirationsOf, nodeStatistics, summarize, type Fleet } from "./summary.ts"
 import type { Node } from "./api.ts"
 
 let failed = 0
@@ -98,6 +98,30 @@ future.setDate(future.getDate() + 5)
 const date = `${future.getFullYear()}-${String(future.getMonth() + 1).padStart(2, "0")}-${String(future.getDate()).padStart(2, "0")}`
 eq(expirationsOf([node(9, { expires_at: date })]).next?.days, 5, "旧Hub缺expires_in时兼容日期字段")
 eq(expirationsOf([node(9, { expires_at: date, expires_in: 3 })]).next?.days, 3, "Hub天数优先于访客计算日期")
+
+const statistics = nodeStatistics([
+  node(1, { online: true, cpu_cores: 2, os: "Debian GNU/Linux 12 (bookworm)", arch: " AMD64 ", virt: "kvm",
+    cpu_name: "Intel(R) Xeon(R)", country: "JP", metrics: metrics({ cpu: 100, mem_total: 4 * GB, mem_used: GB, disk_total: 80 * GB, disk_used: 0 }) }),
+  node(2, { online: true, cpu_cores: 6, os: "debian 13", arch: "x86_64", virt: "KVM",
+    cpu_name: "AMD EPYC", country: "TW", metrics: metrics({ cpu: 0, mem_used: 0, mem_total: 12 * GB, disk_total: 0 }) }),
+  node(3, { cpu_cores: 8, arch: "aarch64", os: "Rocky Linux 9.3 (Blue Onyx)", virt: "physical",
+    cpu_name: "Ampere Altra", country: "US", mem_total: 16 * GB, disk_total: 120 * GB, metrics: metrics({ cpu: 99, mem_used: 1 }) }),
+  node(4, { arch: "arm64", virt: "none", cpu_name: "QEMU Virtual CPU", country: "ZZ" }),
+  node(5, { os: "unknown", virt: "unknown", country: "mx" }),
+])
+
+eq(statistics.resources, {
+  cpu: { capacity: 16, sampledCapacity: 8, used: 2, reporting: 2 },
+  memory: { capacity: 32 * GB, sampledCapacity: 16 * GB, used: GB, reporting: 2 },
+  disk: { capacity: 200 * GB, sampledCapacity: 80 * GB, used: 0, reporting: 1 },
+}, "离线容量保留，CPU 按核心数加权，容量按实时有效值统计，零用量有效")
+const counts = (entries: { label: string; count: number }[]) => Object.fromEntries(entries.map(({ label, count }) => [label, count]))
+eq(counts(statistics.specifications.arch), { ARM64: 2, x86_64: 2, 未上报: 1 }, "架构别名合并")
+eq(counts(statistics.specifications.virt), { "Bare Metal": 2, KVM: 2, 未上报: 1 }, "虚拟化别名合并")
+eq(counts(statistics.specifications.os), { Debian: 2, "Rocky Linux": 1, 未上报: 2 }, "系统按发行版归并")
+eq(statistics.specifications.cpu.map(({ label }) => label).sort(), ["AMD", "Ampere", "Intel", "未上报", "未识别"].sort(), "只根据型号识别品牌，通用型号与缺失分别统计")
+eq(nodeStatistics([node(1, { online: true, cpu_cores: 1, metrics: metrics({ cpu: 140, mem_total: 1, mem_used: 2 }) })]).resources.cpu,
+  { capacity: 1, sampledCapacity: 0, used: 0, reporting: 0 }, "越界 CPU 读数不进入占用率")
 
 if (failed) {
   console.error(`\n${failed} 处不符`)

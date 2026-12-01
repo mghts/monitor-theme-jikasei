@@ -1,21 +1,5 @@
-// 验「概览卡片行」的两副面孔、合计口径与开关。
-//
-// 用法：node tools/verify_summary.mjs [port] [--custom-only | --sort-only]
-//
-// 为什么要它：这一行有六处只能靠实测确认——
-//   ① 开关关着时**整个不挂载**（不是 display:none 藏起来），首屏与没有这个功能时一致；
-//   ② 原版四张卡片各一块读数，数字口径（总数/在线、最忙按 CPU 选、今日与累计、速率只算在线且有指标的）
-//      都在 summarize 里，改一处很容易让另一处跟着变；
-//   ③ 预算版（1.10.0）把前两张各排两块读数：第一张「月度预算 + 最近到期」、第二张「节点 + 最忙节点」，
-//      且照参考图节点在左、最忙节点在右，两块分居卡片两端、下沿对齐——这是纯几何，只能量；
-//   ④ 月度预算折算与到期提醒独立统计：价格、汇率、买断、缺少日期、已过期各有明确口径
-//      （一个可计的都没有时写「—」而不是 ¥0.00）；
-//   ⑤ 走势线要等采样攒到两个点才画，冷启动那儿是空的——这条得等出来，不能看着空就当坏了；
-//   ⑥ 全站掉线时的降级（「—」「无在线节点」而不是 0%）。
-//   ⑦ 切分组时这一行跟着当前分组重算（第 12 组）：判据是「与『站点里只有这个分组那几台』
-//      逐字相同」，不是硬编码金额——顺带钉住标签行仍在概览卡片下面、手机不横向滚。
-//
-// 判据全部走 DOM 文本、子元素计数与矩形，不靠看图。
+// 验收节点概览的两种模式、统计口径、筛选、主题与响应式排版。
+// 用法：node tools/verify_summary.mjs [port] [--custom-only | --sort-only | --preview]
 import { createServer } from 'node:http'
 import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { extname, join, normalize } from 'node:path'
@@ -27,10 +11,11 @@ import { ISO_FIAT_CODES } from '../src/lib/currency-codes.ts'
 const PORT = Number(process.argv[2] || 5321)
 const CUSTOM_ONLY = process.argv.includes('--custom-only')
 const SORT_ONLY = process.argv.includes('--sort-only')
+const PREVIEW = process.argv.includes('--preview')
 const CDP_PORT = PORT + 4000
-const OUTPUT = mkdtempSync(join(tmpdir(), 'monitor-summary-'))
+const OUTPUT = PREVIEW ? null : mkdtempSync(join(tmpdir(), 'monitor-summary-'))
 const startedAt = new Date().toISOString()
-console.log(`验收证据目录：${OUTPUT}`)
+if (OUTPUT) console.log(`验收证据目录：${OUTPUT}`)
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css',
@@ -175,7 +160,37 @@ const EXPIRY_NODES = [
   base(207, '没有到期日', {}),
 ]
 
+const OVERVIEW = {
+  nodes: [
+    ['JP', 'Tokyo · 东京', '亚太', 'x86_64', 'kvm', 'Debian GNU/Linux 12', 'AMD EPYC 7443P', 4],
+    ['SG', 'Singapore · 新加坡', '亚太', 'aarch64', 'kvm', 'Ubuntu 24.04 LTS', 'Ampere Altra', 8],
+    ['HK', 'Hong Kong · 香港', '亚太', 'amd64', 'kvm', 'Debian 13', 'Intel(R) Xeon(R)', 8],
+    ['TW', 'Taipei · 台北', '亚太', 'x86_64', 'lxc', 'Alpine Linux 3.22', 'Intel N100', 2],
+    ['AU', 'Sydney · 悉尼', '亚太', 'arm64', 'kvm', 'Ubuntu 22.04 LTS', 'Amazon Graviton3', 4],
+    ['DE', 'Frankfurt · 法兰克福', '欧洲', 'x86_64', 'physical', 'Rocky Linux 9.5', 'AMD EPYC 9354P', 16],
+    ['NL', 'Amsterdam · 阿姆斯特丹', '欧洲', 'x86_64', 'kvm', 'Debian 12', 'AMD EPYC 7313', 4],
+    ['GB', 'London · 伦敦', '欧洲', 'x86_64', 'vmware', 'Ubuntu 24.04 LTS', 'Intel Xeon Gold', 8],
+    ['US', 'Los Angeles · 洛杉矶', '美洲', 'x86_64', 'kvm', 'Ubuntu 24.04 LTS', 'AMD EPYC 9454', 8],
+    ['CA', 'Toronto · 多伦多', '美洲', 'i686', 'lxc', 'Debian 12', 'Intel Atom', 2],
+    ['BR', 'São Paulo · 圣保罗', '美洲', 'aarch64', 'kvm', 'AlmaLinux 9.5', 'Ampere Altra', 4],
+    ['', '备用节点', '', '', 'unknown', '', '', 4],
+  ].map(([country, name, group, arch, virt, os, cpu_name, cpu_cores], i) => {
+    const online = i < 11
+    const mem_total = cpu_cores * 2 * GB
+    const disk_total = cpu_cores * 32 * GB
+    return base(i + 601, name, {
+      online, country, group, arch, virt, os, cpu_name, cpu_cores, mem_total, disk_total,
+      price: i === 11 ? 0 : 33 + i * 8, currency: 'CNY', billing_cycle: 'monthly', expires_in: i === 11 ? null : 4 + i * 9,
+      day_rx: (i + 2) * 4 * GB, day_tx: (i + 2) * 2 * GB,
+      total_rx: (i + 2) * 280 * GB, total_tx: (i + 2) * 150 * GB,
+      metrics: online ? metrics({ cpu: 16 + 4 * i, mem_total, mem_used: mem_total / 2, disk_total, disk_used: disk_total / 4,
+        net_rx: (i + 1) * 2 * MB, net_tx: (i + 1) * MB }) : null,
+    })
+  }),
+}
+
 const VARIANTS = { mixed: MIXED, down: ALL_DOWN, tied: TIED, free: NO_PRICE, exotic: EXOTIC, rare: RARE_CURRENCY_FLEET, unknownonly: { nodes: [EXOTIC.nodes[0]] }, once: ONCE_ONLY, long: LONG_KB, maxkb: MAX_KB, maxmb: MAX_MB, bigmoney: BIG_MONEY,
+  overview: OVERVIEW,
   expiry: { nodes: EXPIRY_NODES }, expiredonly: { nodes: [EXPIRY_NODES[0]] }, noexpiry: { nodes: [EXPIRY_NODES[6]] },
   ...Object.fromEntries([0, 2, 3, 6, 7, 8].map((days) => [`expiry${days}`, { nodes: [base(200, '边界节点', { expires_in: days })] }])),
   customcycles: CUSTOM_CYCLES, cycle2: { nodes: [CUSTOM_CYCLES.nodes[0]] }, cycle60: { nodes: [CUSTOM_CYCLES.nodes[1]] }, cycle1200: { nodes: [CUSTOM_CYCLES.nodes[2]] }, cycle12: { nodes: [CUSTOM_CYCLES.nodes[3]] }, cycleyear: { nodes: [CUSTOM_CYCLES.nodes[4]] },
@@ -200,8 +215,8 @@ const SORT_NODES = [
 VARIANTS.sorting = { nodes: SORT_NODES }
 VARIANTS.sortlive = { nodes: SORT_NODES.map((node) => node.id === 501 ? { ...node, metrics: { ...node.metrics, cpu: 95 } } : node) }
 
-let config = {}
-let variant = 'mixed'
+let config = PREVIEW ? { listTop: 'bothBudget' } : {}
+let variant = PREVIEW ? 'overview' : 'mixed'
 
 /* ------------------------------------------------------------------ 伺服 */
 
@@ -217,7 +232,7 @@ const server = createServer((req, res) => {
     return json({ variant })
   }
   if (path.startsWith('/api/')) {
-    if (path === '/api/me') return json({ authed: false, github: false, public_page: true, site: `http://127.0.0.1:${PORT}`, site_name: '概览校验' })
+    if (path === '/api/me') return json({ authed: false, github: false, public_page: true, site: `http://127.0.0.1:${PORT}`, site_name: PREVIEW || variant === 'overview' ? 'Monitor M · 演示' : '概览校验' })
     if (path === '/api/nodes') return json(VARIANTS[variant])
     if (path.endsWith('/config')) return json(config)
     if (path === '/api/version') return json({ version: '1.4.0' })
@@ -234,7 +249,13 @@ const server = createServer((req, res) => {
   res.writeHead(200, { 'Content-Type': TYPES[extname(full)] ?? 'application/octet-stream', 'Cache-Control': 'no-store' })
   res.end(readFileSync(full))
 })
-await new Promise((r) => server.listen(PORT, '127.0.0.1', r))
+await new Promise((resolve, reject) => server.once('error', reject).listen(PORT, '127.0.0.1', resolve))
+
+if (PREVIEW) {
+  console.log(`节点概览演示：http://127.0.0.1:${PORT}/`)
+  await new Promise((resolve) => server.once('close', resolve))
+  process.exit(0)
+}
 
 /* ------------------------------------------------------------------ 浏览器 */
 
@@ -291,67 +312,102 @@ await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-sch
 /* ------------------------------------------------------------------ 探测 */
 
 const PROBE = `JSON.stringify((() => {
-  const TITLES = ["月度预算", "最近到期", "节点", "最忙节点", "今日流量", "实时网速"]
-  const first = (el) => (el.innerText.split('\\n')[0] || '').trim()
-  // 卡片里那几块读数就是卡片的直接子元素（Tile 一块 / Pair 两块）——按结构取，不认类名。
-  const card = (c) => {
-    const r = c.getBoundingClientRect()
-    const blocks = [...c.children].map((b) => {
-      const br = b.getBoundingClientRect()
-      const num = b.children[1] || null
-      const foot = b.children[2] || null
-      const fr = foot ? foot.getBoundingClientRect() : null
-      // 单块读数的卡片（今日流量 / 实时网速）里，第二行是一张两列的小栅格：取它第二列的
-      // 起点，用来断「预算版那两张卡的右列与它们同一节奏」（都是 50/50 + 同一个 gap）。
-      const inner = num && num.children.length === 2 ? num.children[1] : null
-      return {
-        title: first(b),
-        text: b.innerText.replace(/\\n/g, ' | '),
-        x: Math.round(br.left), right: Math.round(br.right), w: Math.round(br.width),
-        hint: b.getAttribute('title') || '',
-        innerCol: inner ? Math.round(inner.getBoundingClientRect().left) : null,
-        // 主数字那个盒子带 truncate：真装不下时 scrollWidth 会大于 clientWidth。
-        clip: num ? num.scrollWidth - num.clientWidth : 0,
-        // scroll/clientWidth会取整，文本稍超真实宽度也可能触发省略号；保留亚像素几何证据。
-        numW: num ? num.getBoundingClientRect().width : null,
-        numTextW: num ? (() => { const range = document.createRange(); range.selectNodeContents(num); return range.getBoundingClientRect().width })() : null,
-        numFontSize: num ? getComputedStyle(num).fontSize : null,
-        numTone: num?.getAttribute('data-readout'),
-        numColor: num ? getComputedStyle(num).color : null,
-        footLines: foot ? [...foot.children].map((line) => ({ text: line.textContent, title: line.getAttribute('title'), clip: line.scrollWidth - line.clientWidth })) : [],
-        // 读数盒子**自身**的行高：缩号时它该纹丝不动（卡片高度是栅格行给的，量卡片量不出这件事）
-        numH: num ? Math.round(num.getBoundingClientRect().height) : null,
-        // 主数字那行是两列小栅格时，两个格子里各自的截断量——栅格自己不溢出，格子里的
-        // truncate 会静默把「40.1 MB/s」变省略号，只看上面那个 clip 是看不见的。
-        cellClip: num && num.children.length === 2
-          ? [...num.children].map((v) => { const t = v.querySelector('.truncate') || v; return t.scrollWidth - t.clientWidth })
-          : null,
-        // 一块读数由几段组成：参考站那种「小标签 / 大数 / 一行小字」= 3 段。
-        parts: b.children.length,
-        foot: fr ? Math.round(fr.bottom) : null,
-        footClip: foot ? foot.scrollWidth - foot.clientWidth : 0,
-      }
-    })
+  const bounds = (el) => el.getBoundingClientRect()
+  const gridCell = (el) => {
+    const r = bounds(el)
+    const before = getComputedStyle(el, '::before')
+    const divider = before.content === 'none' ? null : r.left + parseFloat(before.left) + parseFloat(before.borderLeftWidth) / 2
+    return { x: r.left, right: r.right, top: r.top, divider }
+  }
+  const widthOfText = (el) => {
+    const range = document.createRange()
+    range.selectNodeContents(el)
+    return range.getBoundingClientRect().width
+  }
+  const metricOf = (b) => {
+    const [label, num, foot] = b.children
+    const fr = bounds(foot)
+    const network = b.hasAttribute('data-network')
+    const cellClip = network ? [...num.children].map((val) => {
+      const text = val.querySelector('.truncate')
+      return Math.max(0, widthOfText(text) - bounds(text).width)
+    }) : null
+    const parts = network ? [label.innerText, ...[...num.children].map((val) => val.innerText)] : [label.innerText, num.innerText]
+    const total = network ? foot.querySelector('.summary-network-total') : null
+    if (total) parts.push(...[...total.children].map((val) => val.innerText))
+    else if (foot.innerText) parts.push(...foot.innerText.split('\\n'))
     return {
-      titles: blocks.map((b) => b.title),
-      text: c.innerText.replace(/\\n/g, ' | '),
-      x: Math.round(r.left), right: Math.round(r.right), top: Math.round(r.top),
-      h: Math.round(r.height), blocks,
-      polylines: c.querySelectorAll('svg polyline').length,
+      title: b.dataset.summaryMetric, text: parts.join(' | '),
+      ...gridCell(b),
+      hint: b.getAttribute('title') || '',
+      clip: num.scrollWidth - num.clientWidth,
+      numW: bounds(num).width, numTextW: widthOfText(num),
+      numFontSize: getComputedStyle(num).fontSize,
+      numTone: num.getAttribute('data-readout'), numColor: getComputedStyle(num).color,
+      numH: Math.round(bounds(num).height), cellClip,
+      footLines: [...foot.children].map((line) => ({
+        text: line.textContent, title: line.getAttribute('title'), clip: line.scrollWidth - line.clientWidth
+      })),
+      foot: Math.round(fr.bottom), footClip: foot.scrollWidth - foot.clientWidth,
     }
   }
   const cards = [...document.querySelectorAll('[data-slot=card]')]
   const nodes = cards.filter((c) => c.getAttribute('role') === 'button')
-  const tiles = cards.filter((c) => TITLES.includes(first(c)))
+  const panels = [...document.querySelectorAll('[data-summary-overview]')]
+  const panel = panels[0]
+  const metrics = panel ? [...panel.querySelectorAll('[data-summary-metric]')].map(metricOf) : []
+  const panelBounds = panel ? bounds(panel) : null
+  const top = panel?.querySelector('.summary-top')
+  const metricGroup = top?.querySelector('.summary-metrics')
+  const overviewHeading = top?.querySelector('#summary-overview-title')
+  const systemHeading = panel?.querySelector('#summary-specifications-title')
+  const systemInfo = systemHeading?.parentElement
+  const resourceGroup = systemInfo?.querySelector('.summary-resources')
+  const metricBounds = metricGroup ? bounds(metricGroup) : null
+  const resourceBounds = resourceGroup ? bounds(resourceGroup) : null
+  const homes = document.querySelectorAll('[data-home-panel]')
+  const home = homes[0]
+  const map = document.querySelector('.globe-panel')
+  const atlas = map?.querySelector('.globe-atlas')
+  const side = map?.querySelector('.globe-side')
+  const regionList = side?.querySelector('.globe-regions')
+  const mapBounds = map ? bounds(map) : null
+  const mapStyle = map ? getComputedStyle(map) : null
   return {
     cards: cards.length,
     nodeCards: nodes.length,
     nodeRows: document.querySelectorAll('[data-card-style=compact] tbody tr[role=button]').length,
-    tiles: tiles.map(card),
-    polylines: tiles.reduce((n, c) => n + c.querySelectorAll('svg polyline').length, 0),
-    tileHeights: [...new Set(tiles.map((c) => Math.round(c.getBoundingClientRect().height)))],
-    above: tiles.length && nodes.length ? tiles[0].getBoundingClientRect().top < nodes[0].getBoundingClientRect().top : null,
-    // 分组标签行：位置与每一档的文案 / 台数 / 选中态（第 12 组断言用）
+    panelCount: panels.length,
+    panelHeight: panelBounds?.height ?? null,
+    panelBottom: panelBounds?.bottom ?? null,
+    headings: panel ? [...panel.querySelectorAll('h2')].map((heading) => heading.innerText) : [],
+    overviewTitleAboveMetrics: !!overviewHeading && overviewHeading.nextElementSibling === metricGroup,
+    metrics,
+    resources: [...document.querySelectorAll('[data-summary-resource]')].map((item) => item.innerText),
+    resourceHints: [...document.querySelectorAll('[data-summary-resource] [role=meter]')].map((item) => item.getAttribute('aria-valuetext')),
+    resourcesBelowMetrics: !!resourceBounds && !!metricBounds && resourceBounds.top > metricBounds.bottom &&
+      resourceBounds.left === metricBounds.left && resourceBounds.width === metricBounds.width,
+    resourcesUnderHeading: !!resourceGroup && systemHeading.nextElementSibling === resourceGroup &&
+      resourceGroup.nextElementSibling?.matches('.summary-specifications'),
+    systemDivider: !!systemInfo && top?.nextElementSibling === systemInfo &&
+      getComputedStyle(systemInfo).borderTopWidth === '1px' && getComputedStyle(systemInfo).borderTopStyle === 'solid',
+    resourceRows: resourceGroup ? new Set([...resourceGroup.children].map((item) => bounds(item).top)).size : 0,
+    resourceCells: resourceGroup ? [...resourceGroup.children].map(gridCell) : [],
+    homeCount: homes.length,
+    joined: homes.length === 1 && home.firstElementChild === panel && map?.parentElement === home &&
+      panelBounds.bottom === mapBounds.top && panelBounds.left === mapBounds.left && panelBounds.width === mapBounds.width &&
+      parseFloat(getComputedStyle(home).borderTopWidth) > 0 && mapStyle.borderTopWidth === '1px' &&
+      mapStyle.borderLeftWidth === '0px' && mapStyle.borderBottomWidth === '0px',
+    mapMode: map?.dataset.mapMode,
+    mapCanvas: atlas ? [bounds(atlas).width, bounds(atlas).height] : null,
+    mapSidebar: regionList ? {
+      width: bounds(side).width, height: bounds(side).height, total: Number(regionList.dataset.regionTotal),
+      all: Number(regionList.querySelector('.globe-reg-all b').textContent), text: regionList.innerText,
+    } : null,
+    specifications: [...document.querySelectorAll('[data-summary-specification]')].map((item) => item.innerText),
+    polylines: panel?.querySelectorAll('svg polyline').length ?? 0,
+    above: panel && nodes.length ? panelBounds.top < bounds(nodes[0]).top : null,
+    // 分组标签行：位置与每一档的文案 / 台数 / 选中态（分组验收使用）
     groupRow: (() => {
       const r = document.querySelector('[role=group][aria-label=分组]')
       if (!r) return null
@@ -368,7 +424,7 @@ const PROBE = `JSON.stringify((() => {
     })(),
     // 走势线两条折线的首点（"x,y"）：用来判它画的是哪一条序列（第 12 组断言）
     sparkFirst: (() => {
-      const t = tiles.find((c) => first(c) === '实时网速')
+      const t = panel?.querySelector('[data-summary-metric="实时网速"]')
       if (!t) return null
       return [...t.querySelectorAll('svg polyline')].map((p) => (p.getAttribute('points') || '').split(' ')[0])
     })(),
@@ -427,78 +483,46 @@ const SHRINK_W = 1024
 const results = []
 const evidence = []
 const check = (name, ok, detail) => { results.push({ name, ok, detail }); console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? ` — ${detail}` : ''}`) }
-async function capture(name) {
+async function capture(name, selector) {
   // Big 在字体就位与1200ms延迟后重新缩号；证据不能截在这段重测过程里。
   await evalJS('(async () => { await document.fonts.ready; await new Promise((r) => setTimeout(r, 1300)); await new Promise(requestAnimationFrame); return true })()')
   const dom = JSON.parse(await evalJS(PROBE))
-  const shot = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false })
+  const clip = selector ? await evalJS(`(() => {
+    const rect = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect()
+    return { x: rect.left + scrollX, y: rect.top + scrollY, width: rect.width, height: rect.height, scale: 1 }
+  })()`) : undefined
+  const shot = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: !!clip, clip })
   if (!shot.result?.data) throw new Error(`无法保存截图 ${name}: ${JSON.stringify(shot.error)}`)
   const path = join(OUTPUT, `${name}.png`)
   writeFileSync(path, Buffer.from(shot.result.data, 'base64'))
   evidence.push({ name, path, dom })
   return dom
 }
-// 找不到那张卡片 / 那块读数时返回一个空壳而不是 undefined：断言要报出一行 FAIL，
-// 而不是在第 12 条上抛 TypeError 把后面几十条一起带走（反向自测时尤其明显——
-// 旧构建上「月度预算」根本不存在，护栏得把所有该报的都报出来）。
-const MISSING = {
-  titles: [], text: '(页面上没有这张卡片)', x: 0, right: 0, top: 0, h: 0, polylines: 0,
-  blocks: [
-    { title: '(没有)', text: '(页面上没有这张卡片)', x: 0, right: 0, w: 0, hint: '', clip: 0, foot: null },
-    { title: '(没有)', text: '(页面上没有这张卡片)', x: 0, right: 0, w: 0, hint: '', clip: 0, foot: null },
-  ],
-}
-const multi = (dom) => dom.tiles.filter((t) => t.titles.length > 1)
-const tile = (dom, title) => dom.tiles.find((t) => t.titles.includes(title)) ?? MISSING
-/** 一块读数自己的文本（卡片里有两块时不能拿整张卡片的文本去比）。 */
-const block = (dom, title) => tile(dom, title).blocks.find((b) => b.title === title) ?? MISSING.blocks[0]
+const block = (dom, title) => dom.metrics.find((metric) => metric.title === title) ??
+  { title, text: '(未显示)', hint: '', footLines: [] }
 
-/** 一张卡里两块读数：左块贴左、右块贴右、两块不重叠、下沿对齐、数字没被截断。 */
-function checkPair(where, t, cardPad = 16) {
-  const [a, b] = t.blocks
-  check(`${where}：两块读数在同一张卡片里`, t.titles.length > 0 && t.blocks.length === 2, JSON.stringify(t.titles))
-  check(`${where}：左边那块贴卡片左沿、右边那块贴卡片右沿`,
-    Math.abs(a.x - t.x - cardPad) <= 2 && Math.abs(t.right - b.right - cardPad) <= 2,
-    `左 ${a.x - t.x}px / 右 ${t.right - b.right}px（卡片内边距应为 ${cardPad}px）`)
-  check(`${where}：右边那块落在卡片右半边（两块不在同一半）`,
-    b.x - t.x >= (t.right - t.x) / 2 - 2 && b.x >= a.right,
-    `右块起点 ${Math.round(b.x - t.x)}px / 卡片半宽 ${Math.round((t.right - t.x) / 2)}px（左块宽 ${a.w} / 右块宽 ${b.w}）`)
-  check(`${where}：两块的下沿对齐（同一条基线）`, a.foot === b.foot && a.foot !== null, `左 ${a.foot} / 右 ${b.foot}`)
-  check(`${where}：两块里的数字都没被截断`, a.numTextW <= a.numW && b.numTextW <= b.numW,
-    `文本/可用宽度 ${a.numTextW}/${a.numW}px、${b.numTextW}/${b.numW}px`)
-}
+function checkMetricLayout(where, dom, columns) {
+  const rows = Map.groupBy(dom.metrics, (metric) => metric.top)
+  const fit = dom.metrics.every((metric) =>
+    metric.cellClip ? metric.cellClip.every((clip) => clip <= 0.1) && metric.footClip <= 0 : metric.numTextW <= metric.numW)
+  const aligned = [...rows.values()].every((row) => row.every((metric, i) => !i || metric.x >= row[i - 1].right))
+  check(`${where}：一张概览卡片，读数无截断或重叠，页面无横向滚动`,
+    dom.panelCount === 1 && fit && aligned && dom.scroll[0] <= dom.scroll[1] &&
+    [...rows.values()].map((row) => row.length).join(',') === columns.join(','),
+    `读数行列 ${[...rows.values()].map((row) => row.length).join('/')} ／ 横向 ${dom.scroll.join('/')}`)
 
-/**
- * 两张卡片里的「第二块读数」必须落在同一条竖线上——它们看起来是同一列。
- * 块宽不能按内容走；预算、天数与CPU长度不同，仍须使用相同的两列栅格。
- */
-function checkColumn(where, cards) {
-  const rel = cards.map((t) => Math.round(t.blocks[1].x - t.x))
-  const spread = Math.max(...rel) - Math.min(...rel)
-  check(`${where}：两张卡的第二块读数起于同一条竖线（同一列）`, spread <= 1,
-    `距各自卡片左沿 ${rel.join(' / ')}px（相差 ${spread}px）`)
-}
-
-/**
- * 「和谐的节奏」：预算版那两张卡的右列，与「今日流量」「实时网速」两张卡里那张两列小栅格的
- * 第二列，落点应当相同（都是 50/50 拆分 + 同一个 gap-x-2）。差几像素说明前两张卡自成一个
- * 节奏，整行读起来就不是一个栅格（站长要的就是这个）。
- */
-function checkRhythm(where, dom) {
-  const pair = tile(dom, '月度预算').blocks[1].x - tile(dom, '月度预算').x
-  const day = tile(dom, '今日流量').blocks[0].innerCol
-  const net = tile(dom, '实时网速').blocks[0].innerCol
-  const ok = day !== null && net !== null && Math.abs(pair - (day - tile(dom, '今日流量').x)) <= 1 &&
-    Math.abs(pair - (net - tile(dom, '实时网速').x)) <= 1
-  check(`${where}：预算版右列与今日流量 / 实时网速的第二列同一落点（整行一个栅格）`, ok,
-    `右列 ${pair}px ／ 今日流量第二列 ${day === null ? '—' : day - tile(dom, '今日流量').x}px ／ 实时网速第二列 ${net === null ? '—' : net - tile(dom, '实时网速').x}px`)
+  const resourceRows = Map.groupBy(dom.resourceCells, (cell) => cell.top)
+  const centered = (left, right) => right.divider !== null && Math.abs(right.divider - (left.right + right.x) / 2) < 0.25
+  const betweenCells = [...rows.values(), ...resourceRows.values()].every((row) =>
+    row.every((cell, i) => i ? centered(row[i - 1], cell) : cell.divider === null))
+  check(`${where}：同排读数的竖线位于间距正中，换行后行首无竖线`, betweenCells)
 }
 
 if (!CUSTOM_ONLY && !SORT_ONLY) {
 /* 1) 默认（后台没存过：GET config 回 {}）→ 出厂默认「两个都显示·概览卡片价值版」 */
 {
   const dom = await render({}, 'default')
-  check('默认：概览卡片按价值版挂载（四张）', dom.tiles.length === 4, `概览 ${dom.tiles.length} 张`)
+  check('默认：单张概览卡片按计费版挂载', dom.panelCount === 1, `概览 ${dom.panelCount} 张`)
   check('默认：价值版那两个标题在（月度预算 / 最近到期）',
     ['月度预算', '最近到期'].every((t) => dom.body.includes(t)),
     ['月度预算', '最近到期'].filter((t) => !dom.body.includes(t)).join('、') || '（都在）')
@@ -513,7 +537,7 @@ if (!CUSTOM_ONLY && !SORT_ONLY) {
   const ALL = ['月度预算', '最近到期', '节点', '最忙节点', '今日流量', '实时网速']
   const visibleLines = dom.body.split(' | ').map((line) => line.trim())
   const visibleTitles = ALL.filter((title) => visibleLines.includes(title))
-  check('显式关：一张概览卡片都没有', dom.tiles.length === 0 && dom.polylines === 0, `概览 ${dom.tiles.length} 张 / polyline ${dom.polylines}`)
+  check('显式关：一张概览卡片都没有', dom.panelCount === 0 && dom.polylines === 0, `概览 ${dom.panelCount} 张 / polyline ${dom.polylines}`)
   check('显式关：没有独立的概览标题', visibleTitles.length === 0, visibleTitles.join('、') || '（都不在）')
   check('显式关：节点卡片照常四张', dom.nodeCards === 4, `节点卡片 ${dom.nodeCards} 张`)
 }
@@ -523,69 +547,47 @@ let classicDay = null
 let classicNet = null
 {
   const dom = await render({ listTop: 'summary' }, 'classic')
-  const titles = dom.tiles.map((t) => t.titles.join('+'))
-  check('原版：四张概览卡片，各一块读数', dom.tiles.length === 4 && dom.tiles.every((t) => t.blocks.length === 1), titles.join(' / '))
+  const titles = dom.metrics.map((metric) => metric.title)
+  check('基础版：一张概览卡片，四个读数', dom.panelCount === 1 && titles.length === 4, titles.join(' / '))
   check('原版：顺序仍是 节点 / 最忙节点 / 今日流量 / 实时网速',
     titles.join(',') === '节点,最忙节点,今日流量,实时网速', titles.join(','))
   check('原版：概览行排在节点卡片之前', dom.above === true, String(dom.above))
-  check('原版：节点卡「在线 / 总数 + 离线台数」', tile(dom, '节点').text === '节点 | 3 / 4 | 1 台离线', tile(dom, '节点').text)
+  check('原版：节点卡「在线 / 总数 + 离线台数」', block(dom, '节点').text === '节点 | 3 / 4 | 1 台离线', block(dom, '节点').text)
   check('原版：最忙节点卡 = CPU 最高的那台（51.0% / Node B）',
-    tile(dom, '最忙节点').text === '最忙节点 | CPU 51.0% | Node B', tile(dom, '最忙节点').text)
+    block(dom, '最忙节点').text === '最忙节点 | CPU 51.0% | Node B', block(dom, '最忙节点').text)
   check('原版：今日流量卡：今日 1.25 GB ↓ / 768 MB ↑，总流量 3.50 TB ↓ / 2.25 TB ↑',
-    tile(dom, '今日流量').text === '今日流量 | 1.25 GB | 768 MB | 总流量 | 3.50 TB | 2.25 TB', tile(dom, '今日流量').text)
+    block(dom, '今日流量').text === '今日流量 | 1.25 GB | 768 MB | 总流量 | 3.50 TB | 2.25 TB', block(dom, '今日流量').text)
   check('原版：实时网速卡 = 在线且有指标的节点之和（20.5 → 21 MB/s ↓ / 40.125 → 40 MB/s ↑）',
-    tile(dom, '实时网速').text === '实时网速 | 21 MB/s | 40 MB/s', tile(dom, '实时网速').text)
-  // ── 与参考站对齐的三条：每块读数都是「小标签 / 大数 / 一行小字」三段、四张卡等高、
-  //    24px 的主数字在两列栅格里不被截断（栅格自己不溢出，格子里的 truncate 是静默的）。
-  check('原版：每块读数都是三段（小标签 / 大数 / 一行小字，照参考站）',
-    dom.tiles.every((t) => t.blocks.every((b) => b.parts === 3)),
-    JSON.stringify(dom.tiles.map((t) => t.blocks.map((b) => b.parts))))
-  check('原版：四张卡片等高（同一行里没有谁比谁高）',
-    dom.tileHeights.length === 1, `高度 ${JSON.stringify(dom.tileHeights)}`)
-  check('原版：今日流量 / 实时网速两格里的大数没被截断（24px 数字放得下）',
-    ['今日流量', '实时网速'].every((n) =>
-      (tile(dom, n).blocks[0].cellClip ?? []).every((c) => c <= 0) && tile(dom, n).blocks[0].clip <= 0),
-    ['今日流量', '实时网速'].map((n) => `${n} 格子截断 ${JSON.stringify(tile(dom, n).blocks[0].cellClip)}`).join('；'))
+    block(dom, '实时网速').text === '实时网速 | 21 MB/s | 40 MB/s', block(dom, '实时网速').text)
+  checkMetricLayout('基础版 @1440', dom, [4])
   check('原版：页面上没有月度预算 / 最近到期（新功能没被顺手带出来）',
     !dom.body.includes('月度预算') && !dom.body.includes('最近到期'))
-  classicDay = tile(dom, '今日流量').text
-  classicNet = tile(dom, '实时网速').text
+  classicDay = block(dom, '今日流量').text
+  classicNet = block(dom, '实时网速').text
 }
 
 /* 3) 预算版（budget）：前两张各两块读数 + 金额 */
 {
   const dom = await render({ listTop: 'budget' }, 'budget')
-  const titles = dom.tiles.map((t) => t.titles.join('+'))
-  check('预算版：还是四张概览卡片', dom.tiles.length === 4, titles.join(' / '))
-  check('预算版：顺序是 月度预算+最近到期 / 节点+最忙节点 / 今日流量 / 实时网速',
-    titles.join(',') === '月度预算+最近到期,节点+最忙节点,今日流量,实时网速', titles.join(','))
-  check('预算版：节点与最忙节点在同一张卡片里', (tile(dom, '节点')?.titles ?? []).includes('最忙节点'),
-    JSON.stringify(tile(dom, '节点')?.titles ?? []))
-  check('预算版：月度预算与最近到期在同一张卡片里', (tile(dom, '月度预算')?.titles ?? []).includes('最近到期'),
-    JSON.stringify(tile(dom, '月度预算')?.titles ?? []))
+  const titles = dom.metrics.map((metric) => metric.title)
+  check('预算版：一张概览卡片，六个读数按原顺序展示',
+    dom.panelCount === 1 && titles.join(',') === '月度预算,最近到期,节点,最忙节点,今日流量,实时网速', titles.join(','))
   check('预算版：月度预算 ≈¥939.51（年付摊到月、季付摊到月、掉线那台也算）+ 4 台计费',
     block(dom, '月度预算').text === '月度预算 | ≈¥939.51 | 4 台计费', block(dom, '月度预算').text)
   check('预算版：最近到期为 Node A，15 天',
     block(dom, '最近到期').text === '最近到期 | 15 天 | Node A', block(dom, '最近到期').text)
-  check('预算版：节点与最忙节点两块与原版逐字一致',
-    tile(dom, '节点').blocks.map((b) => b.text).join(' | ') === '节点 | 3 / 4 | 1 台离线 | 最忙节点 | CPU 51.0% | Node B',
-    tile(dom, '节点').blocks.map((b) => b.text).join(' | '))
-  check('预算版：今日流量 / 实时网速两张与原版逐字一致（没被误伤）',
-    tile(dom, '今日流量').text === classicDay && tile(dom, '实时网速').text === classicNet,
-    `${tile(dom, '今日流量').text} ／ ${tile(dom, '实时网速').text}`)
-  check('预算版：概览行排在节点卡片之前', dom.above === true, String(dom.above))
-  check('预算版：四张卡片等高（下沿对齐）', dom.tileHeights.length === 1, `高度 ${JSON.stringify(dom.tileHeights)}`)
-
-  // 几何：两张卡片里各两块读数，一左一右；两张卡的第二块还要在同一条竖线上（同一列），
-  // 且与「今日流量 / 实时网速」那两张卡的第二列同一落点（整行一个栅格）。
-  checkPair('预算版·第一张卡', tile(dom, '月度预算'))
-  checkPair('预算版·第二张卡', tile(dom, '节点'))
-  checkColumn('预算版', [tile(dom, '月度预算'), tile(dom, '节点')])
-  checkRhythm('预算版', dom)
+  check('预算版：节点与最忙节点两块与基础版逐字一致',
+    block(dom, '节点').text === '节点 | 3 / 4 | 1 台离线' && block(dom, '最忙节点').text === '最忙节点 | CPU 51.0% | Node B',
+    `${block(dom, '节点').text} ／ ${block(dom, '最忙节点').text}`)
+  check('预算版：今日流量 / 实时网速与基础版逐字一致',
+    block(dom, '今日流量').text === classicDay && block(dom, '实时网速').text === classicNet,
+    `${block(dom, '今日流量').text} ／ ${block(dom, '实时网速').text}`)
+  check('预算版：概览排在节点列表之前', dom.above === true, String(dom.above))
+  checkMetricLayout('预算版 @1440', dom, [6])
 
   // 悬停提示：口径与汇率都得写清（面板上看不出「≈」是怎么来的）
-  const budgetHint = tile(dom, '月度预算').blocks[0].hint
-  const valueHint = tile(dom, '最近到期').blocks[1].hint
+  const budgetHint = block(dom, '月度预算').hint
+  const valueHint = block(dom, '最近到期').hint
   check('预算版：月度预算的提示写明口径（计费周期 / 一次性买断不计入）与实际用到的汇率',
     budgetHint.includes('计费周期') && budgetHint.includes('一次性买断') &&
     budgetHint.includes('1 EUR = ¥7.6172') && budgetHint.includes('1 USD = ¥6.7179') &&
@@ -644,22 +646,22 @@ let classicNet = null
 /* 5) 全掉线：最忙节点与网速的降级（两副面孔都要） */
 {
   const down = await render({ listTop: 'summary' }, 'down-classic', 'down')
-  check('全掉线·原版：0 / 4 + 4 台离线', tile(down, '节点').text === '节点 | 0 / 4 | 4 台离线', tile(down, '节点').text)
+  check('全掉线·原版：0 / 4 + 4 台离线', block(down, '节点').text === '节点 | 0 / 4 | 4 台离线', block(down, '节点').text)
   check('全掉线·原版：最忙节点显示「— / 无在线节点」，不是 0%',
-    tile(down, '最忙节点').text === '最忙节点 | — | 无在线节点', tile(down, '最忙节点').text)
+    block(down, '最忙节点').text === '最忙节点 | — | 无在线节点', block(down, '最忙节点').text)
   check('全掉线·原版：网速是 0 B/s（不是 NaN/undefined）',
-    tile(down, '实时网速').text === '实时网速 | 0 B/s | 0 B/s', tile(down, '实时网速').text)
+    block(down, '实时网速').text === '实时网速 | 0 B/s | 0 B/s', block(down, '实时网速').text)
 
   const downB = await render({ listTop: 'budget' }, 'down-budget', 'down')
   check('全掉线·预算版：节点与最忙节点两块照旧降级',
-    tile(downB, '节点').blocks[0].text === '节点 | 0 / 4 | 4 台离线' &&
-    tile(downB, '节点').blocks[1].text === '最忙节点 | — | 无在线节点',
-    tile(downB, '节点').blocks.map((b) => b.text).join(' | '))
+    block(downB, '节点').text === '节点 | 0 / 4 | 4 台离线' &&
+    block(downB, '最忙节点').text === '最忙节点 | — | 无在线节点',
+    [block(downB, '节点').text, block(downB, '最忙节点').text].join(' | '))
   check('全掉线·预算版：月度预算照样算得出来（掉线的机器也在付钱）',
     block(downB, '月度预算').text === '月度预算 | ≈¥939.51 | 4 台计费', block(downB, '月度预算').text)
 
   const tied = await render({ listTop: 'summary' }, 'tied', 'tied')
-  check('最忙并列：留列表里先出现的那台', tile(tied, '最忙节点').text === '最忙节点 | CPU 30.0% | 先出现的', tile(tied, '最忙节点').text)
+  check('最忙并列：留列表里先出现的那台', block(tied, '最忙节点').text === '最忙节点 | CPU 30.0% | 先出现的', block(tied, '最忙节点').text)
 }
 
 /* 6) 走势线：冷启动没有（一个采样画不出走势），攒到两个点才画；卡片高度不因此变 */
@@ -669,7 +671,7 @@ let classicNet = null
   const { dom, waited } = await waitForSparkline()
   check('走势线：采样攒够后画两条（下行 + 上行）', dom.polylines === 2, `polyline ${dom.polylines}，等待 ${(waited / 1000).toFixed(1)}s`)
   const traceStyles = await evalJS(`(() => {
-    const chart = [...document.querySelectorAll('[data-slot=card]')].find(c => c.innerText.startsWith('实时网速'))
+    const chart = document.querySelector('[data-summary-metric="实时网速"]')
     return ['rx', 'tx'].map(key => {
       const curve = chart.querySelector('polyline[data-transfer="' + key + '"]')
       if (!curve) return null
@@ -679,52 +681,36 @@ let classicNet = null
   })()`)
   const [rx, tx] = traceStyles
   check('上下行仍用两种颜色的实线，卡片只显示速率读数', rx?.dash === 'none' &&
-    tx?.dash === 'none' && rx.color !== tx.color && tile(dom, '实时网速').text === tile(first, '实时网速').text,
+    tx?.dash === 'none' && rx.color !== tx.color && block(dom, '实时网速').text === block(first, '实时网速').text,
     JSON.stringify(traceStyles))
   check('走势线：画出来前后卡片高度不变（位置是预留的，不是撑开的）',
-    dom.tileHeights[0] === first.tileHeights[0], `${first.tileHeights[0]}px → ${dom.tileHeights[0]}px`)
+    dom.panelHeight === first.panelHeight, `${first.panelHeight}px → ${dom.panelHeight}px`)
 }
 
 /* 7) 与分组标签行共存：两种概览各自的「两个都显示」 */
 {
   const coexist = await render({ listTop: 'both', cardStyle: 'latency', pingLines: '北京电信' }, 'coexist-classic')
   check('原版 + 分组标签行：该在的都在',
-    coexist.tiles.length === 4 && coexist.body.includes('全部') && coexist.tiles.every((t) => t.blocks.length === 1) && coexist.nodeCards === 4,
-    `概览 ${coexist.tiles.length} / 卡片 ${coexist.nodeCards} / 分组行 ${coexist.body.includes('全部')}`)
+    coexist.panelCount === 1 && coexist.body.includes('全部') && coexist.metrics.length === 4 && coexist.nodeCards === 4,
+    `概览 ${coexist.panelCount} / 卡片 ${coexist.nodeCards} / 分组行 ${coexist.body.includes('全部')}`)
 
   const coexistB = await render({ listTop: 'bothBudget', cardStyle: 'latency', pingLines: '北京电信' }, 'coexist-budget')
-  check('预算版 + 分组标签行：该在的都在（前两张各两块读数）',
-    coexistB.tiles.length === 4 && coexistB.body.includes('全部') && multi(coexistB).length === 2 && coexistB.nodeCards === 4,
-    `概览 ${coexistB.tiles.length} / 多块卡 ${multi(coexistB).length} / 分组行 ${coexistB.body.includes('全部')}`)
+  check('预算版 + 分组标签行：该在的都在（六个读数）',
+    coexistB.panelCount === 1 && coexistB.body.includes('全部') && coexistB.metrics.length === 6 && coexistB.nodeCards === 4,
+    `概览 ${coexistB.panelCount} / 读数 ${coexistB.metrics.length} / 分组行 ${coexistB.body.includes('全部')}`)
   check('预算版 + 分组标签行：金额与单独显示时一致',
     block(coexistB, '月度预算').text === '月度预算 | ≈¥939.51 | 4 台计费', block(coexistB, '月度预算').text)
 }
 
-/* 8) 机位：四列（1440）/ 两列（1000）/ 手机（390）——数字不能被截断，页面不能横向滚 */
+/* 8) 平板和手机：读数顺序、栏数与实际可用宽度。 */
 {
-  const wide = await render({ listTop: 'budget' }, 'wide')
-  checkPair('预算版 @1440（四列）', tile(wide, '月度预算'))
-  checkPair('预算版 @1440（四列，第二张）', tile(wide, '节点'))
-  checkColumn('预算版 @1440（四列）', [tile(wide, '月度预算'), tile(wide, '节点')])
-  checkRhythm('预算版 @1440（四列）', wide)
-
-  await send('Emulation.setDeviceMetricsOverride', { width: 1000, height: 1000, deviceScaleFactor: 1, mobile: false })
-  const mid = await render({ listTop: 'budget' }, 'mid')
-  checkPair('预算版 @1000（两列）', tile(mid, '月度预算'))
-  check('预算版 @1000：无横向滚动', mid.scroll[0] <= mid.scroll[1], `scrollWidth ${mid.scroll[0]} / clientWidth ${mid.scroll[1]}`)
-
-  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true })
-  const narrow = await render({ listTop: 'budget' }, 'narrow-budget')
-  check('预算版 @390：无横向滚动', narrow.scroll[0] <= narrow.scroll[1], `scrollWidth ${narrow.scroll[0]} / clientWidth ${narrow.scroll[1]}`)
-  check('预算版 @390：四张卡片仍都在', narrow.tiles.length === 4, `概览 ${narrow.tiles.length} 张`)
-  checkPair('预算版 @390（手机）', tile(narrow, '月度预算'))
-  checkColumn('预算版 @390（手机）', [tile(narrow, '月度预算'), tile(narrow, '节点')])
-  checkRhythm('预算版 @390（手机）', narrow)
-
-  const narrowClassic = await render({ listTop: 'both', cardStyle: 'detailed' }, 'narrow-classic')
-  check('原版 @390（详细形态）：无横向滚动', narrowClassic.scroll[0] <= narrowClassic.scroll[1],
-    `scrollWidth ${narrowClassic.scroll[0]} / clientWidth ${narrowClassic.scroll[1]}`)
-  check('原版 @390：四张卡片仍都在', narrowClassic.tiles.length === 4, `概览 ${narrowClassic.tiles.length} 张`)
+  for (const [width, columns] of [[1000, [4, 2]], [390, [2, 2, 2]], [320, [2, 2, 2]]]) {
+    await send('Emulation.setDeviceMetricsOverride', { ...WIDE, width, mobile: width < 640 })
+    const narrow = await render({ listTop: 'budget' }, `narrow-budget-${width}`)
+    checkMetricLayout(`预算版 @${width}`, narrow, columns)
+  }
+  const basic = await render({ listTop: 'both', cardStyle: 'detailed' }, 'narrow-basic')
+  checkMetricLayout('基础版 @320', basic, [2, 2])
   await send('Emulation.setDeviceMetricsOverride', WIDE)
 }
 
@@ -733,8 +719,8 @@ let classicNet = null
   for (const [value, want] of [['budget', '预算版'], ['bothBudget', '预算版 + 分组标签']]) {
     const dom = await render({ listTop: value }, `keep-${value}`)
     check(`新档位 ${value} 原样生效（${want}）`,
-      dom.tiles.length === 4 && multi(dom).length === 2 && dom.body.includes('月度预算'),
-      `概览 ${dom.tiles.length} 张 / 多块卡 ${multi(dom).length}`)
+      dom.panelCount === 1 && dom.metrics.length === 6 && dom.body.includes('月度预算'),
+      `概览 ${dom.panelCount} 张 / 读数 ${dom.metrics.length}`)
   }
 }
 
@@ -745,42 +731,137 @@ let classicNet = null
 {
   const onlySummary = await render({ showSummary: true }, 'legacy-summary')
   check('旧键迁移：只存 showSummary=true → 概览行在、且是原版（不是预算版）',
-    onlySummary.tiles.length === 4 && onlySummary.tiles.every((t) => t.blocks.length === 1) && !onlySummary.body.includes('月度预算'),
-    `概览 ${onlySummary.tiles.length} 张 / 多块卡 ${multi(onlySummary).length}`)
+    onlySummary.panelCount === 1 && onlySummary.metrics.length === 4 && !onlySummary.body.includes('月度预算'),
+    `概览 ${onlySummary.panelCount} 张 / 读数 ${onlySummary.metrics.length}`)
 
   const onlyTabs = await render({ showGroupTabs: true }, 'legacy-tabs')
   check('旧键迁移：只存 showGroupTabs=true → 分组标签行在、概览行不在',
-    onlyTabs.tiles.length === 0 && !!onlyTabs.groupRow,
-    `概览 ${onlyTabs.tiles.length} 张 / 分组行 ${!!onlyTabs.groupRow}`)
+    onlyTabs.panelCount === 0 && !!onlyTabs.groupRow,
+    `概览 ${onlyTabs.panelCount} 张 / 分组行 ${!!onlyTabs.groupRow}`)
 
   const both = await render({ showSummary: true, showGroupTabs: true }, 'legacy-both')
   check('旧键迁移：两个旧键都开 → 两个都显示（原版）',
-    both.tiles.length === 4 && !!both.groupRow && !both.body.includes('月度预算'),
-    `概览 ${both.tiles.length} 张 / 分组行 ${!!both.groupRow}`)
+    both.panelCount === 1 && !!both.groupRow && !both.body.includes('月度预算'),
+    `概览 ${both.panelCount} 张 / 分组行 ${!!both.groupRow}`)
 
   const none = await render({ showSummary: false, showGroupTabs: false }, 'legacy-none')
-  check('旧键迁移：两个旧键都关 → 两个都不显示', none.tiles.length === 0 && !none.groupRow,
-    `概览 ${none.tiles.length} 张 / 分组行 ${!!none.groupRow}`)
+  check('旧键迁移：两个旧键都关 → 两个都不显示', none.panelCount === 0 && !none.groupRow,
+    `概览 ${none.panelCount} 张 / 分组行 ${!!none.groupRow}`)
 }
 
-/* 11) 长读数：概览行那两列数字的宽度上限（读数口径收敛 + 几何微调后，1024 起都应放得下） */
-// 这一行是 `grid grid-cols-2` + `truncate`，每格的文字框 = 格宽 − 20px（箭头 14 + 间距 6），
-// 四列布局下卡片最宽 299px → 文字框最多 107px；1024 那一档最狠，只有 73px。
-// 读数串的长度随数值变（KB 档四位数「1023.9 KB/s」要 122px），所以是「有概率显示不全」
-// ——护栏必须拿长读数当用例：原先只用了 20.5 / 40.1 MB/s（需 91px），在 107px 下恒过。
-// 机位铺到 1024 / 1100 是因为那段四列最窄，正是站长截图里中招的区间。
+/* 11) 流量和网速：在栏数切换处检查实测文本宽度。 */
 {
-  const netRows = (dom) => ['今日流量', '实时网速'].map((n) => ({ n, clip: tile(dom, n).blocks[0].cellClip ?? [], text: tile(dom, n).blocks[0].text }))
+  const netRows = (dom) => ['今日流量', '实时网速'].map((n) => ({ n, clip: block(dom, n).cellClip ?? [], text: block(dom, n).text }))
   for (const [v, label] of [['long', '62.2 KB/s / 112.6 KB/s'], ['maxkb', '1023.9 KB/s ×2'], ['maxmb', '1023.9 MB/s ×2']]) {
-    for (const w of [1024, 1100, 1280, 1440]) {
+    for (const w of [320, 640, 1080, 1440]) {
       await send('Emulation.setDeviceMetricsOverride', { width: w, height: 1000, deviceScaleFactor: 1, mobile: false })
       const dom = await render({ listTop: 'summary' }, `net-${v}-${w}`, v)
       const rows = netRows(dom)
       check(`长读数·${label} @${w}：两格里的大数都没被截断`,
-        rows.every((r) => r.clip.length === 2 && r.clip.every((c) => c <= 0)),
+        rows.every((r) => r.clip.length === 2 && r.clip.every((c) => c <= 0.1)),
         rows.map((r) => `${r.n} ${r.text} 截断${JSON.stringify(r.clip)}`).join('；'))
     }
   }
+}
+
+/* 统计和地图共用外框，验收资源、系统信息、地图侧栏与筛选。 */
+{
+  const overviewConfig = { listTop: 'bothBudget' }
+  const dom = await render(overviewConfig, 'overview-statistics', 'overview')
+  const normalized = (items) => items.map((item) => item.replace(/\s+/g, ' '))
+  check('节点统计：资源用量和总量在同一行，悬停提示保留在线占用率的口径',
+    JSON.stringify(normalized(dom.resources)) === JSON.stringify([
+      'CPU 24/72 核 35.3%',
+      '内存 68.0/144 GB 50.0%',
+      '硬盘 544 GB/2.25 TB 25.0%',
+    ]) && dom.resourceHints[0] === '35.3%，在线采样 24/68 核', normalized(dom.resources).join(' ／ '))
+  check('节点统计：桌面资源在系统信息标题正下方，三项并排',
+    dom.resourcesUnderHeading && dom.resourceRows === 1)
+  check('节点概览标题在读数上方，系统信息上方有分割线',
+    dom.headings.join('/') === '节点概览/系统信息' && dom.overviewTitleAboveMetrics && dom.systemDivider)
+  check('统计和地图共用一个外框，中间只有一道分隔线', dom.joined && dom.mapMode === '3d')
+  check('地图右侧保留地区分布和全部节点台数',
+    dom.mapSidebar.text.startsWith('地区分布') && dom.mapSidebar.total === 12 && dom.mapSidebar.all === 12)
+  await evalJS(`document.querySelector('[data-map-control="mode-2d"]').click()`)
+  const flat = JSON.parse(await evalJS(PROBE))
+  check('地图切换到 2D 后仍在同一个外框，侧栏和画布尺寸不变',
+    flat.joined && flat.mapMode === '2d' && JSON.stringify(flat.mapSidebar) === JSON.stringify(dom.mapSidebar) &&
+    JSON.stringify(flat.mapCanvas) === JSON.stringify(dom.mapCanvas))
+  await evalJS(`document.querySelector('[data-map-control="mode-3d"]').click()`)
+  check('节点统计：架构、虚拟化、操作系统、CPU 按台数归并',
+    ['x86_64 7 台', 'KVM 7 台', 'Debian 4 台', 'AMD 4 台'].every((label, index) =>
+      normalized(dom.specifications)[index].includes(label)), normalized(dom.specifications).join(' ／ '))
+  check('节点统计：各列从首项到末项连续可见，无额外展开控件',
+    dom.specifications[2].includes('Rocky Linux') && dom.specifications[2].includes('未上报') &&
+    dom.specifications[3].startsWith('CPU\n') && !dom.body.includes('另有') &&
+    await evalJS('!document.querySelector("[data-summary-specification] details")'))
+
+  const apac = await clickGroup('亚太')
+  check('节点统计：切换分组后同时重算资源和规格，地图侧栏显示当前分组',
+    apac.clicked === 'ok' && apac.dom.nodeCards === 5 && apac.dom.resources[0].includes('26 核') &&
+    apac.dom.mapSidebar?.all === 5 && normalized(apac.dom.specifications)[2].includes('Ubuntu 2 台'))
+  const clicked = await evalJS(`(() => {
+    const region = document.querySelector('.globe-regions [data-region-code="JP"]')
+    region?.click()
+    return !!region
+  })()`)
+  const tokyo = JSON.parse(await evalJS(PROBE))
+  check('节点统计：地区叠加分组，卡片只统计命中的东京节点',
+    clicked && tokyo.nodeCards === 1 && tokyo.resources[0].includes('4 核') && tokyo.mapSidebar?.all === 5 &&
+    normalized(tokyo.specifications)[2].includes('Debian 1 台'))
+  const search = async (query) => {
+    await evalJS(`(() => {
+      const input = document.querySelector('input[type="search"]')
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(query)})
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })()`)
+    return JSON.parse(await evalJS(PROBE))
+  }
+  const empty = await search('Ubuntu')
+  check('节点统计：搜索无结果时资源为缺测，地图仍列出当前分组的全部地区',
+    empty.nodeCards === 0 && block(empty, '节点').text.includes('没有匹配的节点') &&
+    empty.resources.every((item) => /—\s+—$/.test(item)) && empty.resourceHints.length === 0 && empty.mapSidebar?.all === 5)
+  await evalJS(`document.querySelector('.globe-reg-all').click()`)
+  const searched = JSON.parse(await evalJS(PROBE))
+  check('节点统计：清除地区后继续按当前分组和系统词统计',
+    searched.nodeCards === 2 && searched.resources[0].includes('12 核') && searched.mapSidebar?.all === 5)
+
+  const noMap = await render({ ...overviewConfig, globeOn: false }, 'overview-without-map', 'overview')
+  check('地图关闭时只显示概览卡片', noMap.homeCount === 1 && noMap.panelCount === 1 && !noMap.mapMode)
+  const mapOnly = await render({ listTop: 'none' }, 'map-without-summary', 'overview')
+  check('概览关闭时只显示地图，侧栏和画布尺寸与共用外框时相同',
+    mapOnly.homeCount === 1 && mapOnly.panelCount === 0 && mapOnly.mapMode === '3d' &&
+    JSON.stringify(mapOnly.mapSidebar) === JSON.stringify(dom.mapSidebar) &&
+    JSON.stringify(mapOnly.mapCanvas) === JSON.stringify(dom.mapCanvas))
+  const neither = await render({ listTop: 'none', globeOn: false }, 'without-overview-and-map', 'overview')
+  check('概览和地图均关闭时没有空白卡片', neither.homeCount === 0 && neither.panelCount === 0 && !neither.mapMode)
+
+  for (const [width, rows, columns] of [
+    [320, 3, [2, 2, 2]], [640, 1, [4, 2]], [1079, 1, [4, 2]], [1080, 1, [6]], [1199, 1, [6]], [1200, 1, [6]],
+  ]) {
+    await send('Emulation.setDeviceMetricsOverride', { ...WIDE, width, mobile: width < 640 })
+    const view = await render(overviewConfig, `merged-overview-${width}`, 'overview')
+    checkMetricLayout(`合并概览 @${width}`, view, columns)
+    check(`合并概览 @${width}：两组标题与分割线完整，资源紧跟系统信息标题`,
+      view.resourceRows === rows && view.overviewTitleAboveMetrics && view.resourcesUnderHeading && view.resourcesBelowMetrics && view.systemDivider)
+  }
+
+  for (const [name, width, gruvboxOn, themeMode] of [
+    ['desktop', 1440, false, 'light'], ['desktop-dark', 1440, false, 'dark'],
+    ['desktop-gruvbox', 1440, true, 'light'], ['mobile', 390, false, 'light'], ['mobile-gruvbox-dark', 390, true, 'dark'],
+  ]) {
+    const mobile = width < 640
+    await send('Emulation.setDeviceMetricsOverride', { width, height: mobile ? 1160 : 925, deviceScaleFactor: mobile ? 2 : 1, mobile })
+    await render({ ...overviewConfig, gruvboxOn, themeMode }, `overview-${name}`, 'overview')
+    await waitForSparkline()
+    const preview = await capture(`overview-${name}`)
+    checkMetricLayout(`节点统计 ${name}`, preview, mobile ? [2, 2, 2] : [6])
+    check(`节点统计 ${name}：概览读数完整，地图侧栏与统计共用外框`,
+      preview.resources.length === 3 && preview.specifications.length === 4 && preview.mapSidebar?.total === 12 &&
+      preview.joined && preview.polylines === 2)
+    if (mobile) await capture(`home-${name}`, '[data-home-panel]')
+  }
+  await send('Emulation.setDeviceMetricsOverride', WIDE)
 }
 
 /* 12) 切分组：概览卡片跟着当前分组重算（口径对齐参考站内置 default 主题） ----------------
@@ -800,10 +881,10 @@ let classicNet = null
 
   const ui = await render({ listTop: 'bothBudget', cardStyle: 'latency', pingLines: '北京电信' }, 'group-follow')
   const fleetSig = sig(ui)
-  const tilesBottom = Math.max(...ui.tiles.map((t) => t.top + t.h))
+  const panelBottom = ui.panelBottom
   check('分组跟随：标签行仍在概览卡片下面（这一版没顺手改位置）',
-    !!ui.groupRow && ui.tiles.length > 0 && ui.groupRow.top >= tilesBottom - 1,
-    `标签行 top ${ui.groupRow?.top} ／ 概览底 ${tilesBottom}`)
+    !!ui.groupRow && ui.panelCount === 1 && ui.groupRow.top >= panelBottom - 1,
+    `标签行 top ${ui.groupRow?.top} ／ 概览底 ${panelBottom}`)
   // ★ 标签行上下的留白要收住（同日要求）：原来两边各 20px（space-y-5），一行细条夹在中间像浮着；
   //   现在上 12 / 下 12。判据给到 16 的余量，既拦住"又漂回去"，也不逼死具体数值。
   check('分组标签行上下留白收紧了（各 ≤16px，原来 20）',
@@ -857,22 +938,22 @@ let classicNet = null
     (sparkFleet.sparkFirst ?? []).length === 2 && yOf(sparkFleet)[0] > yOf(sparkFleet)[1],
     `首点 ${JSON.stringify(sparkFleet.sparkFirst)}`)
 
-  // 原版面孔（四张各一块读数）也要跟着走
+  // 基础版也要跟着走
   await render({ listTop: 'both' }, 'group-follow-plain')
   const plainEu = await clickGroup('欧洲')
-  check('分组跟随·原版面孔：四张卡片各一块读数、节点 2 / 2、最忙 Node B',
-    plainEu.dom.tiles.length === 4 && plainEu.dom.tiles.every((t) => t.blocks.length === 1) &&
-    tile(plainEu.dom, '节点').text === '节点 | 2 / 2 | 全部在线' && tile(plainEu.dom, '最忙节点').text === '最忙节点 | CPU 51.0% | Node B',
-    `${plainEu.dom.tiles.map((t) => t.titles.join('+')).join(' / ')} ／ ${tile(plainEu.dom, '节点').text}`)
+  check('分组跟随·基础版：单张卡片四个读数、节点 2 / 2、最忙 Node B',
+    plainEu.dom.panelCount === 1 && plainEu.dom.metrics.length === 4 &&
+    block(plainEu.dom, '节点').text === '节点 | 2 / 2 | 全部在线' && block(plainEu.dom, '最忙节点').text === '最忙节点 | CPU 51.0% | Node B',
+    `${plainEu.dom.metrics.map((metric) => metric.title).join(' / ')} ／ ${block(plainEu.dom, '节点').text}`)
 
-  // 手机：切分组后四张卡还在、不横向滚
+  // 手机：切分组后概览仍显示、不横向滚
   await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true })
   await render({ listTop: 'bothBudget', cardStyle: 'latency' }, 'group-follow-phone')
   const phoneEu = await clickGroup('欧洲')
-  check('分组跟随 @390：切分组后四张卡都在、无横向滚动',
-    phoneEu.dom.tiles.length === 4 && phoneEu.dom.scroll[0] <= phoneEu.dom.scroll[1] &&
+  check('分组跟随 @390：切分组后概览仍显示、无横向滚动',
+    phoneEu.dom.panelCount === 1 && phoneEu.dom.scroll[0] <= phoneEu.dom.scroll[1] &&
     block(phoneEu.dom, '节点').text === '节点 | 2 / 2 | 全部在线',
-    `概览 ${phoneEu.dom.tiles.length} 张 ／ scrollWidth ${phoneEu.dom.scroll[0]} / clientWidth ${phoneEu.dom.scroll[1]} ／ ${block(phoneEu.dom, '节点').text}`)
+    `概览 ${phoneEu.dom.panelCount} 张 ／ scrollWidth ${phoneEu.dom.scroll[0]} / clientWidth ${phoneEu.dom.scroll[1]} ／ ${block(phoneEu.dom, '节点').text}`)
   await send('Emulation.setDeviceMetricsOverride', WIDE)
 }
 
@@ -1004,7 +1085,7 @@ if (!SORT_ONLY) {
           b.text === `最近到期 | 2 天 | ${EXPIRY_NODES[3].name} | 已过期 1 台` &&
           b.hint.includes('7 天内到期 3 台') && b.footLines[0]?.title === EXPIRY_NODES[3].name && b.numTextW <= b.numW &&
           b.footLines.slice(1).every((line) => line.clip <= 0) && dom.scroll[0] <= dom.scroll[1], b.text)
-        checkPair(`到期布局 ${gruvbox}/${dark}/${width}`, tile(dom, '月度预算'))
+        checkMetricLayout(`到期布局 ${gruvbox}/${dark}/${width}`, dom, width < 640 ? [2, 2, 2] : width < 1080 ? [4, 2] : [6])
         const busiest = block(dom, '最忙节点')
         check(`CPU 布局 ${gruvbox}/${dark}/${width}：满载读数完整显示且与在线数下沿对齐`,
           busiest.text === '最忙节点 | CPU 100.0% | 七天后到期' &&

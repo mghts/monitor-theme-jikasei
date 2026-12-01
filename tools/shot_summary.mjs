@@ -1,18 +1,16 @@
-// 拍「概览卡片」两副面孔的对照图：原版 / 计费版，桌面 + 手机 + 暗色。
+// 拍单张概览卡片的基础版与计费版，覆盖桌面、手机与暗色。
 //
 // 用法：node tools/shot_summary.mjs [输出前缀=shots/summary] [端口=5333] [注入的 CSS]
 //
 // 第 4 个参数是**只给候选图用**的 CSS 覆盖：它把一堆规则塞进 <style> 再截图，用来在同一份
 // 真实标记 + 真实样式表上比较几种排法（挑定之后再落回 Summary.tsx 的类名）。
-//   例：node tools/shot_summary.mjs shots/v1 5333 '[data-slot="card"] > div:nth-child(2){width:50% !important}'
-//   产物：<前缀>-classic.png（原版行，2× 裁切）
-//         <前缀>-budget.png（预算版行，2× 裁切）
-//         <前缀>-budget-dark.png（预算版行，暗色）
+//   例：node tools/shot_summary.mjs shots/v1 5333 '.summary-metrics { column-gap: 1rem }'
+//   产物：<前缀>-classic.png（基础版概览，2× 裁切）
+//         <前缀>-budget.png（计费版概览，2× 裁切）
+//         <前缀>-budget-dark.png（计费版概览，暗色）
 //         <前缀>-budget-page.png（预算版整屏，1440）
 //         <前缀>-budget-mobile.png（预算版整屏，390）
 //
-// 为什么单独一个脚本：概览卡片的两副面孔差别全在「一张卡里排了几块读数、各自落在哪儿」，
-// 整屏截图里那一行只有几十像素高，看不出对齐；所以这里按**那一行的包围盒**裁切，并放大到 2×。
 // 数据是中性夹具（东京 / 香港 / 法兰克福 / 圣何塞，价格与币种混着记），不含任何真实机器名。
 import { createServer } from 'node:http'
 import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
@@ -97,10 +95,12 @@ const server = createServer((req, res) => {
 await new Promise((r) => server.listen(PORT, '127.0.0.1', r))
 
 const CHROME = [
+  process.env.CHROME,
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   'C:/Program Files/Google/Chrome/Application/chrome.exe',
   'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
   '/usr/bin/google-chrome', '/usr/bin/chromium',
-].find((p) => existsSync(p)) || 'chrome'
+].find((p) => p && existsSync(p)) || 'chrome'
 
 const chrome = spawn(CHROME, [
   '--headless=new', `--remote-debugging-port=${CDP_PORT}`, '--remote-allow-origins=*',
@@ -133,12 +133,11 @@ await send('Page.enable')
 
 mkdirSync(PREFIX.split('/').slice(0, -1).join('/') || '.', { recursive: true })
 
-/** 那一行的包围盒（四张卡片所在的栅格），外加一点外边距。 */
-const ROW_BOX = `(() => {
-  const card = document.querySelector('[data-slot=card]')
-  const row = card ? card.parentElement : null
-  if (!row) return null
-  const r = row.getBoundingClientRect()
+/** 概览卡片的边界，外加一点外边距。 */
+const PANEL_BOX = `(() => {
+  const panel = document.querySelector('[data-summary-overview]')
+  if (!panel) return null
+  const r = panel.getBoundingClientRect()
   const pad = 8
   return JSON.stringify({ x: Math.max(0, r.x - pad), y: Math.max(0, r.y - pad + window.scrollY), width: r.width + pad * 2, height: r.height + pad * 2 })
 })()`
@@ -152,8 +151,7 @@ async function shot(out, { listTop, width, height, dpr = 2, mobile = false, dark
   for (let i = 0; i < 60; i++) {
     await sleep(250)
     const ok = await js(`(() => {
-      const digits = [...document.querySelectorAll('[data-slot=card] div')].filter((d) => d.children.length === 0 && /^≈?¥?[0-9]/.test(d.textContent.trim()))
-      return digits.length >= 4 && getComputedStyle(document.body).backgroundColor !== 'rgba(0, 0, 0, 0)'
+      return !!document.querySelector('[data-summary-resource]') && document.fonts.status === 'loaded'
     })()`)
     if (ok) break
   }
@@ -164,8 +162,8 @@ async function shot(out, { listTop, width, height, dpr = 2, mobile = false, dark
   }
   let box = null
   if (clip === 'row') {
-    const raw = await js(ROW_BOX)
-    if (!raw) throw new Error('量不到概览行的包围盒（这一行没渲染出来？）')
+    const raw = await js(PANEL_BOX)
+    if (!raw) throw new Error('未找到节点概览卡片')
     box = JSON.parse(raw)
   }
   const params = { format: 'png' }

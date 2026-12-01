@@ -1,6 +1,8 @@
 // 量一下价值版那两格数字在各机位到底差多少（本机 dist + 真 hub 数据，复现站长那组数字）。
 import { spawn } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 
 const UPSTREAM = process.argv[2]
@@ -9,9 +11,13 @@ const server = spawn('node', ['tools/serve.mjs', String(PORT), '{"listTop":"budg
 server.stdout.on('data', () => {})
 await sleep(1200)
 
-const CHROME = ['C:/Program Files/Google/Chrome/Application/chrome.exe'].find((p) => existsSync(p)) || 'chrome'
+const CHROME = [
+  process.env.CHROME, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  'C:/Program Files/Google/Chrome/Application/chrome.exe', '/usr/bin/google-chrome', '/usr/bin/chromium',
+].find((p) => p && existsSync(p)) || 'chrome'
+const profile = mkdtempSync(join(tmpdir(), 'monitor-budget-chrome-'))
 const chrome = spawn(CHROME, ['--headless=new', '--remote-debugging-port=9995', '--remote-allow-origins=*', '--no-first-run',
-  '--disable-gpu', '--hide-scrollbars', `--window-size=1440,1000`, `--user-data-dir=${process.env.TEMP || '.'}/meas-${Date.now()}`, 'about:blank'], { stdio: 'ignore' })
+  '--disable-gpu', '--hide-scrollbars', '--no-proxy-server', '--window-size=1440,1000', `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' })
 let ws = null
 for (let i = 0; i < 80 && !ws; i++) {
   try { ws = (await (await fetch('http://127.0.0.1:9995/json/list')).json()).find((t) => t.type === 'page')?.webSocketDebuggerUrl } catch { /* 等 */ }
@@ -28,15 +34,19 @@ await send('Runtime.enable'); await send('Page.enable')
 
 // 读数格：卡里那些 truncate 的大数字（含它们所在格的宽度）
 const MEASURE = `JSON.stringify((() => {
-  const tiles = [...document.querySelectorAll('[data-slot=card]')].filter((c) => /月度预算|最近到期|节点|最忙节点|今日流量|实时网速/.test(c.innerText.slice(0, 12)))
+  const metrics = document.querySelectorAll('[data-summary-metric]')
   const out = []
-  for (const c of tiles) {
-    for (const d of c.querySelectorAll('div.tnum')) {
+  for (const metric of metrics) {
+    for (const d of metric.querySelectorAll('div.tnum')) {
       const st = getComputedStyle(d)
+      const range = document.createRange()
+      range.selectNodeContents(d)
+      const cw = d.getBoundingClientRect().width
+      const sw = range.getBoundingClientRect().width
       out.push({
-        card: c.innerText.split('\\n')[0],
+        card: metric.dataset.summaryMetric,
         text: d.innerText,
-        cw: d.clientWidth, sw: d.scrollWidth, over: d.scrollWidth - d.clientWidth,
+        cw: cw.toFixed(1), sw: sw.toFixed(1), over: (sw - cw).toFixed(1),
         fs: st.fontSize, ls: st.letterSpacing, ff: st.fontFamily.split(',')[0],
         parentW: Math.round(d.parentElement.getBoundingClientRect().width),
       })

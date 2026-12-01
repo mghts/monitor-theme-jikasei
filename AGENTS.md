@@ -123,6 +123,7 @@
 - 当前 lint 已有 4 条警告：`tools/verify_latency_range.mjs` 的 `no-useless-escape` 一条，
   `src/App.tsx` 的 `react(immutability)` 两条与 `react(set-state-in-effect)` 一条。
   这是交接基线，不是跳过检查或忽略新增告警的许可；以本轮实际输出为准，修复后更新本段。
+- 后台主题设置由 Hub 绘制。设置布局或文案改动用新构建的 Hub 后台配合 `tools/verify_settings_dialog.mjs` 验收。
 
 ## 每批修改后的发布
 

@@ -137,9 +137,7 @@ for (const invalid of [undefined, null, "", "invalid", "Connected", "connected-s
 eq(normalizeConfig({ cardStyle: "detail", showSummary: true }).latencyStyle, "broken", "升级旧配置补上断点折线默认值")
 
 // ── 护栏：设置项数别失控 ────────────────────────────────────────────
-// Hub 的「主题设置」对话框在非标题字段 > 6 时会把布局换成**左导航 + 右侧两列**
-// （hub 1.4.0 源码：`const large = fields.length > 6`，再 `paged = large && sections.length > 1`）。
-// 两列里每格只有半宽，说明文字容易折成四五行 —— 1.5.0 就是为此把两个顶部开关并成一个四选一的。
+// Hub v1.11.0 的主题设置按行排布，字段较多时使用分组导航。
 //
 // ★ 2026-10-07 站长先要了「节点地球」与「主题模式」两项（7 个），随后**把「养鸡场入口」删掉**
 //   （顶栏入口改成自动探测，不再需要设置项）→ 回到 **6 个**，面板也回到那套一页平铺的单列版式
@@ -154,7 +152,7 @@ const manifest = JSON.parse(readFileSync(new URL("../../theme.json", import.meta
 const fields = manifest.config.filter((f: { type: string }) => f.type !== "title")
 eq(fields.length, 13, "13 个设置项（含地图流向模式）")
 eq(manifest.config.slice(0, 7).map((f: { key?: string; label: string }) => f.key ?? f.label),
-  ["地图", "globeOn", "mapFlowMode", "mapFlowCenterId", "mapNodeLocations", "mapConfirmedOnly", "列表与卡片"],
+  ["地图", "globeOn", "mapFlowMode", "mapFlowCenterId", "mapNodeLocations", "mapConfirmedOnly", "列表"],
   "地图配置独立成节")
 eq(normalizeConfig({ mapNodeLocations: "40|US|North Bergen|-74.01208|40.80427", mapConfirmedOnly: true }).mapConfirmedOnly, true,
   "确认模式保留站长显式设置")
@@ -165,7 +163,7 @@ eq(keys, Object.keys(DEFAULTS).sort(), "theme.json 的字段与 DEFAULTS 的键�
 const flowField = fields.find((f: { key: string }) => f.key === "mapFlowCenterId")
 const flowModeField = fields.find((f: { key: string }) => f.key === "mapFlowMode")
 eq(flowModeField?.options?.map((option: { value: string }) => option.value), ["auto", "manual", "off"], "地图流向有三种模式")
-eq(flowField?.type, "text", "中心节点 ID 由后台文本字段配置")
+eq(flowField?.type, "string", "中心节点 ID 使用单行输入框")
 eq(flowField?.default, DEFAULTS.mapFlowCenterId, "旧站不启用流向示意")
 const gruvboxField = fields.find((f: { key: string }) => f.key === "gruvboxOn")
 eq(gruvboxField?.type, "boolean", "Gruvbox 在主题设置中使用独立开关")

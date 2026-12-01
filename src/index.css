@@ -308,35 +308,7 @@
   .summary-network-total-label { flex-basis: auto; }
 }
 @media (width < 640px) {
-  .summary-cards {
-    --summary-row-gap: 0.875rem;
-    --summary-short-divider: 2.5rem;
-  }
-  .summary-metrics,
-  .summary-resources,
-  .summary-specifications { row-gap: var(--summary-row-gap); }
-  .summary-specifications { position: relative; margin-block-start: 1.5rem; }
-  .summary-specifications summary { position: relative; }
   .summary-metrics > :nth-child(odd)::before { content: none; }
-  .summary-metrics > :nth-child(2n + 3)::after,
-  .summary-resources > :not(:first-child)::after,
-  .summary-specifications::after,
-  .summary-specifications > :nth-child(2n + 3) > summary::after {
-    content: "";
-    position: absolute;
-    inset-block-start: calc(var(--summary-row-gap) / -2 - 0.5px);
-    inset-inline: 0;
-    margin-inline: auto;
-    inline-size: var(--summary-short-divider);
-    block-size: 1px;
-    background: var(--border);
-    pointer-events: none;
-  }
-  .summary-metrics > :nth-child(2n + 3)::after,
-  .summary-specifications > :nth-child(2n + 3) > summary::after {
-    inset-inline: auto calc((var(--summary-column-gap) + var(--summary-short-divider)) / -2);
-  }
-  .summary-specifications::after { inset-block-start: -0.75rem; }
 }
 @media (640px <= width < 1080px) {
   .summary-metrics[data-finance] > :nth-child(5)::before { content: none; }

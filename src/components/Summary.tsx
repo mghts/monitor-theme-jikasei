@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react"
-import { ArrowDown, ArrowUp, ChevronDown } from "lucide-react"
+import { ArrowDown, ArrowUp } from "lucide-react"
 
 import type { Node } from "@/lib/api"
 import { bytes, rate } from "@/lib/format"
@@ -252,7 +252,7 @@ export function NodeOverview({ nodes, finance, searching, billingRates }: {
           <Specification label="架构" entries={specifications.arch} />
           <Specification label="虚拟化" entries={specifications.virt} />
           <Specification label="操作系统" entries={specifications.os} />
-          <Specification label="CPU 品牌" entries={specifications.cpu} />
+          <Specification label="CPU" entries={specifications.cpu} />
         </div>
       </section>
     </section>
@@ -304,13 +304,10 @@ function ResourceRow({ label, resource, format }: {
 
 function Specification({ label, entries }: { label: string; entries: Statistics["specifications"]["arch"] }) {
   return (
-    <details data-summary-specification={label} className="group min-w-0">
-      <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 rounded-md bg-muted/60 px-2.5 text-xs font-medium hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
-        {label}
-        <ChevronDown className="size-3.5 shrink-0 text-muted-foreground group-open:rotate-180" aria-hidden="true" />
-      </summary>
+    <div data-summary-specification={label} className="min-w-0">
+      <h3 className="text-xs font-medium text-muted-foreground">{label}</h3>
       {entries.length ? (
-        <ul className="mt-2 space-y-1 px-2.5">
+        <ul className="mt-1.5 space-y-1">
           {entries.map(({ label: name, count }) => (
             <li key={name} className="flex items-baseline justify-between gap-2 text-xs">
               <span className="min-w-0 wrap-anywhere">{name}</span>
@@ -318,7 +315,7 @@ function Specification({ label, entries }: { label: string; entries: Statistics[
             </li>
           ))}
         </ul>
-      ) : <p className="mt-2 px-2.5 text-xs text-muted-foreground">暂无数据</p>}
-    </details>
+      ) : <p className="mt-1.5 text-xs text-muted-foreground">—</p>}
+    </div>
   )
 }

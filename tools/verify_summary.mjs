@@ -405,6 +405,12 @@ const PROBE = `JSON.stringify((() => {
       all: Number(regionList.querySelector('.globe-reg-all b').textContent), text: regionList.innerText,
     } : null,
     specifications: [...document.querySelectorAll('[data-summary-specification]')].map((item) => item.innerText),
+    openSpecifications: [...document.querySelectorAll('[data-summary-specification][open]')].map((item) => item.dataset.summarySpecification),
+    shortDividers: [...document.querySelectorAll('.summary-metrics > *, .summary-resources > *, .summary-specifications, .summary-specifications summary')]
+      .filter((item) => {
+        const line = getComputedStyle(item, '::after')
+        return line.content !== 'none' && line.height === '1px' && parseFloat(line.width) > 0 && parseFloat(line.width) < bounds(item).width / 2
+      }).length,
     polylines: panel?.querySelectorAll('svg polyline').length ?? 0,
     above: panel && nodes.length ? panelBounds.top < bounds(nodes[0]).top : null,
     // 分组标签行：位置与每一档的文案 / 台数 / 选中态（分组验收使用）
@@ -769,6 +775,9 @@ let classicNet = null
   const overviewConfig = { listTop: 'bothBudget' }
   const dom = await render(overviewConfig, 'overview-statistics', 'overview')
   const normalized = (items) => items.map((item) => item.replace(/\s+/g, ' '))
+  const specificationLabels = ['架构', '虚拟化', '操作系统', 'CPU 品牌']
+  const sampleCounts = ['x86_64 7 台', 'KVM 7 台', 'Debian 4 台', 'AMD 4 台']
+  const summarySelector = '[data-summary-specification] > summary'
   check('节点统计：资源用量和总量在同一行，悬停提示保留在线占用率的口径',
     JSON.stringify(normalized(dom.resources)) === JSON.stringify([
       'CPU 24/72 核 35.3%',
@@ -788,13 +797,28 @@ let classicNet = null
     flat.joined && flat.mapMode === '2d' && JSON.stringify(flat.mapSidebar) === JSON.stringify(dom.mapSidebar) &&
     JSON.stringify(flat.mapCanvas) === JSON.stringify(dom.mapCanvas))
   await evalJS(`document.querySelector('[data-map-control="mode-3d"]').click()`)
+  check('节点统计：桌面四类系统信息默认收起',
+    dom.specifications.join('/') === specificationLabels.join('/') && dom.openSpecifications.length === 0)
+  const focused = await evalJS(`(() => {
+    const first = document.querySelector('${summarySelector}')
+    first.focus()
+    return document.activeElement === first
+  })()`)
+  const enter = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', ...enter, text: '\r' })
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', ...enter })
+  const keyboard = JSON.parse(await evalJS(PROBE))
+  check('节点统计：键盘可展开架构，其余类别保持收起',
+    focused && keyboard.openSpecifications.join('/') === '架构' && normalized(keyboard.specifications)[0].includes(sampleCounts[0]),
+    `焦点 ${focused} ／ 已展开 ${keyboard.openSpecifications.join('/') || '无'}`)
+  await evalJS(`document.querySelectorAll('[data-summary-specification]:not([open]) > summary').forEach((item) => item.click())`)
+  const expanded = JSON.parse(await evalJS(PROBE))
   check('节点统计：架构、虚拟化、操作系统、CPU 按台数归并',
-    ['x86_64 7 台', 'KVM 7 台', 'Debian 4 台', 'AMD 4 台'].every((label, index) =>
-      normalized(dom.specifications)[index].includes(label)), normalized(dom.specifications).join(' ／ '))
-  check('节点统计：各列从首项到末项连续可见，无额外展开控件',
-    dom.specifications[2].includes('Rocky Linux') && dom.specifications[2].includes('未上报') &&
-    dom.specifications[3].startsWith('CPU\n') && !dom.body.includes('另有') &&
-    await evalJS('!document.querySelector("[data-summary-specification] details")'))
+    sampleCounts.every((label, index) => normalized(expanded.specifications)[index].includes(label)),
+    normalized(expanded.specifications).join(' ／ '))
+  check('节点统计：展开后可同时查看四类完整台数',
+    expanded.openSpecifications.join('/') === specificationLabels.join('/') &&
+    expanded.specifications[2].includes('Rocky Linux') && expanded.specifications[2].includes('未上报'))
 
   const apac = await clickGroup('亚太')
   check('节点统计：切换分组后同时重算资源和规格，地图侧栏显示当前分组',
@@ -821,6 +845,8 @@ let classicNet = null
   check('节点统计：搜索无结果时资源为缺测，地图仍列出当前分组的全部地区',
     empty.nodeCards === 0 && block(empty, '节点').text.includes('没有匹配的节点') &&
     empty.resources.every((item) => /—\s+—$/.test(item)) && empty.resourceHints.length === 0 && empty.mapSidebar?.all === 5)
+  check('节点统计：筛选为空时已展开的分类显示暂无数据',
+    empty.specifications.every((item) => item.includes('暂无数据')))
   await evalJS(`document.querySelector('.globe-reg-all').click()`)
   const searched = JSON.parse(await evalJS(PROBE))
   check('节点统计：清除地区后继续按当前分组和系统词统计',
@@ -844,6 +870,7 @@ let classicNet = null
     checkMetricLayout(`合并概览 @${width}`, view, columns)
     check(`合并概览 @${width}：两组标题与分割线完整，资源紧跟系统信息标题`,
       view.resourceRows === rows && view.overviewTitleAboveMetrics && view.resourcesUnderHeading && view.resourcesBelowMetrics && view.systemDivider)
+    check(`合并概览 @${width}：窄屏读数和分类之间显示短横线`, view.shortDividers === (width < 640 ? 6 : 0))
   }
 
   for (const [name, width, gruvboxOn, themeMode] of [
@@ -859,7 +886,29 @@ let classicNet = null
     check(`节点统计 ${name}：概览读数完整，地图侧栏与统计共用外框`,
       preview.resources.length === 3 && preview.specifications.length === 4 && preview.mapSidebar?.total === 12 &&
       preview.joined && preview.polylines === 2)
-    if (mobile) await capture(`home-${name}`, '[data-home-panel]')
+    if (mobile) {
+      const tapSpecification = async (index) => {
+        const point = await evalJS(`(() => {
+          const item = document.querySelectorAll('${summarySelector}')[${index}]
+          item.scrollIntoView({ block: 'nearest' })
+          const { x, y, width, height } = item.getBoundingClientRect()
+          return { x: x + width / 2, y: y + height / 2 }
+        })()`)
+        await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] })
+        await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+        await sleep(320)
+      }
+      await capture(`home-${name}`, '[data-home-panel]')
+      for (const index of specificationLabels.keys()) await tapSpecification(index)
+      const open = await capture(`home-${name}-expanded`, '[data-home-panel]')
+      check(`节点统计 ${name}：点按可分别展开四类，短横线和读数完整`,
+        open.openSpecifications.join('/') === specificationLabels.join('/') && open.shortDividers === 6 &&
+        sampleCounts.every((label, index) => normalized(open.specifications)[index].includes(label)) && open.scroll[0] === open.scroll[1])
+      await tapSpecification(2)
+      const closed = JSON.parse(await evalJS(PROBE))
+      check(`节点统计 ${name}：再次点按只收起对应分类`,
+        closed.openSpecifications.join('/') === '架构/虚拟化/CPU 品牌' && closed.specifications[2] === '操作系统')
+    }
   }
   await send('Emulation.setDeviceMetricsOverride', WIDE)
 }

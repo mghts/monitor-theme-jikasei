@@ -327,6 +327,7 @@ const PROBE = `JSON.stringify((() => {
   const metricOf = (b) => {
     const [label, num, foot] = b.children
     const fr = bounds(foot)
+    const rule = getComputedStyle(b, '::after')
     const network = b.hasAttribute('data-network')
     const cellClip = network ? [...num.children].map((val) => {
       const text = val.querySelector('.truncate')
@@ -339,6 +340,8 @@ const PROBE = `JSON.stringify((() => {
     return {
       title: b.dataset.summaryMetric, text: parts.join(' | '),
       ...gridCell(b),
+      surface: getComputedStyle(b).backgroundColor,
+      rowRuleWidth: rule.content !== 'none' && rule.borderTopWidth === '1px' && rule.borderTopStyle === 'solid' ? parseFloat(rule.width) : 0,
       hint: b.getAttribute('title') || '',
       clip: num.scrollWidth - num.clientWidth,
       numW: bounds(num).width, numTextW: widthOfText(num),
@@ -393,6 +396,15 @@ const PROBE = `JSON.stringify((() => {
       getComputedStyle(systemInfo).borderTopWidth === '1px' && getComputedStyle(systemInfo).borderTopStyle === 'solid',
     resourceRows: resourceGroup ? new Set([...resourceGroup.children].map((item) => bounds(item).top)).size : 0,
     resourceCells: resourceGroup ? [...resourceGroup.children].map(gridCell) : [],
+    resourceSurface: resourceGroup ? getComputedStyle(resourceGroup).backgroundColor : null,
+    resourcesInline: !!resourceGroup && [...resourceGroup.children].every((item) => {
+      const [label, capacity, percent] = item.querySelector('.summary-resource-reading').children
+      const [labelBox, capacityBox, railBox, percentBox] = [label, capacity, item.querySelector('.summary-rail'), percent].map(bounds)
+      const mid = (box) => (box.top + box.bottom) / 2
+      return labelBox.right < capacityBox.left && capacityBox.right < railBox.left && railBox.right < percentBox.left &&
+        [labelBox, capacityBox, percentBox].every((box) => Math.abs(mid(box) - mid(railBox)) < 1) &&
+        capacity.scrollWidth <= capacity.clientWidth && percent.scrollWidth <= percent.clientWidth
+    }),
     homeCount: homes.length,
     joined: homes.length === 1 && home.firstElementChild === panel && map?.parentElement === home &&
       panelBounds.bottom === mapBounds.top && panelBounds.left === mapBounds.left && panelBounds.width === mapBounds.width &&
@@ -512,10 +524,20 @@ function checkMetricLayout(where, dom, columns) {
     `读数行列 ${[...rows.values()].map((row) => row.length).join('/')} ／ 横向 ${dom.scroll.join('/')}`)
 
   const resourceRows = Map.groupBy(dom.resourceCells, (cell) => cell.top)
-  const centered = (left, right) => right.divider !== null && Math.abs(right.divider - (left.right + right.x) / 2) < 0.25
-  const betweenCells = [...rows.values(), ...resourceRows.values()].every((row) =>
-    row.every((cell, i) => i ? centered(row[i - 1], cell) : cell.divider === null))
-  check(`${where}：同排读数的竖线位于间距正中，换行后行首无竖线`, betweenCells)
+  if (dom.scroll[1] < 640) {
+    const transparent = 'rgba(0, 0, 0, 0)'
+    const rowRules = [...rows.values()].every(([first, second], index) =>
+      second && second.rowRuleWidth === 0 && (index === 0 ? first.rowRuleWidth === 0 :
+        Math.abs(first.rowRuleWidth - (second.right - first.x)) < 0.1))
+    check(`${where}：手机概览以细横线分行，概览和资源不铺底色，资源条与读数横向对齐`,
+      dom.metrics.every((metric) => metric.divider === null && metric.surface === transparent) && rowRules &&
+      dom.resourceSurface === transparent && dom.resourceCells.every((cell) => cell.divider === null) && dom.resourcesInline)
+  } else {
+    const centered = (left, right) => right.divider !== null && Math.abs(right.divider - (left.right + right.x) / 2) < 0.25
+    const betweenCells = [...rows.values(), ...resourceRows.values()].every((row) =>
+      row.every((cell, i) => i ? centered(row[i - 1], cell) : cell.divider === null))
+    check(`${where}：同排读数的竖线位于间距正中，换行后行首无竖线`, betweenCells)
+  }
 }
 
 if (!CUSTOM_ONLY && !SORT_ONLY) {

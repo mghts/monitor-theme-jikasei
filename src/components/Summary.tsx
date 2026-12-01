@@ -78,11 +78,11 @@ function Big({ children, tone, minSize = BIG_MIN }: {
       document.fonts?.removeEventListener?.("loadingdone", onDone)
     }
   }, [children, minSize])
-  return <div ref={ref} data-readout={tone} className="tnum mt-1 truncate text-2xl font-semibold tracking-tight">{children}</div>
+  return <div ref={ref} data-readout={tone} className="summary-value tnum mt-1 truncate text-2xl font-semibold tracking-tight">{children}</div>
 }
 
 function Foot({ children }: { children: ReactNode }) {
-  return <div className="tnum mt-auto min-w-0 wrap-anywhere pt-1 text-xs text-muted-foreground">{children}</div>
+  return <div className="summary-foot tnum mt-auto min-w-0 wrap-anywhere pt-1 text-xs text-muted-foreground">{children}</div>
 }
 
 function Val({ icon: Icon, children, tone }: {
@@ -134,7 +134,7 @@ function Sparkline({ series }: { series: { rx: number; tx: number }[] }) {
       .map((s, i) => `${((i / (series.length - 1)) * W).toFixed(2)},${(H - 1 - (pick(s) / max) * (H - 2)).toFixed(2)}`)
       .join(" ")
   return (
-    <svg className="mt-1 h-5 w-full" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden="true">
+    <svg className="summary-sparkline mt-1 h-5 w-full" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden="true">
       {ready && speedDirections.map((direction) => (
         <polyline key={direction} points={line((s) => s[direction])} data-transfer={direction}
           fill="none" stroke="currentColor" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
@@ -160,7 +160,9 @@ function NodesBlock({ fleet, searching = false }: { fleet: Fleet; searching?: bo
 function BusiestBlock({ fleet }: { fleet: Fleet }) {
   return (
     <Block title="最忙节点" hint="在线节点中 CPU 使用率最高">
-      <Big minSize={15} tone={fleet.busiest ? "cpu" : undefined}>{fleet.busiest ? `CPU ${fleet.busiest.cpu.toFixed(1)}%` : "—"}</Big>
+      <Big minSize={15} tone={fleet.busiest ? "cpu" : undefined}>
+        {fleet.busiest ? <><span className="summary-cpu-prefix">CPU </span>{fleet.busiest.cpu.toFixed(1)}%</> : "—"}
+      </Big>
       <Foot>
         <div className="truncate" title={fleet.busiest?.name}>{fleet.busiest?.name ?? "无在线节点"}</div>
       </Foot>
@@ -198,7 +200,7 @@ export function NodeOverview({ nodes, finance, searching, billingRates }: {
   return (
     <section className="summary-cards" aria-labelledby="summary-overview-title" data-summary-overview="">
       <div className="summary-top">
-        <h2 id="summary-overview-title" className="mb-3 text-sm font-semibold">节点概览</h2>
+        <h2 id="summary-overview-title" className="summary-heading mb-3 text-sm font-semibold">节点概览</h2>
         <div className="summary-metrics" data-finance={finance ? "" : undefined}>
           {finance && (
             <>
@@ -242,7 +244,7 @@ export function NodeOverview({ nodes, finance, searching, billingRates }: {
         </div>
       </div>
       <section className="summary-section border-t" aria-labelledby="summary-specifications-title">
-        <h2 id="summary-specifications-title" className="text-sm font-semibold">系统信息</h2>
+        <h2 id="summary-specifications-title" className="summary-heading text-sm font-semibold">系统信息</h2>
         <div className="summary-resources mt-3" role="group" aria-label="资源占用">
           <ResourceRow label="CPU" resource={resources.cpu} format={cores} />
           <ResourceRow label="内存" resource={resources.memory} format={bytes} />
@@ -291,7 +293,7 @@ function ResourceRow({ label, resource, format }: {
       <div className="summary-resource-reading tnum text-xs">
         <span className="text-muted-foreground">{label}</span>
         <span className="min-w-0 wrap-anywhere font-semibold" title="已用/总量">{resourcePair(percentage === null ? null : used, capacity, format)}</span>
-        <span className="font-semibold text-summary-usage" title={sampleHint}>{reading}</span>
+        <span className="summary-resource-percent font-semibold text-summary-usage" title={sampleHint}>{reading}</span>
       </div>
       <div className="summary-rail mt-1" role={percentage === null ? undefined : "meter"}
         aria-label={`${label}占用率`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percentage ?? undefined}

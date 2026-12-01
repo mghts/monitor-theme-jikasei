@@ -47,7 +47,7 @@ shasum -a 256 -c theme.tar.gz.sha256
 |:---:|:---:|
 | ![亮色地图](preview-globe.png?v=1.41.1) | ![暗色地图](preview-globe-dark.png?v=1.41.1) |
 
-<img src="preview-mobile.png?v=1.49.0" alt="手机列表页" width="260">
+<img src="preview-mobile.png?v=1.49.1" alt="手机列表页" width="260">
 
 </details>
 

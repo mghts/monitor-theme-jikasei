@@ -285,6 +285,8 @@ for (const route of flow.slice(0, 2)) {
 assert.ok(mapFlowPaths([seamSource], flowCenter, false, 1, flat).every(({ active }) => !active))
 const zoomedOutBounds = flowMapBounds(flatCamera(0, 0, 50))
 assert.deepEqual(zoomedOutBounds, { x: 125, y: 62.5, w: 210, h: 105 }, "缩小后连线不超出实际地图边界")
+assert.deepEqual(flowMapBounds(flatCamera(0, 45, 100)), { x: 20, y: 62.5, w: 420, h: 157.5 }, "北移后裁切跟随世界地图的极点")
+assert.deepEqual(flowMapBounds(flatCamera(0, -45, 100)), { x: 20, y: 10, w: 420, h: 157.5 }, "南移后裁切跟随世界地图的极点")
 const spatialCenter = node(50, [120, 0])
 const spatialSource = node(51, [0, 0])
 const spatialFlows = prepareGlobeFlows([spatialCenter, spatialSource], spatialCenter, true)

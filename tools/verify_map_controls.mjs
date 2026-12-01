@@ -7,6 +7,7 @@
 // MAP_CHECK_GROUP=mobile-layout 对比保留旧版的手机上下留白，并检查标签、控件与节点交互。
 // MAP_CHECK_GROUP=flow 仅验收中心节点、流向动效、离线与分组。
 // MAP_CHECK_GROUP=appearance 验收简化界面、地点标签及放大的球体布局。
+// MAP_CHECK_GROUP=gestures 验收鼠标滚轮、双轴拖动、触屏滚动与固定画布。
 // MAP_CHECK_GROUP=colors 验收四套主题下的地图配色、陆海层次与流动线对比度。
 // MAP_CHECK_GROUP=compact 验收缩短面板、地区分页、触屏/键盘和实时数据变化。
 // MAP_CHECK_GROUP=pagination 保持系统滚动条可见，验收按高度分页、无内部滚动与2D/3D共用画布。
@@ -35,10 +36,11 @@ const MOBILE_LAYOUT_ONLY = process.env.MAP_CHECK_GROUP === 'mobile-layout'
 const NEIGHBORS_ONLY = LOCATIONS_ONLY && process.env.MAP_LOCATION_NEIGHBORS_ONLY === '1'
 const FLOW_ONLY = process.env.MAP_CHECK_GROUP === 'flow'
 const APPEARANCE_ONLY = process.env.MAP_CHECK_GROUP === 'appearance'
+const GESTURES_ONLY = process.env.MAP_CHECK_GROUP === 'gestures'
 const COLORS_ONLY = process.env.MAP_CHECK_GROUP === 'colors'
 const COMPACT_ONLY = process.env.MAP_CHECK_GROUP === 'compact'
 const PAGINATION_ONLY = process.env.MAP_CHECK_GROUP === 'pagination'
-const TARGETED = INTERACTIONS_ONLY || LOCATIONS_ONLY || LOCATION_CONFIRMATION_ONLY || MOBILE_LAYOUT_ONLY || FLOW_ONLY || APPEARANCE_ONLY || COLORS_ONLY || COMPACT_ONLY || PAGINATION_ONLY
+const TARGETED = INTERACTIONS_ONLY || LOCATIONS_ONLY || LOCATION_CONFIRMATION_ONLY || MOBILE_LAYOUT_ONLY || FLOW_ONLY || APPEARANCE_ONLY || GESTURES_ONLY || COLORS_ONLY || COMPACT_ONLY || PAGINATION_ONLY
 const TOUCH_ONLY = INTERACTIONS_ONLY && process.env.MAP_INTERACTION_TOUCH_ONLY === '1'
 let servingDist = MOBILE_LAYOUT_ONLY ? BASELINE_DIST || DIST : TARGETED ? DIST : BASELINE_DIST || DIST
 const CHROME = process.env.CHROME_PATH || [
@@ -350,7 +352,7 @@ function inspect() {
     labels: labels.length, controls, controlObscures, projection: projectionBox,
     bodyTop, bodyBottom, captionBox: caption ? rect(caption) : null,
     viewportWidth: innerWidth, svg: svgBox, viewBox: svg.getAttribute('viewBox'), resizeObserverErrors: window.__mapResizeErrors || [], host: rect(panel.querySelector('.globe-atlas')),
-    main: rect(panel.querySelector('.globe-main')), toolbar: rect(panel.querySelector('.globe-toolbar')),
+    panel: rect(panel), main: rect(panel.querySelector('.globe-main')), side: rect(panel.querySelector('.globe-side')), toolbar: rect(panel.querySelector('.globe-toolbar')),
     modeGroup: rect(panel.querySelector('.globe-map-controls')), zoomGroup: rect(panel.querySelector('.globe-controls')),
   }
 }
@@ -384,15 +386,8 @@ async function resetZoom() {
 }
 async function mouseDrag(dx, dy = 0) {
   const position = await evaluate(() => {
-    const svg = document.querySelector('.globe-atlas svg')
-    const point = svg.createSVGPoint()
-    // 在圆盘/地图边缘的空处起手，避免按到针后把拖动误当成导航。
-    const frame = document.querySelector('.globe-panel').dataset.mapMode === '2d'
-      ? svg.querySelector('.globe-map-frame,[data-map-bounds]') : null
-    point.x = frame ? Number(frame.getAttribute('x')) + 12 : Number(svg.querySelector('.globe-disk').getAttribute('cx'))
-    point.y = frame ? Number(frame.getAttribute('y')) + 12 : Number(svg.querySelector('.globe-disk').getAttribute('cy')) - Number(svg.querySelector('.globe-disk').getAttribute('r')) + 14
-    const p = point.matrixTransform(svg.getScreenCTM())
-    return { x: p.x, y: p.y }
+    const rect = document.querySelector('.globe-atlas').getBoundingClientRect()
+    return { x: rect.x + rect.width / 4, y: rect.y + rect.height / 2 }
   })
   await dragFrom(position, dx, dy)
 }
@@ -1307,6 +1302,9 @@ async function flowChecks() {
     const frame = svg.viewBox.baseVal
     const cx = Number(svg.dataset.cameraCx), cy = Number(svg.dataset.cameraCy), r = Number(svg.dataset.cameraR)
     const paths = [...svg.querySelectorAll('.globe-flow-track')].filter((path) => path.getAttribute('d'))
+    const viewport = svg.getBoundingClientRect(), matrix = svg.getScreenCTM()
+    const visible = (path) => Array.from({ length: 21 }, (_, i) => path.getPointAtLength(path.getTotalLength() * i / 20).matrixTransform(matrix))
+      .some(({ x, y }) => x > viewport.left && x < viewport.right && y > viewport.top && y < viewport.bottom)
     return {
       raised: paths.some((path) => Array.from({ length: 21 }, (_, i) => path.getPointAtLength(path.getTotalLength() * i / 20)).some((p) => Math.hypot(p.x - cx, p.y - cy) > r + 1)),
       inside: paths.every((path) => {
@@ -1314,6 +1312,7 @@ async function flowChecks() {
         const box = path.getBBox()
         return box.x >= frame.x && box.x + box.width <= frame.x + frame.width && box.y >= frame.y && box.y + box.height < frame.y + frame.height - 12
       }),
+      visibleRoutes: [...svg.querySelectorAll('.globe-flow-route')].filter((route) => paths.some((path) => route.contains(path) && visible(path))).length,
       data: paths.map((path) => path.getAttribute('d')).join('|'),
     }
   })
@@ -1341,7 +1340,8 @@ async function flowChecks() {
           input.dispatchEvent(new Event('input', { bubbles: true }))
         }, zoom)
         await waitFor((value, radius) => Number(document.querySelector('svg[data-map-canvas]')?.dataset.cameraR) === radius * value / 100, zoom, VIEW.r)
-        check(`空间弧/${width}/${dark ? '暗' : '亮'}/${zoom}%：背面中心线路可见且未裁切`, (await snapshot()).routes.length === 3 && (await spatialGeometry()).inside && !(await state()).overflow)
+        const spatial = await spatialGeometry()
+        check(`空间弧/${width}/${dark ? '暗' : '亮'}/${zoom}%：背面中心线路按画布裁切并保持可见`, (await snapshot()).routes.length === 3 && spatial.visibleRoutes === 3 && (zoom > 100 || spatial.inside) && !(await state()).overflow)
       }
     }
     await screenshot(`flow-3d-behind-${width}`)
@@ -1498,6 +1498,7 @@ async function flowChecks() {
 }
 
 async function appearanceChecks() {
+  const layout = ({ panel, host, side, toolbar }) => JSON.stringify([panel, host, side, toolbar])
   await preferences('3d', '0')
   for (const width of [1440, 768, 390, 320]) {
     await viewport(width, width <= 390 ? 844 : 1000)
@@ -1505,6 +1506,7 @@ async function appearanceChecks() {
       await mode(selectedMode)
       for (const dark of [false, true]) {
         await media(dark)
+        const before = layout(await state())
         for (const percent of [50, 100, 150]) {
           await evaluate((value) => {
             const input = document.querySelector('.globe-controls input')
@@ -1516,12 +1518,73 @@ async function appearanceChecks() {
           const tag = `简化地图/${selectedMode}/${width}/${dark ? '暗' : '亮'}/${percent}%`
           const snapshot = await state(tag)
           layoutChecks(tag, snapshot)
+          check(`${tag}：卡片、画布、地区侧栏及工具栏位置和尺寸固定`, layout(snapshot) === before)
           check(`${tag}：移除流向说明、独立暂停、扫掠和底注`, await evaluate(() => !document.querySelector('.globe-flow-legend,[data-map-control="flow"],.globe-sweep,.globe-base,.globe-caption')))
           if (selectedMode === '3d') check(`${tag}：放大的球体遵循缩放倍率`, snapshot.cameraView.r === VIEW.r * percent / 100 && VIEW.r > 100)
           if (percent === 100) await screenshot(`appearance-${selectedMode}-${width}-${dark ? 'dark' : 'light'}`)
         }
       }
     }
+  }
+}
+
+async function gestureChecks() {
+  await viewport(1440, 900)
+  const deviceScale = await evaluate(() => devicePixelRatio)
+  for (const selectedMode of ['3d', '2d']) {
+    await preferences(selectedMode, '0')
+    const initial = await state(`${selectedMode}/鼠标手势前`)
+    const wheelPoint = { x: initial.host.x + initial.host.w / 2, y: initial.host.y + initial.host.h / 2 }
+    // CDP 的滚轮增量在此处按设备像素发送，页面事件按 CSS 像素接收。
+    const wheel = (deltaY, at = wheelPoint) => send('Input.dispatchMouseEvent', { type: 'mouseWheel', ...at, deltaX: 0, deltaY: deltaY * deviceScale })
+    const pageY = await evaluate(() => scrollY)
+    await wheel(-160)
+    await waitFor(() => document.querySelector('.globe-controls output')?.textContent === '110%')
+    const larger = await state(`${selectedMode}/滚轮放大`)
+    const unchanged = (after) => JSON.stringify([after.panel, after.host, after.side, after.toolbar]) === JSON.stringify([initial.panel, initial.host, initial.side, initial.toolbar])
+    check(`${selectedMode}：滚轮放大实际投影，卡片尺寸和页面滚动位置固定`, geometry(larger) !== geometry(initial) && unchanged(larger)
+      && (selectedMode === '2d' || Math.abs(larger.projection.w / initial.projection.w - 1.1) < 0.01) && await evaluate(() => scrollY) === pageY)
+    await wheel(160)
+    await waitFor(() => document.querySelector('.globe-controls output')?.textContent === '100%')
+    const smaller = await state()
+    check(`${selectedMode}：滚轮缩小，恢复原投影与卡片尺寸`, geometry(smaller) === geometry(initial) && unchanged(smaller))
+    await wheel(-24)
+    await waitFor(() => document.querySelector('.globe-controls output')?.textContent === '105%')
+    check(`${selectedMode}：单次小幅滚动也能缩放`, unchanged(await state()))
+    await wheel(1200)
+    await waitFor(() => document.querySelector('.globe-controls output')?.textContent === '50%')
+    await wheel(-2400)
+    await waitFor(() => document.querySelector('.globe-controls output')?.textContent === '150%')
+    check(`${selectedMode}：真实滚轮到达两端，画布尺寸固定`, unchanged(await state()) && await evaluate(() => scrollY) === pageY)
+    await resetZoom()
+    await mouseDrag(43, 0)
+    const right = await state()
+    await mouseDrag(-43, 0)
+    const left = await state()
+    await mouseDrag(0, 36)
+    const down = await state()
+    await mouseDrag(0, -36)
+    const up = await state()
+    check(`${selectedMode}：100% 可向右、左、下、上拖动，页面与卡片留在原位`, right.cameraLongitude < initial.cameraLongitude
+      && left.cameraLongitude > right.cameraLongitude && down.cameraLatitude > left.cameraLatitude && up.cameraLatitude < down.cameraLatitude
+      && geometry(right) !== geometry(initial) && geometry(down) !== geometry(left)
+      && [right, left, down, up].every((sample) => unchanged(sample) && sample.drag === 'false')
+      && await evaluate(() => location.pathname === '/' && scrollY === 0))
+    await wheel(240, { x: initial.side.x + initial.side.w / 2, y: initial.side.y + initial.side.h / 2 })
+    await waitFor(() => scrollY > 0)
+    check(`${selectedMode}：鼠标移出画布后滚轮正常滚动页面`, (await state()).zoom === 100)
+  }
+  await viewport(390, 760)
+  for (const selectedMode of ['3d', '2d']) {
+    await preferences(selectedMode, '0')
+    const initial = await state()
+    await touchDrag(48, 0)
+    const moved = await state()
+    check(`${selectedMode}：触屏横向拖动地图`, moved.cameraLongitude !== initial.cameraLongitude && moved.drag === 'false')
+    await touchDrag(0, -120)
+    const scroll = await evaluate(() => scrollY)
+    const after = await state()
+    check(`${selectedMode}：触屏竖向滑动仍滚动页面`, scroll > 25 && after.cameraLatitude === moved.cameraLatitude && after.drag === 'false', `scrollY=${scroll}, latitude=${moved.cameraLatitude}→${after.cameraLatitude}`)
   }
 }
 
@@ -2003,6 +2066,7 @@ try {
   console.log(`本地夹具 ${base}；输出 ${OUT}`)
   if (FLOW_ONLY) await flowChecks()
   if (APPEARANCE_ONLY) await appearanceChecks()
+  if (GESTURES_ONLY) await gestureChecks()
   if (COLORS_ONLY) await colorChecks()
   if (COMPACT_ONLY) await compactRegionChecks()
   if (PAGINATION_ONLY) await paginationChecks()
@@ -2203,7 +2267,7 @@ try {
   await aggregateMarkerChecks()
   await flowChecks()
   }
-  if (!MOBILE_LAYOUT_ONLY && !FLOW_ONLY && !APPEARANCE_ONLY && !COLORS_ONLY && !COMPACT_ONLY && !PAGINATION_ONLY && !LOCATION_CONFIRMATION_ONLY) {
+  if (!MOBILE_LAYOUT_ONLY && !FLOW_ONLY && !APPEARANCE_ONLY && !GESTURES_ONLY && !COLORS_ONLY && !COMPACT_ONLY && !PAGINATION_ONLY && !LOCATION_CONFIRMATION_ONLY) {
     if (!LOCATIONS_ONLY) await nodeInteractionChecks()
     if (!TOUCH_ONLY) await smallLocationChecks()
   }

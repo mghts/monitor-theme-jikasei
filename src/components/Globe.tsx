@@ -28,9 +28,7 @@ import { Button } from "@/components/ui/button"
  *   · 钉住某个地区（点过侧栏）就不再自转，也不再重画。
  *   · 手动暂停、2D 模式、滚出视口、标签页在后台、系统开了「减弱动态效果」，都停。
  *
- * 拖动只接管**横向**（`touch-action: pan-y`）：竖着划是滚页面。上游把整个地球的
- * 触摸手势全部吃掉（`touch-action: none`），在手机上等于在一块 280px 高的区域里
- * 划不动页面 —— 地球是拿来看的，不值得挡住滚动。
+ * 鼠标拖动支持两个方向。触屏保留竖向页面滚动（`touch-action: pan-y`）。
  */
 /**
  * 标签的真实字宽（用户单位）：`canvas.measureText` 按 `.globe-label` 那一套字体量一次。
@@ -44,6 +42,7 @@ import { Button } from "@/components/ui/button"
  */
 const LABEL_FONT_FAMILY = 'ui-monospace, SFMono-Regular, "IBM Plex Mono", monospace'
 const LABEL_EDGE_INSET = GLOBE_LABEL.sideOffset + GLOBE_LABEL.textOffset + 3
+const WHEEL_ZOOM_DELTA = 80
 let labelCtx: CanvasRenderingContext2D | null | undefined
 const MAP_MODE_KEY = "jikasei:map_mode"
 const MAP_SPIN_KEY = "jikasei:map_spin"
@@ -182,8 +181,8 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
   const [choiceKey, setChoiceKey] = useState<string | null>(null)
   const [inView, setInView] = useState(true)
   const [zoom, setZoom] = useState<number>(GLOBE_ZOOM.default)
-  // 完整世界不做纬度平移；放大后限制平移范围，避免拖到两极之外留下空白。
-  const flatLatLimit = Math.max(0, 90 - 90 / (zoom / 100))
+  // 上下各可平移四分之一地图视口高度，完整世界视图也可以拖动。
+  const flatLatLimit = 45 * GLOBE_ZOOM.default / zoom
   const flatLat = Math.max(-flatLatLimit, Math.min(flatLatLimit, flatView.lat))
   const zoomId = useId()
   const mapClipId = useId()
@@ -196,10 +195,13 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
   // 画布实际像素尺寸：3D 用来计算标签留白，2D 用来适配完整地图。
   const [box, setBox] = useState<{ w: number; h: number } | null>(null)
   const viewport = useMemo(() => mapViewport(box?.w, box?.h), [box])
-  const globeFrame = useMemo(() => globeFlows.length ? globeFlowView(zoomView(zoom, labelCount)) : zoomView(zoom, labelCount), [zoom, labelCount, globeFlows.length])
+  const globeViewport = useMemo(() => {
+    const base = zoomView(GLOBE_ZOOM.default, labelCount)
+    return globeFlows.length ? globeFlowView(base) : base
+  }, [labelCount, globeFlows.length])
   const frame = mode === "2d"
     ? { w: viewport.w, h: viewport.h, cx: viewport.w / 2, cy: viewport.bounds.y + viewport.bounds.h / 2, r: viewport.bounds.w / 2 }
-    : globeFrame
+    : { ...globeViewport, r: globeViewport.r * zoom / GLOBE_ZOOM.default }
   const mapBounds = viewport.bounds
   const reduced = useReducedMotion()
   const pageVisible = useSyncExternalStore(subscribeVisibility, () => !document.hidden)
@@ -210,7 +212,7 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
   const choiceHost = useRef<HTMLDivElement>(null)
   const returnFocus = useRef<SVGCircleElement | null>(null)
   const drag = useRef<{
-    id: number; x: number; y: number; lon: number; lat: number; moved: boolean
+    id: number; x: number; y: number; lon: number; lat: number; moved: boolean; scrolling: boolean
     /** pointerdown 那一刻压在谁身上（见 endDrag 的注释：click 的 target 不能再信）。 */
     pressed: string | null
     target: SVGCircleElement | null
@@ -239,6 +241,33 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
     })
     ro.observe(el)
     return () => ro.disconnect()
+  }, [])
+
+  useEffect(() => {
+    const el = host.current
+    if (!el) return
+    let remaining = 0
+    let lastWheel = 0
+    let direction = 0
+    const onWheel = (event: WheelEvent) => {
+      const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16
+        : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? el.clientHeight : 1
+      if (event.ctrlKey || event.metaKey || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return
+      event.preventDefault()
+      const delta = event.deltaY * unit
+      const nextDirection = Math.sign(delta)
+      // 单次小幅滚动也走一档，连续的小增量合并处理。
+      remaining = event.timeStamp - lastWheel > 180 || nextDirection !== direction
+        ? nextDirection * Math.max(Math.abs(delta), WHEEL_ZOOM_DELTA) : remaining + delta
+      lastWheel = event.timeStamp
+      direction = nextDirection
+      const steps = Math.trunc(remaining / WHEEL_ZOOM_DELTA)
+      if (!steps) return
+      remaining -= steps * WHEEL_ZOOM_DELTA
+      setZoom((value) => Math.max(GLOBE_ZOOM.min, Math.min(GLOBE_ZOOM.max, value - steps * GLOBE_ZOOM.step)))
+    }
+    el.addEventListener("wheel", onWheel, { passive: false })
+    return () => el.removeEventListener("wheel", onWheel)
   }, [])
 
   // 滚出视口就别再转了：列表很长时它一直在屏幕外空转，白烧 CPU。
@@ -283,7 +312,7 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
     if (pressed && e.pointerType === "touch") e.preventDefault()
     drag.current = {
       id: e.pointerId, x: e.clientX, y: e.clientY, lon: mode === "3d" ? view.lon : flatView.lon, lat: mode === "3d" ? view.lat : flatLat, moved: false,
-      pressed: pressed?.dataset.pinKey ?? null, target: pressed,
+      scrolling: false, pressed: pressed?.dataset.pinKey ?? null, target: pressed,
     }
     setDragging(true)
     try {
@@ -300,21 +329,34 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
     const dy = e.clientY - d.y
     // 3px 以内不算拖：手指点一下总要抖一两个像素，当成拖就成了"点不动"。
     if (!d.moved && Math.abs(dx) < 3 && Math.abs(dy) < 3) return
-    d.moved = true
+    const isTouch = e.pointerType === "touch"
+    if (!d.moved) {
+      d.moved = true
+      d.scrolling = isTouch && Math.abs(dy) >= Math.abs(dx)
+    }
+    if (d.scrolling) return
+    const mapDy = isTouch ? 0 : dy
     setHoveredKey(null)
     setFocusedKey(null)
     if (document.activeElement instanceof SVGElement) document.activeElement.blur()
     e.preventDefault()
     // 系数与上游同（0.48 度/像素横向、0.36 纵向）；纬度夹在 ±78。
-    if (mode === "3d") setView({ lon: wrapLon(d.lon - dx * 0.48), lat: clampLat(d.lat + dy * 0.36) })
-    else {
+    if (mode === "3d") {
+      d.lon = wrapLon(d.lon - dx * 0.48)
+      d.lat = clampLat(d.lat + mapDy * 0.36)
+      setView({ lon: d.lon, lat: d.lat })
+    } else {
       const transform = e.currentTarget.querySelector("svg")?.getScreenCTM()
       const scaleX = transform?.a && Number.isFinite(transform.a) ? transform.a : 1
       const scaleY = transform?.d && Number.isFinite(transform.d) ? transform.d : 1
       const pixelsPerLongitude = scaleX * mapBounds.w / 360 * zoom / 100
       const pixelsPerLatitude = scaleY * mapBounds.h / 180 * zoom / 100
-      setFlatView({ lon: wrapLon(d.lon - dx / pixelsPerLongitude), lat: Math.max(-flatLatLimit, Math.min(flatLatLimit, d.lat + dy / pixelsPerLatitude)) })
+      d.lon = wrapLon(d.lon - dx / pixelsPerLongitude)
+      d.lat = Math.max(-flatLatLimit, Math.min(flatLatLimit, d.lat + mapDy / pixelsPerLatitude))
+      setFlatView({ lon: d.lon, lat: d.lat })
     }
+    d.x = e.clientX
+    d.y = e.clientY
   }
 
   /**
@@ -392,7 +434,7 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
    * 会被直接裁掉 —— 屏幕上只看到半句话，页面什么都不会报。
    *
    * 所以这里量出容器实际比例、算出每侧还剩多少余量，不够就把 viewBox 往两边撑开
-   * （最多各 36，其余长名字省略）。缩放后按新圆盘与标签位置重新计算。
+   * （最多各 36，其余长名字省略）。画布与左右留白按默认倍率计算，缩放时只调整标签宽度。
    */
   // 真量函数：一次量不出来（老浏览器）就整个退回估法，别每帧都试。
   const measured = useMemo(() => {
@@ -400,48 +442,39 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
     return probe === null ? undefined : (text: string) => measureLabel(text) as number
   }, [])
   const globeCanvas = useMemo(() => {
-    const plain = { pad: 0, room: Number.POSITIVE_INFINITY, viewBox: `0 0 ${globeFrame.w} ${globeFrame.h}` }
+    const { w, h, cx, r } = globeViewport
+    const plain = { pad: 0, viewBox: `0 0 ${w} ${h}` }
     if (!box || !points.length) return plain
     const ink = Math.max(0, ...points.map((point) => inkWidthWith(measured, `${point.code} · ${point.region.label}`)))
-    const scale = Math.min(box.w / globeFrame.w, box.h / globeFrame.h)
+    const scale = Math.min(box.w / w, box.h / h)
     // 一侧还剩多少余量（用户单位）：宽屏是"容器比画布宽"留下的空白，窄屏约等于 0。
     // 手机按最终 viewBox 宽度决定高度，左右余量只由 pad 提供，避免高度与 pad 相互反馈。
-    const room = narrow ? 0 : (box.w / scale - globeFrame.w) / 2
+    const room = narrow ? 0 : (box.w / scale - w) / 2
     // 撑开最多 36：再长宁可截字（见 labelMax），也不能让地球被挤小一圈 ——
     // 460 的画布撑到 532 已经让圆盘小 13%，再多就不是"复刻"那个地球了。
-    const labelRoom = globeFrame.cx - globeFrame.r - LABEL_EDGE_INSET
+    const labelRoom = cx - r - LABEL_EDGE_INSET
     const pad = Math.max(0, Math.min(36, ink - (labelRoom + room)))
-    return {
-      pad,
-      room,
-      viewBox: pad ? `${-pad.toFixed(1)} 0 ${(globeFrame.w + pad * 2).toFixed(1)} ${globeFrame.h}` : `0 0 ${globeFrame.w} ${globeFrame.h}`,
-    }
-  }, [box, points, measured, globeFrame, narrow])
+    return { pad, viewBox: `${-pad} 0 ${w + pad * 2} ${h}` }
+  }, [box, points, measured, globeViewport, narrow])
   const canvas = mode === "2d"
-    ? { pad: 0, room: Number.POSITIVE_INFINITY, viewBox: `0 0 ${viewport.w} ${viewport.h}` }
+    ? { pad: 0, viewBox: `0 0 ${viewport.w} ${viewport.h}` }
     : globeCanvas
-  // 两种模式共用画布大小；宽屏也为完整的 2:1 世界预留足够高度。
-  const sharedHeight = Math.max(260 * globeFrame.h / VIEW.h, (box?.w ?? 0) / 2 + 8)
+  // 两种模式共用默认倍率的画布尺寸；宽屏也为完整的 2:1 世界预留足够高度。
+  const sharedHeight = Math.max(260 * globeViewport.h / VIEW.h, (box?.w ?? 0) / 2 + 8)
   const mobileHeight = box
-    ? Math.max(box.w / 2 + 8, Math.min(250 * globeFrame.h / VIEW.h, box.w * globeFrame.h / (globeFrame.w + globeCanvas.pad * 2)))
+    ? Math.max(box.w / 2 + 8, Math.min(250 * globeViewport.h / VIEW.h, box.w * globeViewport.h / (globeViewport.w + globeCanvas.pad * 2)))
     : 180
   // 100% 保留获批信标大小，再按缩放倍率同步核心、光晕和命中区域。
   const pixelScale = box && box.w > 0 && box.h > 0
     ? Math.max((frame.w + canvas.pad * 2) / box.w, frame.h / box.h)
     : 1
   const markerScale = pixelScale * zoom / 100
-  /**
-   * 标签至画布边缘的距离加上留白，就是这一行最多能有多宽 ——
-   * ★ 是 `max(room, pad)`，**不是** `room + pad`（这里踩过一次，`clipped` 那条护栏当时
-   * 因为正则写错静默失效，一直没报）：
-   *
-   *   · 容器比画布**高**（桌面）：缩放由高度定死，撑开 viewBox 只改坐标框、不改缩放，
-   *     但两侧的余量会**正好少掉 pad** —— 撑开的 pad 是从余量里拿的，两者相加等于
-   *     把同一段空白算两遍。可用余量由 `room` 决定。
-   *   · 容器比画布**宽**（手机按宽度贴合）：`room = 0`，撑开的 pad 让整个画布（含标签）
-   *     等比缩小，可用余量由 `pad` 决定。
-   */
-  const labelMax = frame.cx - frame.r - LABEL_EDGE_INSET + Math.max(canvas.room, canvas.pad)
+  // 把真实画布边缘换算成 SVG 坐标，同时计入 preserveAspectRatio 留出的空白。
+  const canvasWidth = box ? box.w * pixelScale : frame.w + canvas.pad * 2
+  const canvasHeight = box ? box.h * pixelScale : frame.h
+  const canvasLeft = frame.cx - canvasWidth / 2
+  const canvasTop = frame.cy - canvasHeight / 2
+  const labelMax = canvasWidth / 2 - frame.r - LABEL_EDGE_INSET
 
   // ★ 每一帧在这里算一遍：岸线（几百个点）、经纬网和节点标记。
   // 这些函数都是纯的（标签左右侧的记忆那个 Map 由调用方持有），没有副作用。
@@ -453,8 +486,15 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
   // ★ 这里读 ref 是有意的，也是这套排布必须的：那两个字是**跨帧记忆**——
   // 圆心附近 ±18 的机器（正在转到中缝上的那几台）如果每帧重新判左右，标签会在两摞之间
   // 来回跳。读它是幂等的：同一帧算多少次结果都一样，只是把"上一帧选的那一侧"记下来。
+  const visibleGlobe = {
+    view: frame,
+    at(lon: number, lat: number) {
+      const point = cam.at(lon, lat)
+      return point && point.y >= canvasTop && point.y <= canvasTop + canvasHeight ? point : null
+    },
+  }
   // eslint-disable-next-line react/refs -- 跨帧记忆，见上
-  const globePlaced = mode === "3d" ? layoutLabels(cam, points, sides.current, labelMax, frame.cx, measured) : []
+  const globePlaced = mode === "3d" ? layoutLabels(visibleGlobe, points, sides.current, labelMax, frame.cx, measured) : []
   const placed = mode === "3d" ? globePlaced : flatPoints.filter((point) => point.visible)
   const globeCenter = mode === "3d" && flowPoint ? globeFlowPoint(cam, flowPoint.ll) : null
   const flatFlowCenter = flowPoint && flatPoints.find((point) => point.key === flowPoint.key)
@@ -491,7 +531,7 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
           onLostPointerCapture={(e) => endDrag(e, false)}
         >
           {/* 装饰层单独隐藏，信标提供有名称的键盘入口与多节点选择。 */}
-          <svg data-map-canvas data-camera-longitude={view.lon} data-camera-latitude={view.lat} data-camera-cx={frame.cx} data-camera-cy={frame.cy} data-camera-r={frame.r} viewBox={canvas.viewBox} preserveAspectRatio="xMidYMid meet" role="group" aria-label="地图节点" focusable="false">
+          <svg data-map-canvas data-camera-longitude={mode === "3d" ? view.lon : flat.lon} data-camera-latitude={mode === "3d" ? view.lat : flat.lat} data-camera-cx={frame.cx} data-camera-cy={frame.cy} data-camera-r={frame.r} viewBox={canvas.viewBox} preserveAspectRatio="xMidYMid meet" role="group" aria-label="地图节点" focusable="false">
             <defs>
               {/* 中央保留与 2D 相同的底色，只在球缘叠加柔和暗影。 */}
               <radialGradient id="globe-shade" cx="38%" cy="36%" r="68%">
@@ -507,8 +547,8 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
               </clipPath>}
               {flowLabels.length > 0 && (
                 <mask id={flowLabelMaskId} data-map-flow-label-mask maskUnits="userSpaceOnUse"
-                  x={-canvas.pad} y={0} width={frame.w + canvas.pad * 2} height={frame.h}>
-                  <rect x={-canvas.pad} y={0} width={frame.w + canvas.pad * 2} height={frame.h} fill="white" />
+                  x={canvasLeft} y={canvasTop} width={canvasWidth} height={canvasHeight}>
+                  <rect x={canvasLeft} y={canvasTop} width={canvasWidth} height={canvasHeight} fill="white" />
                   {/* 用当前帧的字宽给线和光点让出空白，也保留标签引线。 */}
                   {flowLabels.map((label) => {
                     const { x, y } = labelAnchor(label)
@@ -552,7 +592,7 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
                 {flowPaths.map((path, index) => (
                   <g key={path.key} className="globe-flow-route" data-map-flow-route={path.key} data-active={path.active}>
                     {path.front !== undefined && <defs>
-                      <mask id={`${flowMaskId}-${index}`} maskUnits="userSpaceOnUse" x={0} y={0} width={frame.w} height={frame.h}>
+                      <mask id={`${flowMaskId}-${index}`} maskUnits="userSpaceOnUse" x={canvasLeft} y={canvasTop} width={canvasWidth} height={canvasHeight}>
                         <path d={path.front} fill="none" stroke="white" strokeWidth={6 * pixelScale} strokeLinecap="round" strokeLinejoin="round" />
                       </mask>
                     </defs>}

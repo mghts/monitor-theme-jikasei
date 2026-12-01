@@ -58,7 +58,8 @@
   地区列表无内部滚动，按实际高度及分组标题、地区行、间距分页，放不下的完整条目排到下一页。
   桌面以侧栏实际高度决定容量，窄屏列表最多 240px；不能通过隐藏滚动条截掉条目。
   「全部节点」常驻；翻页不改变地图、流动线和当前筛选。地区或容量变化时纠正页码，不遗留空白页。
-  2D/3D 共用相同画布尺寸；2D 保留完整世界的 2:1 比例，在区域内居中最大化显示。
+  2D/3D 共用相同画布尺寸，缩放只改画布内的投影。2D 默认居中显示完整世界，保留 2:1 比例。
+  鼠标停在画布上可用滚轮缩放，两种模式可上下左右拖动；手机竖向触摸保留页面滚动。
 - 延迟线形由同一主题设置同步控制首页、浮层、紧凑展开及详情；连接断点和平滑只改变显示，
   不补造延迟值、不抹去丢包与无响应。削峰是独立选项。
   手机点按延迟图的提示框完整列出当前启用线路，不按屏宽限制条数；保留丢包率、无响应及图例隐藏行为。
@@ -115,6 +116,7 @@
   流动线相关改动还需运行 `MAP_CHECK_GROUP=flow node tools/verify_map_controls.mjs`。
 - 地图高度或地区分页改动运行 `MAP_CHECK_GROUP=compact node tools/verify_map_controls.mjs`，
   配合 `MAP_BASELINE_DIST` 对比旧面板高度；同时运行 `MAP_CHECK_GROUP=appearance` 检查缩放与标签防裁。
+- 地图鼠标与触摸交互改动运行 `MAP_CHECK_GROUP=gestures node tools/verify_map_controls.mjs`。
 - 自适应地区分页修改运行 `MAP_CHECK_GROUP=pagination node tools/verify_map_controls.mjs`，
   保持系统滚动条可见，检查四套主题下所有条目完整可达、无内部滚动，以及 2D/3D 画布尺寸一致。
 - 地点解析、手动确认或未定位筛选修改运行 `MAP_CHECK_GROUP=location-confirmation node tools/verify_map_controls.mjs`。

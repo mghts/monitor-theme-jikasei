@@ -97,11 +97,14 @@ export function globeFlowPaths(flows: PreparedGlobeFlow[], cam: Camera): FlowPat
   })
 }
 
-export function flowMapBounds({ bounds, zoom }: FlatCamera): MapBounds {
-  const scale = Math.min(1, zoom / 100)
-  const w = bounds.w * scale
-  const h = bounds.h * scale
-  return { x: bounds.x + (bounds.w - w) / 2, y: bounds.y + (bounds.h - h) / 2, w, h }
+export function flowMapBounds({ bounds, zoom, lat }: FlatCamera): MapBounds {
+  const scale = zoom / 100
+  const w = bounds.w * Math.min(1, scale)
+  const halfWorldHeight = bounds.h * scale / 2
+  const worldCenterY = bounds.y + bounds.h / 2 + lat / 90 * halfWorldHeight
+  const y = Math.max(bounds.y, worldCenterY - halfWorldHeight)
+  const bottom = Math.min(bounds.y + bounds.h, worldCenterY + halfWorldHeight)
+  return { x: bounds.x + (bounds.w - w) / 2, y, w, h: bottom - y }
 }
 
 function arc(start: Point, end: Point, scale: number, bounds: MapBounds) {

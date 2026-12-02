@@ -206,7 +206,7 @@ export function NodeOverview({ nodes, specificationNodes, specification, onSpeci
   return (
     <section className="summary-cards" aria-labelledby="summary-overview-title" data-summary-overview="">
       <div className="summary-top">
-        <h2 id="summary-overview-title" className="summary-overview-heading mb-3">节点概览</h2>
+        <h2 id="summary-overview-title" className="summary-heading mb-3">节点概览</h2>
         <div className="summary-metrics" data-finance={finance ? "" : undefined}>
           {finance && (
             <>
@@ -250,7 +250,7 @@ export function NodeOverview({ nodes, specificationNodes, specification, onSpeci
         </div>
       </div>
       <section className="summary-section border-t" aria-labelledby="summary-specifications-title">
-        <h2 id="summary-specifications-title" className="summary-heading text-sm font-semibold">系统信息</h2>
+        <h2 id="summary-specifications-title" className="summary-heading">系统信息</h2>
         <div className="summary-resources mt-3" role="group" aria-label="资源占用">
           <ResourceRow label="CPU" resource={resources.cpu} format={cores} />
           <ResourceRow label="内存" resource={resources.memory} format={bytes} />

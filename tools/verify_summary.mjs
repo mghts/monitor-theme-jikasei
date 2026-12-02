@@ -313,6 +313,13 @@ await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-sch
 
 const PROBE = `JSON.stringify((() => {
   const bounds = (el) => el.getBoundingClientRect()
+  const hasShortRule = (heading) => {
+    const rule = getComputedStyle(heading, '::after')
+    const width = parseFloat(rule.width)
+    return getComputedStyle(heading).borderBottomWidth === '0px' && rule.content !== 'none' &&
+      rule.borderTopStyle === 'solid' && rule.borderTopWidth === '1px' && width >= 24 && width <= 64 &&
+      width < bounds(heading).width / 2 && parseFloat(rule.marginTop) > 0
+  }
   const gridCell = (el) => {
     const r = bounds(el)
     const before = getComputedStyle(el, '::before')
@@ -387,6 +394,9 @@ const PROBE = `JSON.stringify((() => {
     panelBottom: panelBounds?.bottom ?? null,
     headings: panel ? [...panel.querySelectorAll('h2')].map((heading) => heading.innerText) : [],
     overviewTitleAboveMetrics: !!overviewHeading && overviewHeading.nextElementSibling === metricGroup,
+    overviewTitleEmphasized: !!overviewHeading && !!systemHeading && hasShortRule(overviewHeading) &&
+      Number(getComputedStyle(overviewHeading).fontWeight) >= 700 &&
+      parseFloat(getComputedStyle(overviewHeading).fontSize) > parseFloat(getComputedStyle(systemHeading).fontSize),
     metrics,
     resources: [...document.querySelectorAll('[data-summary-resource]')].map((item) => item.innerText),
     resourceHints: [...document.querySelectorAll('[data-summary-resource] [role=meter]')].map((item) => item.getAttribute('aria-valuetext')),
@@ -397,14 +407,8 @@ const PROBE = `JSON.stringify((() => {
     specificationDividers: (() => {
       if (!specificationGroup || getComputedStyle(specificationGroup, '::before').content !== 'none') return false
       const headings = [...specificationGroup.querySelectorAll('h3')]
-      return headings.length === 4 && headings.every((heading) => {
-        const style = getComputedStyle(heading)
-        const rule = getComputedStyle(heading, '::after')
-        const width = parseFloat(rule.width)
-        return Number(style.fontWeight) >= 600 && style.borderBottomWidth === '0px' && rule.content !== 'none' &&
-          rule.borderTopStyle === 'solid' && rule.borderTopWidth === '1px' && width >= 24 && width <= 64 &&
-          width < bounds(heading).width / 2 && parseFloat(rule.marginTop) > 0
-      })
+      return headings.length === 4 && headings.every((heading) =>
+        Number(getComputedStyle(heading).fontWeight) >= 600 && hasShortRule(heading))
     })(),
     systemDivider: !!systemInfo && top?.nextElementSibling === systemInfo &&
       getComputedStyle(systemInfo).borderTopWidth === '1px' && getComputedStyle(systemInfo).borderTopStyle === 'solid',
@@ -429,6 +433,7 @@ const PROBE = `JSON.stringify((() => {
     mapSidebar: regionList ? {
       width: bounds(side).width, height: bounds(side).height, total: Number(regionList.dataset.regionTotal),
       count: Number(regionList.querySelector('.globe-side-count').textContent), text: regionList.innerText,
+      headerRule: getComputedStyle(regionList.querySelector('.globe-side-header')).borderBottomWidth,
       clear: !!regionList.querySelector('[aria-label="清除地区筛选"]'),
     } : null,
     specifications: [...document.querySelectorAll('[data-summary-specification]')].map((item) => item.innerText),
@@ -928,7 +933,9 @@ let classicNet = null
     checkMetricLayout(`合并概览 @${width}`, view, columns)
     check(`合并概览 @${width}：两组标题与分割线完整，资源紧跟系统信息标题`,
       view.resourceRows === rows && view.overviewTitleAboveMetrics && view.resourcesUnderHeading && view.resourcesBelowMetrics && view.systemDivider)
-    check(`合并概览 @${width}：四个系统分类标题各有一条短横线`, view.specificationDividers)
+    check(`合并概览 @${width}：节点概览标题加重，概览及系统分类标题均有短横线`,
+      view.overviewTitleEmphasized && view.specificationDividers)
+    check(`地图侧栏 @${width}：地区分布标题下无横线`, view.mapSidebar?.headerRule === '0px')
   }
 
   for (const [name, width, gruvboxOn, themeMode] of [

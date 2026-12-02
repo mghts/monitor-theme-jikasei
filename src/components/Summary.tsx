@@ -206,7 +206,7 @@ export function NodeOverview({ nodes, specificationNodes, specification, onSpeci
   return (
     <section className="summary-cards" aria-labelledby="summary-overview-title" data-summary-overview="">
       <div className="summary-top">
-        <h2 id="summary-overview-title" className="summary-heading mb-3 text-sm font-semibold">节点概览</h2>
+        <h2 id="summary-overview-title" className="summary-overview-heading mb-3">节点概览</h2>
         <div className="summary-metrics" data-finance={finance ? "" : undefined}>
           {finance && (
             <>

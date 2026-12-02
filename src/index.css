@@ -252,7 +252,10 @@
   font-size: 1rem;
   font-weight: 700;
 }
-.summary-heading { line-height: 1.5rem; }
+.summary-heading {
+  margin-block-end: 0.5rem;
+  line-height: 1.5rem;
+}
 .summary-metrics {
   display: grid;
   min-width: 0;
@@ -736,8 +739,8 @@
   align-items: center;
   gap: 8px;
   flex: none;
-  height: 28px;
-  padding-bottom: 8px;
+  height: 24px;
+  padding-bottom: 4px;
 }
 .globe-side-title {
   display: flex;

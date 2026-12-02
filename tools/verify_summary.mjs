@@ -313,6 +313,7 @@ await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-sch
 
 const PROBE = `JSON.stringify((() => {
   const bounds = (el) => el.getBoundingClientRect()
+  const gapAfter = (heading, content) => heading && content ? bounds(content).top - bounds(heading).bottom : null
   const hasShortRule = (heading) => {
     const rule = getComputedStyle(heading, '::after')
     const width = parseFloat(rule.width)
@@ -395,6 +396,11 @@ const PROBE = `JSON.stringify((() => {
     panelBottom: panelBounds?.bottom ?? null,
     headings: panel ? [...panel.querySelectorAll('h2')].map((heading) => heading.innerText) : [],
     overviewTitleAboveMetrics: !!overviewHeading && overviewHeading.nextElementSibling === metricGroup,
+    headingGaps: [
+      gapAfter(overviewHeading, metricGroup),
+      gapAfter(systemHeading, resourceGroup),
+      gapAfter(regionHeading, regionList?.querySelector('.globe-region-groups')),
+    ],
     mainHeadingsMatch: [overviewHeading, systemHeading, regionHeading].every((heading) => {
       if (!heading) return false
       const style = getComputedStyle(heading)
@@ -939,6 +945,8 @@ let classicNet = null
     check(`合并概览 @${width}：两组标题与分割线完整，资源紧跟系统信息标题`,
       view.resourceRows === rows && view.overviewTitleAboveMetrics && view.resourcesUnderHeading && view.resourcesBelowMetrics && view.systemDivider)
     check(`首页主标题 @${width}：三个主标题同为 16px 粗体`, view.mainHeadingsMatch)
+    check(`首页主标题 @${width}：标题和内容之间保留紧凑间距`,
+      JSON.stringify(view.headingGaps) === '[8,8,10]', view.headingGaps.join('/'))
     check(`合并概览 @${width}：节点概览留白，四个系统分类标题各有短横线`,
       view.overviewTitleWithoutRule && view.specificationDividers)
     check(`地图侧栏 @${width}：地区分布标题下无横线`, view.mapSidebar?.headerRule === '0px')

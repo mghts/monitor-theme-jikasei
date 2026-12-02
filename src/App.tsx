@@ -20,6 +20,7 @@ import { searchNodes } from "@/lib/search"
 import { hasGroupTabs, hasSummary, isBudgetLayout, LatencyStyleContext, useCardStyle, useGlobeVisible, useLocalFarm, useThemeConfig } from "@/lib/theme-config"
 import { isBeijingNight, readThemePreference, resolveDark, type ThemeMode } from "@/lib/site-settings"
 import type { LatencyStyle, RemarkPlacement } from "@/lib/site-settings"
+import { filterBySpecification, type SpecificationFilter } from "@/lib/summary"
 import { useBillingRates } from "@/lib/use-exchange-rates"
 import { FarmIcon } from "@/components/FarmIcon"
 
@@ -249,16 +250,16 @@ export default function App() {
   const [nodeSort, setNodeSort] = useState<NodeSortPreference>(savedNodeSort)
   // The list's group tab, held here so it survives a visit to a node's page.
   const [group, setGroup] = useState<string | null>(null)
-  // 地球侧栏里选中的地区：同理留在这儿，进详情页再回来不丢。
-  const [region, setRegion] = useState<string | null>(null)
-  const [regionGroup, setRegionGroup] = useState<string | null>(null)
+  // 地图和系统信息的筛选在进详情页再返回时保留。
+  const [mapFilter, setMapFilter] = useState<{ region: string | null; group: string | null } | null>(null)
+  const [specification, setSpecification] = useState<SpecificationFilter | null>(null)
   // 访客自己的两个偏好（都只存在他自己浏览器里，见 @/lib/theme-config）：
   // 地球看不看，以及列表用哪种卡片形态 —— 后者没选过时跟着站长的设置走。
   // ★ 站长那档是「节点地球」的**闸门**：他关掉时 `globeOn` 一律是 false，顶栏那枚开关也一起
   //   不挂（见下面那段渲染条件）——关掉的整块不该在页面上留一枚点了没落点的按钮。
   const [globeOn, toggleGlobe] = useGlobeVisible(config.globeOn)
   // 异步站点配置也可能关闭地图；清除其筛选，避免没有取消入口或重新开启时复活旧地区。
-  if (!globeOn && region !== null) setRegion(null)
+  if (!globeOn && mapFilter !== null) setMapFilter(null)
   const [cardStyle, chooseStyle] = useCardStyle(config.cardStyle)
   // 顶栏那个搜索框：词与「窄屏那一行展开了没」都留在这儿 —— 进详情页再回来，
   // 搜到的那几台还在（与分组标签、地区选择同一套「看哪几台」的记忆）。
@@ -354,19 +355,15 @@ export default function App() {
   // 分组筛选只求值一次（@/lib/api 的 groupView）：概览与下面的列表吃的是同一份
   // 「该显示哪几台」，切分组时两边一起变——参考站的内置 default 主题就是这个口径。
   const view = groupView(sorted, group, hasGroupTabs(config.listTop))
-  // 地区筛选叠在分组之上，两层是同一套「该显示哪几台」的延续：
-  //   · 地球与右侧那列地区吃的是**当前分组**（`view.shown`），
-  //     切分组时地球上的针与地区台数一起变；
-  //   · 下面的列表再按地区收窄一层（`listView`）。
-  // 这样「上头写着 JP 4 台、下面只剩 2 张卡片」不会出现：地球是分组的地图，不是列表的地图。
-  const regions = regionView(view.shown, globeOn ? region : null, regionGroup, locations)
-  // 再叠一层搜索（口径见 @/lib/search）：这一层与地区筛选同一套——**下面那张列表与上面
-  // 的概览一起收窄**，地球仍然是「分组的地图」（它画的是分组里有哪些地方，
-  // 不是搜索结果热力图；地区列表点一行照样能把列表收窄到那个地区）。
+  // 地图始终显示当前顶部分组。概览读数与节点列表继续叠加地图、搜索和系统筛选。
+  const regions = regionView(view.shown, globeOn ? mapFilter?.region ?? null : null, globeOn ? mapFilter?.group ?? null : null, locations)
   const found = searchNodes(regions.shown, query, locations)
   const overviewOn = hasSummary(config.listTop)
+  if (!overviewOn && specification !== null) setSpecification(null)
+  const activeSpecification = overviewOn ? specification : null
+  const shown = activeSpecification ? filterBySpecification(found.shown, activeSpecification) : found.shown
   const finance = isBudgetLayout(config.listTop)
-  const billingRates = useBillingRates(found.shown, config.exchangeRates, open === null && (finance || nodeSort.mode === "monthly"))
+  const billingRates = useBillingRates(shown, config.exchangeRates, open === null && (finance || nodeSort.mode === "monthly"))
   if (!nodeSort.readings && nodes?.length && isResourceSort(nodeSort.mode)) {
     // 刷新页面后，用首批节点重建已保存的资源排序。
     setNodeSort({ ...nodeSort, readings: captureResourceReadings(nodes, nodeSort.mode) })
@@ -383,7 +380,7 @@ export default function App() {
   const reverseNodeSort = () => {
     applyNodeSort({ ...nodeSort, direction: nodeSort.direction === "asc" ? "desc" : "asc" })
   }
-  const listView = { ...view, shown: sortNodes(found.shown, nodeSort, billingRates.rates) }
+  const listView = { ...view, shown: sortNodes(shown, nodeSort, billingRates.rates) }
 
   // `/node/{id}` is a page people bookmark and share, so the tab needs the node's
   // name. The site name rather than a fixed string, since the hub lets an operator
@@ -449,7 +446,7 @@ export default function App() {
               onChange={setQuery}
               onActivate={onSearchActivate}
               onClose={collapseSearch}
-              hits={found.hit}
+              hits={shown.length}
             />
           )}
           {/* ★ 图标条带：装不下就**横向滑动**（与下面那行分组标签同一套做法）。
@@ -491,7 +488,7 @@ export default function App() {
                 // ★关掉地球时**顺手把地区筛选清掉**：地区那列长在地球里，地球一藏，
                 // 「怎么取消」就没地方点了（列表会一直只剩那个地区的机器，看着像站点坏了）。
                 // 反过来说，地区筛选本来就属于那张地图，地图收起来它就该跟着走。
-                if (globeOn) setRegion(null)
+                if (globeOn) setMapFilter(null)
                 toggleGlobe()
               }}
               title={globeOn ? "隐藏节点地球" : "显示节点地球"}
@@ -557,14 +554,18 @@ export default function App() {
           <>
             {(overviewOn || globeOn) && (
               <div className="overflow-hidden rounded-xl border bg-card text-card-foreground" data-home-panel="">
-                {overviewOn && <NodeOverview nodes={found.shown} finance={finance} searching={found.active} billingRates={billingRates} />}
+                {overviewOn && <NodeOverview nodes={shown} specificationNodes={found.shown} specification={activeSpecification}
+                  onSpecification={setSpecification} finance={finance} searching={found.active || activeSpecification !== null} billingRates={billingRates} />}
                 {globeOn && (
-                  <Globe nodes={view.shown} locations={locations} flowCenterId={flowCenterId} region={regions.current} regionGroup={regions.group} onRegion={(key, group) => { setRegion(key); setRegionGroup(group) }} onOpen={go} onWarm={warmDetail} />
+                  <Globe nodes={view.shown} locations={locations} flowCenterId={flowCenterId} region={regions.current} regionGroup={regions.group}
+                    onRegion={(region, group) => setMapFilter(region === null && group === null ? null : { region, group })} onOpen={go} onWarm={warmDetail} />
                 )}
               </div>
             )}
             {found.active && found.shown.length === 0 ? (
               <p className="text-sm text-muted-foreground" role="status">没有匹配「{found.query.trim()}」的节点</p>
+            ) : activeSpecification && shown.length === 0 ? (
+              <p className="text-sm text-muted-foreground" role="status">没有匹配「{activeSpecification.label}」的节点</p>
             ) : globeOn && regions.shown.length === 0 && view.shown.length > 0 ? (
               <p className="text-sm text-muted-foreground" role="status">该地区暂无节点</p>
             ) : null}

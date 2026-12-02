@@ -83,11 +83,11 @@ function labelAnchor(label: PlacedLabel) {
 }
 
 export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onRegion, onOpen, onWarm }: {
-  /** 当前分组里的节点（与概览卡片、下面的列表同一批）。 */
+  /** 顶部分组中的节点，用于地图画布和侧栏。 */
   nodes: Node[]
   locations: MapLocations
   flowCenterId: number | null
-  /** 选中的地区键（null = 全部）。 */
+  /** 选中的地区键。仅选分组时地区键为 null。 */
   region: string | null
   regionGroup: string | null
   onRegion: (key: string | null, group: string | null) => void
@@ -159,7 +159,8 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
   }, [rows, regionLayout, sideBySide])
   const regionPageKey = JSON.stringify([regionLayout, rows.map((row) => [row.group, row.region.key])])
   const regionPages = pagination.pages.length
-  const nextRegionPage = Math.max(0, pagination.pages.findIndex((page) => page.some((row) => row.region.key === region && (regionGroup === null || row.group === regionGroup))))
+  const nextRegionPage = Math.max(0, pagination.pages.findIndex((page) => page.some((row) =>
+    (region === null || row.region.key === region) && (regionGroup === null || row.group === regionGroup))))
   const [regionPagination, setRegionPagination] = useState({ key: regionPageKey, page: nextRegionPage })
   if (regionPagination.key !== regionPageKey) setRegionPagination({ key: regionPageKey, page: nextRegionPage })
   const regionPage = regionPagination.key === regionPageKey ? Math.min(regionPagination.page, regionPages - 1) : nextRegionPage
@@ -396,8 +397,8 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
   }
 
   const pick = (key: string | null, aim?: [number, number], group: string | null = null) => {
-    // 再点一次同一个地区、或点「全部」= 取消筛选并放它继续自转（上游同此）。
-    if (!key || (key === region && group === regionGroup)) {
+    // 再点一次同一地区或分组、或点「全部」时取消地图筛选。
+    if ((key === null && group === null) || (key === region && group === regionGroup)) {
       onRegion(null, null)
       setPinned(false)
       if (mode === "2d") setFlatView({ lon: 0, lat: 0 })
@@ -694,7 +695,7 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
             <button
               type="button"
               className="globe-reg globe-reg-all"
-              aria-pressed={!region}
+              aria-pressed={region === null && regionGroup === null}
               onClick={() => pick(null)}
               title={`共 ${nodes.length} 台`}
             >
@@ -704,7 +705,10 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
             <div className="globe-region-groups">
               {pageGroups.map(({ group, rows }) => (
                 <section className="globe-region-group" key={group} aria-label={group || "未分组"}>
-                  <h3 className="globe-region-group-title" title={group || "未分组"}>{group || "未分组"}</h3>
+                  <h3 className="globe-region-group-title">
+                    <button type="button" title={group || "未分组"} aria-pressed={region === null && regionGroup === group}
+                      onClick={() => pick(null, undefined, group)}>{group || "未分组"}</button>
+                  </h3>
                   <div className="globe-region-grid">
                     {rows.map((row) => (
                       <button

@@ -431,7 +431,10 @@ eq(regionView(groupedFleet, "JP · Tokyo", "B").shown.map((n) => n.id), [3101], 
 eq(regionView(groupedFleet, "JP · Tokyo", "").shown.map((n) => n.id), [3104], "未分组与所有分组有不同筛选口径")
 eq(regionView(groupedFleet, "JP · Tokyo").shown.length, 4, "旧的全分组地区筛选仍兼容")
 eq(regionView(groupedFleet, "JP · Tokyo", "不存在").current, null, "分组失效时回落全部，不误筛其他分组的同城")
-eq(regionView(groupedFleet, null, "A").shown.length, 6, "取消地区选择同时取消地区内分组筛选")
+eq(regionView(groupedFleet, null, "A").shown.map((n) => n.id), [3100, 3102, 3103], "只选标题时包含该组全部地区")
+eq(regionView(groupedFleet, null, "").shown.map((n) => n.id), [3104], "未分组标题筛选")
+eq(regionView(groupedFleet, null, "不存在").group, null, "失效的标题筛选回到全部")
+eq(regionView(groupedFleet, null, null).shown.length, 6, "清除地图筛选后还原全部")
 eq(regionView(groupedFleet, "unlocated", "无位置").shown.map((n) => n.id), [3105], "未定位也可以按组筛选")
 eq(regionRows(groupedFleet).find((row) => row.region.key === "unlocated")?.aim, undefined, "未定位没有地图落点")
 

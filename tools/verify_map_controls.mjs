@@ -1813,8 +1813,8 @@ async function paginationChecks() {
     const el = document.querySelector('.globe-region-groups'), rect = el.getBoundingClientRect(), root = document.querySelector('.globe-panel')
     const list = document.querySelector('.globe-regions'), host = root.querySelector('.globe-atlas').getBoundingClientRect()
     const cells = [...el.querySelectorAll('button,h3')]
-    const title = root.querySelector('.globe-side-title'), heading = el.querySelector('h3'), city = el.querySelector('button')
-    const titleStyle = getComputedStyle(title), headingStyle = getComputedStyle(heading), cityStyle = getComputedStyle(city)
+    const title = root.querySelector('.globe-side-title'), heading = el.querySelector('h3'), city = el.querySelector('[data-region-key]')
+    const titleStyle = getComputedStyle(title), headingStyle = getComputedStyle(heading.querySelector('button')), cityStyle = getComputedStyle(city)
     return { page: Number(list.dataset.regionPage), pages: Number(list.dataset.regionPages),
       hierarchy: {
         title: title.firstElementChild.textContent.trim(), semantic: title.tagName === 'H2' && heading.tagName === 'H3',

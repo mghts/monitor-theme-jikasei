@@ -366,6 +366,7 @@ const PROBE = `JSON.stringify((() => {
   const systemHeading = panel?.querySelector('#summary-specifications-title')
   const systemInfo = systemHeading?.parentElement
   const resourceGroup = systemInfo?.querySelector('.summary-resources')
+  const specificationGroup = systemInfo?.querySelector('.summary-specifications')
   const metricBounds = metricGroup ? bounds(metricGroup) : null
   const resourceBounds = resourceGroup ? bounds(resourceGroup) : null
   const homes = document.querySelectorAll('[data-home-panel]')
@@ -379,6 +380,7 @@ const PROBE = `JSON.stringify((() => {
   return {
     cards: cards.length,
     nodeCards: nodes.length,
+    nodeNames: nodes.map((card) => card.querySelector('h3')?.textContent),
     nodeRows: document.querySelectorAll('[data-card-style=compact] tbody tr[role=button]').length,
     panelCount: panels.length,
     panelHeight: panelBounds?.height ?? null,
@@ -391,7 +393,17 @@ const PROBE = `JSON.stringify((() => {
     resourcesBelowMetrics: !!resourceBounds && !!metricBounds && resourceBounds.top > metricBounds.bottom &&
       resourceBounds.left === metricBounds.left && resourceBounds.width === metricBounds.width,
     resourcesUnderHeading: !!resourceGroup && systemHeading.nextElementSibling === resourceGroup &&
-      resourceGroup.nextElementSibling?.matches('.summary-specifications'),
+      resourceGroup.nextElementSibling === specificationGroup,
+    resourceDivider: (() => {
+      if (!specificationGroup || !resourceBounds) return false
+      const groupBox = bounds(specificationGroup)
+      const rule = getComputedStyle(specificationGroup, '::before')
+      const ruleY = groupBox.top + parseFloat(rule.top)
+      const ruleWidth = parseFloat(rule.width)
+      return rule.content !== 'none' && rule.borderTopStyle === 'solid' && rule.borderTopWidth === '1px' &&
+        ruleWidth >= 32 && ruleWidth <= groupBox.width / 4 && ruleY > resourceBounds.bottom &&
+        ruleY < bounds(specificationGroup.querySelector('h3')).top
+    })(),
     systemDivider: !!systemInfo && top?.nextElementSibling === systemInfo &&
       getComputedStyle(systemInfo).borderTopWidth === '1px' && getComputedStyle(systemInfo).borderTopStyle === 'solid',
     resourceRows: resourceGroup ? new Set([...resourceGroup.children].map((item) => bounds(item).top)).size : 0,
@@ -818,6 +830,53 @@ let classicNet = null
     dom.specifications[3].startsWith('CPU\n') && !dom.body.includes('另有') &&
     await evalJS('!document.querySelector("[data-summary-specification] details")'))
 
+  const specButton = (column, name) => `[...document.querySelectorAll('[data-summary-specification="${column}"] button')]
+    .find((button) => button.firstElementChild.textContent === ${JSON.stringify(name)})`
+  const headingButton = (name) => `[...document.querySelectorAll('.globe-region-group-title button')]
+    .find((button) => button.textContent === ${JSON.stringify(name)})`
+  const press = async (button) => {
+    await evalJS(`(${button}).click()`)
+    return JSON.parse(await evalJS(PROBE))
+  }
+  const pressed = (button) => evalJS(`(${button})?.getAttribute('aria-pressed') === 'true'`)
+  const sameNodes = (view, indexes) => JSON.stringify(view.nodeNames) === JSON.stringify(indexes.map((i) => OVERVIEW.nodes[i].name))
+  for (const [column, label, indexes] of [
+    ['虚拟化', 'KVM', [0, 1, 2, 4, 6, 8, 10]], ['架构', 'ARM64', [1, 4, 10]],
+    ['操作系统', 'Debian', [0, 2, 6, 9]], ['CPU', 'AMD', [0, 5, 6, 8]],
+  ]) {
+    const button = specButton(column, label)
+    const selected = await press(button)
+    check(`系统条目：${label} 筛出对应节点，可直接切换条目`, sameNodes(selected, indexes) &&
+      await pressed(button) && await evalJS(`document.querySelectorAll('.summary-specification-option[aria-pressed="true"]').length === 1`) &&
+      selected.mapSidebar?.all === 12 && JSON.stringify(selected.specifications) === JSON.stringify(dom.specifications))
+  }
+  const amdButton = specButton('CPU', 'AMD')
+  await evalJS(`(${amdButton}).focus({ preventScroll: true })`)
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r', unmodifiedText: '\r' })
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 })
+  await sleep(160)
+  check('系统条目：键盘可取消选中项', JSON.parse(await evalJS(PROBE)).nodeCards === 12 &&
+    !(await pressed(amdButton)))
+  if (await pressed(amdButton)) await press(amdButton)
+
+  const europeTitle = headingButton('欧洲')
+  const europe = await press(europeTitle)
+  check('地图分组标题：筛出同组的所有城市，地图仍显示全部节点', sameNodes(europe, [5, 6, 7]) &&
+    europe.resources[0].includes('28 核') && europe.mapSidebar?.all === 12 && await pressed(europeTitle) &&
+    !(await pressed(`document.querySelector('.globe-reg-all')`)))
+  const europeKvm = await press(specButton('虚拟化', 'KVM'))
+  check('地图分组与系统条目可叠加', sameNodes(europeKvm, [6]) && europeKvm.resources[0].includes('4 核'))
+  const frankfurtButton = `document.querySelector('.globe-regions [data-region-code="DE"]')`
+  const noIntersection = await press(frankfurtButton)
+  check('切换到无匹配的城市时保留系统筛选的取消入口', noIntersection.nodeCards === 0 &&
+    noIntersection.body.includes('没有匹配「KVM」的节点') && await pressed(specButton('虚拟化', 'KVM')))
+  check('取消系统条目保留选中的城市', sameNodes(await press(specButton('虚拟化', 'KVM')), [5]) && await pressed(frankfurtButton))
+  check('点击标题可从城市切换为整组，再点标题取消', sameNodes(await press(europeTitle), [5, 6, 7]) &&
+    (await press(europeTitle)).nodeCards === 12 && await pressed(`document.querySelector('.globe-reg-all')`))
+  await press(europeTitle)
+  check('地图的全部节点按钮可以取消整组筛选',
+    (await press(`document.querySelector('.globe-reg-all')`)).nodeCards === 12)
+
   const apac = await clickGroup('亚太')
   check('节点统计：切换分组后同时重算资源和规格，地图侧栏显示当前分组',
     apac.clicked === 'ok' && apac.dom.nodeCards === 5 && apac.dom.resources[0].includes('26 核') &&
@@ -866,6 +925,7 @@ let classicNet = null
     checkMetricLayout(`合并概览 @${width}`, view, columns)
     check(`合并概览 @${width}：两组标题与分割线完整，资源紧跟系统信息标题`,
       view.resourceRows === rows && view.overviewTitleAboveMetrics && view.resourcesUnderHeading && view.resourcesBelowMetrics && view.systemDivider)
+    check(`合并概览 @${width}：短横线分隔资源和系统分类`, view.resourceDivider)
   }
 
   for (const [name, width, gruvboxOn, themeMode] of [
@@ -882,6 +942,29 @@ let classicNet = null
       preview.resources.length === 3 && preview.specifications.length === 4 && preview.mapSidebar?.total === 12 &&
       preview.joined && preview.polylines === 2)
     if (mobile) await capture(`home-${name}`, '[data-home-panel]')
+    if (name === 'mobile') {
+      await send('Emulation.setTouchEmulationEnabled', { enabled: true })
+      const tap = async (button) => {
+        const point = await evalJS(`(() => {
+          const button = ${button}
+          button.scrollIntoView({ block: 'center' })
+          const box = button.getBoundingClientRect()
+          const x = box.left + box.width / 2, y = box.top + box.height / 2
+          return button.contains(document.elementFromPoint(x, y)) ? { x, y } : null
+        })()`)
+        if (!point) return false
+        await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] })
+        await sleep(80)
+        await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+        await sleep(320)
+        return pressed(button)
+      }
+      const mobileKvm = await tap(specButton('虚拟化', 'KVM'))
+      const mobileGroup = await tap(headingButton('亚太'))
+      check('触屏可点选 KVM 和地图分组，节点列表显示两者的交集',
+        mobileKvm && mobileGroup && sameNodes(JSON.parse(await evalJS(PROBE)), [0, 1, 2, 4]))
+      await send('Emulation.setTouchEmulationEnabled', { enabled: false })
+    }
   }
   await send('Emulation.setDeviceMetricsOverride', WIDE)
 }

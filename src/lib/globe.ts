@@ -852,16 +852,16 @@ export function paginateRegionRows<T extends { group: string }>(rows: T[], layou
 }
 
 /**
- * 选中地区的筛选：选中的地区已经不在了（节点下线/改名/换了分组）就回落「全部」，
+ * 地图可按分组和地区筛选，也可仅选分组。选项已经不在时就回落「全部」，
  * 而不是停在一个什么都看不见的筛选上 —— 与 `groupView` 同一套归一化思路。
  */
 export function regionView(nodes: Node[], current: string | null, group: string | null = null, locations?: MapLocations) {
   const rows = regionRows(nodes, locations)
   const candidates = group === null ? nodes : nodes.filter((node) => (node.group ?? "") === group)
-  const shown = current === null ? [] : candidates.filter((node) =>
+  const shown = current === null ? candidates : candidates.filter((node) =>
     (regionOf(node, locations)?.key ?? UNLOCATED_REGION.key) === current)
-  const valid = shown.length > 0 ? current : null
-  return { rows, current: valid, group: valid === null ? null : group, shown: valid === null ? nodes : shown, total: nodes.length }
+  const valid = shown.length > 0
+  return { rows, current: valid ? current : null, group: valid ? group : null, shown: valid ? shown : nodes, total: nodes.length }
 }
 
 /* ------------------------------------------------------------------ 标签排布 */

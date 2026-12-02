@@ -5,7 +5,7 @@ import type { Node } from "@/lib/api"
 import { bytes, rate } from "@/lib/format"
 import { budgetOf, cny, fxNote } from "@/lib/money"
 import type { useBillingRates, useExchangeRates } from "@/lib/use-exchange-rates"
-import { expirationsOf, nodeStatistics, summarize, type Fleet } from "@/lib/summary"
+import { expirationsOf, nodeStatistics, summarize, type Fleet, type SpecificationFilter } from "@/lib/summary"
 import { speedSeriesOf } from "@/lib/speed-history"
 
 function Block({ title, hint, fx, transfer, children }: {
@@ -170,19 +170,25 @@ function BusiestBlock({ fleet }: { fleet: Fleet }) {
   )
 }
 
-export function NodeOverview({ nodes, finance, searching, billingRates }: {
+const specificationHeadings = { arch: "架构", virt: "虚拟化", os: "操作系统", cpu: "CPU" } as const
+const specificationFields = Object.keys(specificationHeadings) as SpecificationFilter["field"][]
+
+export function NodeOverview({ nodes, specificationNodes, specification, onSpecification, finance, searching, billingRates }: {
   nodes: Node[]
+  specificationNodes: Node[]
+  specification: SpecificationFilter | null
+  onSpecification: (filter: SpecificationFilter | null) => void
   finance: boolean
   searching: boolean
   billingRates: ReturnType<typeof useBillingRates>
 }) {
   const fleet = summarize(nodes)
-  const { resources, specifications } = nodeStatistics(nodes)
+  const { resources, specifications } = nodeStatistics(nodes, specificationNodes)
   const { custom, needsFx, fx, rates } = billingRates
   const budget = budgetOf(nodes, rates)
   const expiry = expirationsOf(nodes)
   const next = expiry.next
-  // 与上方读数使用相同节点集合：分组、地区、搜索三层筛选都作用于历史快照。
+  // 与上方读数使用相同节点集合，所有筛选都作用于历史快照。
   // 缓冲仍由 useNodes 维护，进详情再返回不会丢失已收集的历史。
   const series = speedSeriesOf(nodes)
   // 折算说明：只列真的用到过的币种——各站的账混着 USD / EUR / CNY 记，合起来必须说明口径。
@@ -251,10 +257,11 @@ export function NodeOverview({ nodes, finance, searching, billingRates }: {
           <ResourceRow label="硬盘" resource={resources.disk} format={bytes} />
         </div>
         <div className="summary-specifications mt-3">
-          <Specification label="架构" entries={specifications.arch} />
-          <Specification label="虚拟化" entries={specifications.virt} />
-          <Specification label="操作系统" entries={specifications.os} />
-          <Specification label="CPU" entries={specifications.cpu} />
+          {specificationFields.map((field) => (
+            <Specification key={field} label={specificationHeadings[field]} entries={specifications[field]}
+              selected={specification?.field === field ? specification.label : null}
+              onSelect={(label) => onSpecification(label === null ? null : { field, label })} />
+          ))}
         </div>
       </section>
     </section>
@@ -304,16 +311,28 @@ function ResourceRow({ label, resource, format }: {
   )
 }
 
-function Specification({ label, entries }: { label: string; entries: Statistics["specifications"]["arch"] }) {
+function Specification({ label, entries, selected, onSelect }: {
+  label: string
+  entries: Statistics["specifications"]["arch"]
+  selected: string | null
+  onSelect: (label: string | null) => void
+}) {
+  const active = (name: string) => name.toLowerCase() === selected?.toLowerCase()
+  // 其他筛选暂时排除选中项时，仍留一个可取消的入口。
+  const choices = selected !== null && !entries.some(({ label }) => active(label))
+    ? [...entries, { label: selected, count: 0 }] : entries
   return (
     <div data-summary-specification={label} className="min-w-0">
       <h3 className="text-xs font-medium text-muted-foreground">{label}</h3>
-      {entries.length ? (
-        <ul className="mt-1.5 space-y-1">
-          {entries.map(({ label: name, count }) => (
-            <li key={name} className="flex items-baseline justify-between gap-2 text-xs">
-              <span className="min-w-0 wrap-anywhere">{name}</span>
-              <span className="tnum shrink-0 text-muted-foreground">{countFormat.format(count)} 台</span>
+      {choices.length ? (
+        <ul className="mt-1">
+          {choices.map(({ label: name, count }) => (
+            <li key={name.toLowerCase()}>
+              <button type="button" className="summary-specification-option flex w-full items-baseline justify-between gap-2 text-start text-xs"
+                aria-pressed={active(name)} onClick={() => onSelect(active(name) ? null : name)}>
+                <span className="min-w-0 wrap-anywhere">{name}</span>
+                <span className="tnum shrink-0 text-muted-foreground">{countFormat.format(count)} 台</span>
+              </button>
             </li>
           ))}
         </ul>

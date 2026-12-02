@@ -154,6 +154,24 @@ function operatingSystem(value: string): string {
     (osName(name).replace(/\s+v?\d+(?:[.\s]|$).*$/i, "").trim() || name)
 }
 
+const specificationLabels = {
+  arch: ({ arch }: Node) => categorizedFact(arch, architectures),
+  virt: ({ virt }: Node) => categorizedFact(virt, virtualization),
+  os: ({ os }: Node) => operatingSystem(os),
+  cpu: ({ cpu_name }: Node) => {
+    const name = fact(cpu_name)
+    return name ? cpuBrands.find(([, pattern]) => pattern.test(name))?.[0] ?? unidentified : unreported
+  },
+}
+
+export type SpecificationFilter = { field: keyof typeof specificationLabels; label: string }
+
+export function filterBySpecification(nodes: Node[], { field, label }: SpecificationFilter): Node[] {
+  const classify = specificationLabels[field]
+  const key = label.toLowerCase()
+  return nodes.filter((node) => classify(node).toLowerCase() === key)
+}
+
 function countFacts(nodes: Node[], labelOf: (node: Node) => string): Count[] {
   const counts = new Map<string, Count>()
   for (const node of nodes) {
@@ -180,7 +198,7 @@ function addResource(total: Resource, capacity: number, liveCapacity = 0, liveUs
   total.reporting++
 }
 
-export function nodeStatistics(nodes: Node[]) {
+export function nodeStatistics(nodes: Node[], specificationNodes = nodes) {
   const cpu = emptyResource()
   const memory = emptyResource()
   const disk = emptyResource()
@@ -195,13 +213,10 @@ export function nodeStatistics(nodes: Node[]) {
   return {
     resources: { cpu, memory, disk },
     specifications: {
-      arch: countFacts(nodes, ({ arch }) => categorizedFact(arch, architectures)),
-      virt: countFacts(nodes, ({ virt }) => categorizedFact(virt, virtualization)),
-      os: countFacts(nodes, ({ os }) => operatingSystem(os)),
-      cpu: countFacts(nodes, ({ cpu_name }) => {
-        const name = fact(cpu_name)
-        return name ? cpuBrands.find(([, pattern]) => pattern.test(name))?.[0] ?? unidentified : unreported
-      }),
+      arch: countFacts(specificationNodes, specificationLabels.arch),
+      virt: countFacts(specificationNodes, specificationLabels.virt),
+      os: countFacts(specificationNodes, specificationLabels.os),
+      cpu: countFacts(specificationNodes, specificationLabels.cpu),
     },
   }
 }

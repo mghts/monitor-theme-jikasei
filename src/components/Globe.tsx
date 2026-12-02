@@ -121,7 +121,7 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
   const rows = useMemo(() => groupedRegionRows(nodes, locations).flatMap(({ group, rows }) => rows.map((row) => ({ ...row, group }))), [nodes, locations])
   const sideBySide = useSyncExternalStore((notify) => subscribe(SIDE_BY_SIDE, notify), () => SIDE_BY_SIDE.matches)
   const regionHost = useRef<HTMLDivElement>(null)
-  const [regionLayout, setRegionLayout] = useState({ height: sideBySide ? 180 : 236, columns: narrow ? 2 : 3, rowHeight: sideBySide ? 20 : 32, rowGap: 6, groupHeight: 30, groupGap: 10, pagerHeight: sideBySide ? 40 : 48 })
+  const [regionLayout, setRegionLayout] = useState({ height: sideBySide ? 180 : 236, columns: narrow ? 2 : 3, rowHeight: sideBySide ? 20 : 32, rowGap: 6, groupHeight: 28, groupGap: 8, pagerHeight: sideBySide ? 40 : 48 })
   useEffect(() => {
     const el = regionHost.current
     if (!el || typeof ResizeObserver !== "function") return
@@ -134,7 +134,7 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
       const heading = el.querySelector<HTMLElement>(".globe-region-group-title")
       if (!list || !header || !groups) return
       const rowHeight = row?.getBoundingClientRect().height ?? (sideBySide ? 20 : 32)
-      const groupHeight = heading ? heading.getBoundingClientRect().height + parseFloat(getComputedStyle(heading).marginBottom) : 30
+      const groupHeight = heading ? heading.getBoundingClientRect().height + parseFloat(getComputedStyle(heading).marginBottom) : 28
       const headerHeight = header.getBoundingClientRect().height + parseFloat(getComputedStyle(list).rowGap)
       const next = {
         height: sideBySide ? Math.max(groupHeight + rowHeight, Math.floor(el.clientHeight - headerHeight - 4)) : 236,

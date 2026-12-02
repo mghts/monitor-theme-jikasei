@@ -78,7 +78,7 @@ function Big({ children, tone, minSize = BIG_MIN }: {
       document.fonts?.removeEventListener?.("loadingdone", onDone)
     }
   }, [children, minSize])
-  return <div ref={ref} data-readout={tone} className="summary-value tnum mt-1 truncate text-2xl font-semibold tracking-tight">{children}</div>
+  return <div ref={ref} data-readout={tone} className="summary-value tnum truncate text-2xl font-semibold tracking-tight">{children}</div>
 }
 
 function Foot({ children }: { children: ReactNode }) {
@@ -256,7 +256,7 @@ export function NodeOverview({ nodes, specificationNodes, specification, onSpeci
           <ResourceRow label="内存" resource={resources.memory} format={bytes} />
           <ResourceRow label="硬盘" resource={resources.disk} format={bytes} />
         </div>
-        <div className="summary-specifications mt-3">
+        <div className="summary-specifications">
           {specificationFields.map((field) => (
             <Specification key={field} label={specificationHeadings[field]} entries={specifications[field]}
               selected={specification?.field === field ? specification.label : null}
@@ -325,7 +325,7 @@ function Specification({ label, entries, selected, onSelect }: {
     <div data-summary-specification={label} className="min-w-0">
       <h3>{label}</h3>
       {choices.length ? (
-        <ul className="mt-1">
+        <ul>
           {choices.map(({ label: name, count }) => (
             <li key={name.toLowerCase()}>
               <button type="button" className="summary-specification-option flex w-full items-baseline justify-between gap-2 text-start text-xs"
@@ -336,7 +336,7 @@ function Specification({ label, entries, selected, onSelect }: {
             </li>
           ))}
         </ul>
-      ) : <p className="mt-1.5 text-xs text-muted-foreground">—</p>}
+      ) : <p className="text-xs text-muted-foreground">—</p>}
     </div>
   )
 }

@@ -314,6 +314,13 @@ await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-sch
 const PROBE = `JSON.stringify((() => {
   const bounds = (el) => el.getBoundingClientRect()
   const gapAfter = (heading, content) => heading && content ? bounds(content).top - bounds(heading).bottom : null
+  const titleSpacing = (heading, content, section, firstLine = content) => {
+    if (!heading || !content || !section || !firstLine) return null
+    const title = bounds(heading), body = bounds(content), panel = bounds(section)
+    const style = getComputedStyle(section)
+    return [title.top - panel.top - parseFloat(style.borderTopWidth), gapAfter(heading, firstLine),
+      title.left - panel.left - parseFloat(style.borderLeftWidth), panel.right - body.right - parseFloat(style.borderRightWidth)]
+  }
   const hasShortRule = (heading) => {
     const rule = getComputedStyle(heading, '::after')
     const width = parseFloat(rule.width)
@@ -348,6 +355,7 @@ const PROBE = `JSON.stringify((() => {
     return {
       title: b.dataset.summaryMetric, text: parts.join(' | '),
       ...gridCell(b),
+      readingGap: gapAfter(label, num),
       surface: getComputedStyle(b).backgroundColor,
       rowRuleWidth: rule.content !== 'none' && rule.borderTopWidth === '1px' && rule.borderTopStyle === 'solid' ? parseFloat(rule.width) : 0,
       hint: b.getAttribute('title') || '',
@@ -396,11 +404,21 @@ const PROBE = `JSON.stringify((() => {
     panelBottom: panelBounds?.bottom ?? null,
     headings: panel ? [...panel.querySelectorAll('h2')].map((heading) => heading.innerText) : [],
     overviewTitleAboveMetrics: !!overviewHeading && overviewHeading.nextElementSibling === metricGroup,
-    headingGaps: [
-      gapAfter(overviewHeading, metricGroup),
-      gapAfter(systemHeading, resourceGroup),
-      gapAfter(regionHeading, regionList?.querySelector('.globe-region-groups')),
+    headingSpacing: [
+      titleSpacing(overviewHeading, metricGroup, top),
+      titleSpacing(systemHeading, resourceGroup, systemInfo, resourceGroup?.querySelector('.summary-resource-reading > span')),
+      titleSpacing(regionHeading, regionList?.querySelector('.globe-region-groups'), side),
     ],
+    specificationTitleSpacing: [...(specificationGroup?.querySelectorAll('h3') ?? [])].map((title) => {
+      const content = title.nextElementSibling
+      return [gapAfter(title, content), bounds(content).left - bounds(title).left]
+    }),
+    regionTitleSpacing: [...(regionList?.querySelectorAll('.globe-region-group-title') ?? [])].map((title) => {
+      const firstCity = title.nextElementSibling.querySelector('button')
+      return [gapAfter(title, firstCity), bounds(firstCity).left - bounds(title).left, bounds(title.querySelector('button')).height]
+    }),
+    narrowColumnsAligned: !!metricGroup && !!specificationGroup && [0, 1].every((index) =>
+      bounds(metricGroup.children[index]).left === bounds(specificationGroup.children[index]).left),
     mainHeadingsMatch: [overviewHeading, systemHeading, regionHeading].every((heading) => {
       if (!heading) return false
       const style = getComputedStyle(heading)
@@ -945,8 +963,13 @@ let classicNet = null
     check(`合并概览 @${width}：两组标题与分割线完整，资源紧跟系统信息标题`,
       view.resourceRows === rows && view.overviewTitleAboveMetrics && view.resourcesUnderHeading && view.resourcesBelowMetrics && view.systemDivider)
     check(`首页主标题 @${width}：三个主标题同为 16px 粗体`, view.mainHeadingsMatch)
-    check(`首页主标题 @${width}：标题和内容之间保留紧凑间距`,
-      JSON.stringify(view.headingGaps) === '[8,8,10]', view.headingGaps.join('/'))
+    check(`首页主标题 @${width}：三个标题的上、下、左、右边距统一`,
+      view.headingSpacing.every((spacing) => JSON.stringify(spacing) === '[12,6,16,16]'), JSON.stringify(view.headingSpacing))
+    check(`首页小标题 @${width}：读数标签、系统分类和地区分组的留白一致`,
+      view.metrics.every((metric) => metric.readingGap === 2) &&
+      view.specificationTitleSpacing.every((spacing) => JSON.stringify(spacing) === '[4,0]') &&
+      view.regionTitleSpacing.every((spacing) => JSON.stringify(spacing) === '[4,8,24]') &&
+      (width >= 640 || view.narrowColumnsAligned), JSON.stringify([view.specificationTitleSpacing, view.regionTitleSpacing]))
     check(`合并概览 @${width}：节点概览留白，四个系统分类标题各有短横线`,
       view.overviewTitleWithoutRule && view.specificationDividers)
     check(`地图侧栏 @${width}：地区分布标题下无横线`, view.mapSidebar?.headerRule === '0px')

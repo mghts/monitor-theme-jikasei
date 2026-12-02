@@ -323,7 +323,7 @@ function Specification({ label, entries, selected, onSelect }: {
     ? [...entries, { label: selected, count: 0 }] : entries
   return (
     <div data-summary-specification={label} className="min-w-0">
-      <h3 className="text-xs font-medium text-muted-foreground">{label}</h3>
+      <h3>{label}</h3>
       {choices.length ? (
         <ul className="mt-1">
           {choices.map(({ label: name, count }) => (

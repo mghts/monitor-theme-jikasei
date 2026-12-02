@@ -295,18 +295,21 @@
 .summary-resource-fill { height: 100%; border-radius: inherit; background: var(--summary-rx); }
 .text-summary-usage { color: var(--summary-rx); }
 .summary-specifications {
-  position: relative;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.875rem 1rem;
-  padding-block-start: 0.625rem;
 }
-.summary-specifications::before {
+.summary-specifications h3 {
+  color: var(--card-foreground);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.25rem;
+}
+.summary-specifications h3::after {
   content: "";
-  position: absolute;
-  inset-block-start: 0;
-  inset-inline-start: 0;
-  inline-size: min(5rem, 25%);
+  display: block;
+  inline-size: 2rem;
+  margin-block-start: 0.25rem;
   border-block-start: 1px solid var(--border);
 }
 .summary-specification-option { min-height: 24px; padding-block: 4px; border-radius: 3px; cursor: pointer; }
@@ -367,13 +370,6 @@
   .summary-rail { grid-column: 3; grid-row: 1; margin-top: 0; background: var(--border); }
 
   .summary-specifications { gap: 0.625rem 0.75rem; }
-  .summary-specifications h3 {
-    border-bottom: 1px solid var(--summary-rule);
-    padding-block-end: 0.25rem;
-    color: var(--card-foreground);
-    font-weight: 600;
-  }
-  .summary-specifications ul { margin-top: 0.25rem; }
 }
 @media (640px <= width < 1080px) {
   .summary-metrics[data-finance] > :nth-child(5)::before { content: none; }
@@ -730,7 +726,7 @@
   .globe-side-inner { position: absolute; inset: 10px 16px; }
   .globe-region-groups { flex: 1; height: auto; }
 }
-.globe-side-title {
+.globe-side-header {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -738,13 +734,19 @@
   height: 28px;
   padding-bottom: 7px;
   border-bottom: 1px solid var(--border);
+}
+.globe-side-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-inline-end: auto;
   color: var(--foreground);
   font-size: 14px;
   font-weight: 600;
   line-height: 20px;
 }
 .globe-side-status { color: var(--muted-foreground); font-size: 11px; font-weight: 400; }
-.globe-side-count { margin-inline-start: auto; font-size: 13px; }
+.globe-side-count { font-size: 13px; }
 .globe-reg {
   display: flex;
   align-items: center;
@@ -763,7 +765,6 @@
   cursor: pointer;
 }
 .globe-reg:hover { color: var(--foreground); }
-/* 「全部节点」常驻；各分组标题独占一行，下面按两列/三列排列该分组的地区。 */
 /* ★ 地区行撑到 32（≈7mm）**只留给窄屏**：面板在那里是上下两段、手指操作，20px（4mm）
    点不准（WCAG 2.2 的硬线是 24）。桌面用鼠标 —— 站长 2026-10-07 看过桌面之后说
    「电脑端的地区显示改回原来那样」，于是这里按 900px 那道坎分开：桌面维持原来的行高
@@ -773,7 +774,6 @@
   .globe-region-pager { min-height: 48px; }
   .globe-region-pager button { width: 40px; height: 40px; }
 }
-.globe-reg-all { flex: none; }
 .globe-reg span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .globe-side-count, .globe-reg b { color: var(--foreground); font-weight: 500; font-variant-numeric: tabular-nums; }
 /* 地区行上的「有机器离线」小点：这台地区里有离线时挂在台数后面（全在线不出现），

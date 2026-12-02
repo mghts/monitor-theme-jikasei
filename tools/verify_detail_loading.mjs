@@ -174,7 +174,7 @@ try {
   await click('.globe-toggle')
   check('访客关闭地图时仍清除地区筛选', await cards() === 2)
   await click('.globe-toggle')
-  check('重新打开地图不会复活旧地区筛选', await waitFor(`!!document.querySelector('[data-map-mode]')`) && await cards() === 2 && await js(`document.querySelector('.globe-reg-all').getAttribute('aria-pressed')==='true'`))
+  check('重新打开地图不会复活旧地区筛选', await waitFor(`!!document.querySelector('[data-map-mode]')`) && await cards() === 2 && await js(`!document.querySelector('[aria-label="清除地区筛选"]')`))
   check('全部用例没有未捕获运行异常', errors.length === 0, errors.join('\n'))
 } catch (error) {
   check('验收执行完整', false, String(error))

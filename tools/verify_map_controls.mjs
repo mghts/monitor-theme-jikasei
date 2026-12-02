@@ -435,7 +435,7 @@ async function region(code) {
   }
   for (let step = 0; step < 64; step++) {
     const found = await evaluate((code) => {
-      const button = [...document.querySelectorAll('.globe-reg:not(.globe-reg-all)')].find((el) => el.dataset.regionCode === code)
+      const button = [...document.querySelectorAll('.globe-reg')].find((el) => el.dataset.regionCode === code)
       button?.click()
       return !!button
     }, code)
@@ -452,7 +452,7 @@ async function region(code) {
   throw new Error(`找不到地区行：${code}`)
 }
 async function allRegions() {
-  await evaluate(() => document.querySelector('.globe-reg-all')?.click())
+  await evaluate(() => document.querySelector('[aria-label="清除地区筛选"]')?.click())
   await sleep(200)
 }
 async function screenshot(name) {
@@ -968,7 +968,7 @@ async function nodeInteractionChecks() {
 async function locateSmallGroup(group) {
   await allRegions() // 清掉上一个筛选；点同一地区会取消筛选，不能当作再次定位。
   const found = await evaluate((code, city) => {
-    const row = [...document.querySelectorAll('.globe-reg:not(.globe-reg-all)')].find((button) => button.dataset.regionCode === code && button.querySelector('span')?.textContent.trim() === city)
+    const row = [...document.querySelectorAll('.globe-reg')].find((button) => button.dataset.regionCode === code && button.querySelector('span')?.textContent.trim() === city)
     row?.click()
     return !!row
   }, group.code, group.city)
@@ -1592,13 +1592,14 @@ async function compactRegionChecks() {
   const ordinaryNodes = nodes
   const panel = () => evaluate(() => {
     const root = document.querySelector('.globe-panel'), list = root.querySelector('.globe-regions')
-    const regionCount = root.querySelector('.globe-side-count'), nodeCount = root.querySelector('.globe-reg-all b')
+    const regionCount = root.querySelector('.globe-side-count')
     return {
       height: root.getBoundingClientRect().height, atlasHeight: root.querySelector('.globe-atlas').getBoundingClientRect().height,
       page: Number(list.dataset.regionPage || 1), pages: Number(list.dataset.regionPages || 1),
-      total: Number(list.dataset.regionTotal), regionCount: regionCount ? Number(regionCount.textContent) : null, all: Number(nodeCount.textContent),
-      allLabel: root.querySelector('.globe-reg-all span').textContent,
-      countsAligned: !!regionCount && Math.abs(regionCount.getBoundingClientRect().right - nodeCount.getBoundingClientRect().right) <= 0.5,
+      total: Number(list.dataset.regionTotal), regionCount: Number(regionCount.textContent),
+      separateTotalRow: list.innerText.includes('全部节点'),
+      countAligned: Math.abs(regionCount.getBoundingClientRect().right - list.getBoundingClientRect().right) <= 0.5,
+      clear: !!list.querySelector('[aria-label="清除地区筛选"]'),
       keys: [...root.querySelectorAll('[data-region-key]')].map((button) => button.dataset.regionKey),
       prev: root.querySelector('[aria-label="上一页地区"]')?.disabled,
       next: root.querySelector('[aria-label="下一页地区"]')?.disabled,
@@ -1644,23 +1645,25 @@ async function compactRegionChecks() {
   }
   const places = [...new Map(CITY_HINTS.map((hint) => [hint.country + ' · ' + hint.name, hint])).values()].slice(0, 36)
   const expectedKeys = [...places.map((hint) => hint.country + ' · ' + hint.name), 'unlocated'].sort()
-  const fixture = places.map((hint, i) => makeNode(2000 + i, hint.name + '-01', hint.country, i < 32 ? '多地区' : '少地区'))
-  nodes = [...fixture, makeNode(2999, '无位置节点', '', '多地区')]
+  // 地图随地点数量增高。用多个分组标题占用侧栏高度，覆盖桌面多页布局。
+  const fixture = places.map((hint, i) => makeNode(2000 + i, hint.name + '-01', hint.country, i < 32 ? `多地区 ${Math.floor(i / 8) + 1}` : '少地区'))
+  const withUnlocated = [...fixture, makeNode(2999, '无位置节点', '', '多地区 4')]
+  nodes = withUnlocated
   flowCenterId = '2000'
   for (const width of [1440, 768, 320]) for (const selectedMode of ['3d', '2d']) {
     await viewport(width, 1000)
     await preferences(selectedMode, '0')
     const tag = '地区分页/' + width + '/' + selectedMode
     const first = await panel(), initialMap = await state(tag + '/first')
-    check(tag + '：页数、每页容量与全部台数准确', first.total === expectedKeys.length && first.all === 37 && first.pages >= 2 && first.keys.length > 0 && first.keys.length < expectedKeys.length && first.prev === true && first.next === false)
-    check(tag + '：地区总数和全部节点数在右侧对齐', first.regionCount === expectedKeys.length && first.allLabel === '全部节点' && first.countsAligned, JSON.stringify(first))
+    check(tag + '：页数与每页容量准确', first.total === expectedKeys.length && first.pages >= 2 && first.keys.length > 0 && first.keys.length < expectedKeys.length && first.prev === true && first.next === false)
+    check(tag + '：地区总数在标题右侧，无额外总数行', first.regionCount === expectedKeys.length && !first.separateTotalRow && first.countAligned && !first.clear, JSON.stringify(first))
     const seen = [...first.keys]
     for (let page = 2; page <= first.pages; page++) {
       await turn(true, width === 320)
       const current = await panel(), snapshot = await state(tag + '/' + page)
       seen.push(...current.keys)
-      check(tag + '：第 ' + page + ' 页不撑高面板、不改变地图或筛选', current.page === page && Math.abs(current.height - first.height) <= 1 && geometry(snapshot) === geometry(initialMap) && snapshot.cards.length === 37 && !snapshot.overflow)
-      check(tag + '：第 ' + page + ' 页保留地区总数和节点总数', current.regionCount === expectedKeys.length && current.all === 37)
+      check(tag + '：第 ' + page + ' 页不撑高面板、不改变地图或筛选', current.page === page && Math.abs(current.height - first.height) <= 1 && geometry(snapshot) === geometry(initialMap) && snapshot.cards.length === expectedKeys.length && !snapshot.overflow)
+      check(tag + '：第 ' + page + ' 页保留地区总数', current.regionCount === expectedKeys.length && current.countAligned)
     }
     const last = await panel()
     check(tag + '：所有地区可翻页到达且无重复遗漏，末页正确禁用', JSON.stringify(seen.sort()) === JSON.stringify(expectedKeys) && last.next === true && last.prev === false)
@@ -1685,11 +1688,14 @@ async function compactRegionChecks() {
     check(tag + '：从详情返回恢复选中地区所在页与筛选', (await panel()).page === selected.page && (await panel()).keys.includes(selectedKey) && (await state()).cards[0] === targetName)
     await turn()
     check(tag + '：翻页保留已选地区与节点筛选', (await state()).cards[0] === targetName && (await state()).cards.length === 1 && (await panel()).page === selected.page + 1)
+    await allRegions()
+    await waitFor((count) => document.querySelectorAll('[data-slot="card"] h3').length === count, expectedKeys.length)
+    check(tag + '：选中地区翻出当前页后仍可清除筛选', !(await panel()).clear)
     await evaluate(() => [...document.querySelectorAll('.group-tab')].find((button) => button.firstChild?.textContent.trim() === '少地区').click())
     await waitFor(() => document.querySelector('.globe-regions')?.dataset.regionTotal === '4')
     const small = await panel()
-    check(tag + '：切小分组回到有效页码并隐藏分页', small.page === 1 && small.pages === 1 && small.keys.length === 4 && small.all === 4 && small.prev === undefined && small.next === undefined)
-    check(tag + '：切换顶部分组后更新地区总数', small.regionCount === 4 && small.countsAligned)
+    check(tag + '：切小分组回到有效页码并隐藏分页', small.page === 1 && small.pages === 1 && small.keys.length === 4 && small.prev === undefined && small.next === undefined)
+    check(tag + '：切换顶部分组后更新地区总数', small.regionCount === 4 && small.countAligned)
   }
   await viewport(1440, 1000)
   await preferences('3d', '0')
@@ -1704,7 +1710,7 @@ async function compactRegionChecks() {
   nodes = fixture.slice(0, 5)
   await waitFor(() => document.querySelector('.globe-regions')?.dataset.regionTotal === '5')
   check('实时删除地区后纠正页码，未出现空白页', (await panel()).page === 1 && (await panel()).pages === 1 && (await panel()).keys.length === 5)
-  nodes = [...fixture, makeNode(2999, '无位置节点', '', '多地区')]
+  nodes = withUnlocated
   await waitFor((count) => Number(document.querySelector('.globe-regions')?.dataset.regionTotal) === count, expectedKeys.length)
   check('实时恢复地区后不复活旧末页', (await panel()).page === 1 && (await panel()).keys.length > 0)
   nodes = [
@@ -1733,7 +1739,7 @@ async function compactRegionChecks() {
     const tag = '分组地区/' + width + '/' + selectedMode
     check(tag + '：标题独占整行，组内列数正确，未分组独立展示', grouped.titles.length >= 2 && grouped.titles.every((title, i) => title === ['常用节点', '备用节点', '无位置', '未分组'][i]) && grouped.columns.every((n) => n === (width <= 720 ? 2 : 3)) && grouped.fullTitles, JSON.stringify(grouped))
     if (width >= 900) check(tag + '：左右等宽，地区区域较旧版加宽', Math.abs(grouped.main - grouped.side) <= 2)
-    check(tag + '：同城按组独立计数，地区计数包含未定位节点', JSON.stringify(grouped.tokyo) === JSON.stringify([['常用节点', 2], ['备用节点', 1]]) && grouped.placed <= 10 && grouped.placed >= 8 && (await panel()).all === 10)
+    check(tag + '：同城按组独立计数，地区计数包含未定位节点', JSON.stringify(grouped.tokyo) === JSON.stringify([['常用节点', 2], ['备用节点', 1]]) && grouped.placed <= 10 && grouped.placed >= 8 && (await panel()).total === 9)
     layoutChecks(tag, await state())
     if ([1440, 390].includes(width)) await screenshot('grouped-regions-' + width + '-' + selectedMode + '-light')
     if (width === 1440) {
@@ -1745,8 +1751,8 @@ async function compactRegionChecks() {
     await waitFor(() => document.querySelectorAll('[data-slot="card"] h3').length === 2)
     const first = await state()
     const selected = await panel()
-    check(tag + '：点击常用东京只筛两台，地图保持全部当前节点', JSON.stringify(first.cards) === JSON.stringify(['Tokyo A1', 'Tokyo A2']) && selected.all === 10 && selected.total === 9)
-    check(tag + '：已定位时地区计数仍按分组条目统计并对齐', selected.regionCount === 9 && selected.countsAligned && await evaluate(() => document.querySelector('.globe-side-status')?.textContent === '已定位'))
+    check(tag + '：点击常用东京只筛两台，地图保持全部当前节点', JSON.stringify(first.cards) === JSON.stringify(['Tokyo A1', 'Tokyo A2']) && selected.total === 9)
+    check(tag + '：已定位时地区计数仍按分组条目统计并对齐', selected.regionCount === 9 && selected.countAligned && selected.clear && await evaluate(() => document.querySelector('.globe-side-status')?.textContent === '已定位'))
     await evaluate(() => document.querySelector('[data-region-group="备用节点"][data-region-key="JP · Tokyo"]').click())
     await waitFor(() => document.querySelectorAll('[data-slot="card"] h3').length === 1)
     check(tag + '：点击同城另一分组正确切换，不误取消选择', (await state()).cards[0] === 'Tokyo B' && await evaluate(() => document.querySelectorAll('[data-region-key][aria-pressed="true"]').length === 1))

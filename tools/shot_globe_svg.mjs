@@ -125,9 +125,9 @@ const dark = process.env.DARK === '1'
 console.log('地区顺序：', ROWS.map((r) => `${r.region.label}(${r.aim[0].toFixed(0)},${r.aim[1].toFixed(0)})`).join(' '))
 const written = []
 for (let i = 0; i < Math.min(target, ROWS.length); i += 1) {
-  await js(`(() => { const b = document.querySelectorAll('button.globe-reg')[${i + 1}]; if (b) b.click(); return true })()`)
+  await js(`(() => { const b = document.querySelectorAll('button.globe-reg')[${i}]; if (b) b.click(); return true })()`)
   await sleep(450)
-  await js(`(() => { const b = document.querySelector('.globe-reg-all'); if (b) b.click(); return true })()`)
+  await js(`(() => { const b = document.querySelector('[aria-label="清除地区筛选"]'); if (b) b.click(); return true })()`)
   await sleep(350)
   const label = ROWS[i].region.label.replace(/[^\w\u4e00-\u9fa5-]/g, '')
   const pins = Number(await js(`document.querySelectorAll('.globe-atlas circle.hit').length`)) || 0

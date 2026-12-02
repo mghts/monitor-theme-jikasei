@@ -127,15 +127,15 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
     if (!el || typeof ResizeObserver !== "function") return
     const observer = new ResizeObserver(() => {
       const list = el.querySelector<HTMLElement>(".globe-regions")
-      const title = el.querySelector<HTMLElement>(".globe-side-title")
-      const all = el.querySelector<HTMLElement>(".globe-reg-all")
+      const header = el.querySelector<HTMLElement>(".globe-side-header")
       const groups = el.querySelector<HTMLElement>(".globe-region-groups")
       const grid = el.querySelector<HTMLElement>(".globe-region-grid")
+      const row = grid?.querySelector<HTMLElement>(".globe-reg")
       const heading = el.querySelector<HTMLElement>(".globe-region-group-title")
-      if (!list || !title || !all || !groups) return
-      const rowHeight = all.getBoundingClientRect().height
+      if (!list || !header || !groups) return
+      const rowHeight = row?.getBoundingClientRect().height ?? (sideBySide ? 20 : 32)
       const groupHeight = heading ? heading.getBoundingClientRect().height + parseFloat(getComputedStyle(heading).marginBottom) : 30
-      const headerHeight = title.getBoundingClientRect().height + rowHeight + 2 * parseFloat(getComputedStyle(list).rowGap)
+      const headerHeight = header.getBoundingClientRect().height + parseFloat(getComputedStyle(list).rowGap)
       const next = {
         height: sideBySide ? Math.max(groupHeight + rowHeight, Math.floor(el.clientHeight - headerHeight - 4)) : 236,
         columns: narrow ? 2 : 3,
@@ -397,7 +397,7 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
   }
 
   const pick = (key: string | null, aim?: [number, number], group: string | null = null) => {
-    // 再点一次同一地区或分组、或点「全部」时取消地图筛选。
+    // 再点一次同一地区或分组，或用标题处的按钮清除地图筛选。
     if ((key === null && group === null) || (key === region && group === regionGroup)) {
       onRegion(null, null)
       setPinned(false)
@@ -687,21 +687,19 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
       <aside className="globe-side">
         <div ref={regionHost} className="globe-side-inner" style={{ "--globe-region-list-height": `${regionListHeight}px` } as CSSProperties}>
           <div id={regionListId} className="globe-regions" data-region-page={regionPage + 1} data-region-pages={regionPages} data-region-total={rows.length}>
-            <h2 className="globe-side-title">
-              <span>地区分布</span>
-              {located && <span className="globe-side-status">已定位</span>}
+            <header className="globe-side-header">
+              <h2 className="globe-side-title">
+                <span>地区分布</span>
+                {located && <span className="globe-side-status">已定位</span>}
+              </h2>
+              {(region !== null || regionGroup !== null) && (
+                <Button type="button" variant="ghost" size="icon-xs" className="text-muted-foreground"
+                  aria-label="清除地区筛选" title="清除地区筛选" onClick={() => pick(null)}>
+                  <X aria-hidden="true" />
+                </Button>
+              )}
               <span className="globe-side-count">{rows.length}</span>
-            </h2>
-            <button
-              type="button"
-              className="globe-reg globe-reg-all"
-              aria-pressed={region === null && regionGroup === null}
-              onClick={() => pick(null)}
-              title={`共 ${nodes.length} 台`}
-            >
-              <span>全部节点</span>
-              <b>{nodes.length}</b>
-            </button>
+            </header>
             <div className="globe-region-groups">
               {pageGroups.map(({ group, rows }) => (
                 <section className="globe-region-group" key={group} aria-label={group || "未分组"}>

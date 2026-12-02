@@ -108,10 +108,10 @@ const zoom = Number(process.argv[3] ?? 4)
 const picks = ROWS.slice(0, target)
 console.log('地区顺序：', ROWS.map((r) => `${r.region.label}(${r.aim[0].toFixed(0)},${r.aim[1].toFixed(0)})`).join(' '))
 for (let i = 0; i < picks.length; i += 1) {
-  await js(`(() => { const b = document.querySelectorAll('button.globe-reg')[${i + 1}]; if (b) b.click(); return true })()`)
+  await js(`(() => { const b = document.querySelectorAll('button.globe-reg')[${i}]; if (b) b.click(); return true })()`)
   await sleep(450)
-  // 点「全部」清掉筛选：针全回来，视角停在刚定格的那个角度（减弱动态已开，不会自己转走）
-  await js(`(() => { const b = document.querySelector('.globe-reg-all'); if (b) b.click(); return true })()`)
+  // 清除筛选后视角停在刚定格的角度（已开启减弱动态）。
+  await js(`(() => { const b = document.querySelector('[aria-label="清除地区筛选"]'); if (b) b.click(); return true })()`)
   await sleep(350)
   const pins = Number(await js(`document.querySelectorAll('.globe-atlas circle.hit').length`)) || 0
   const caption = String(await js(`document.querySelector('.globe-caption')?.textContent || ''`))

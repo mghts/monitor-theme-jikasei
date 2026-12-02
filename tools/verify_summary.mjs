@@ -394,15 +394,17 @@ const PROBE = `JSON.stringify((() => {
       resourceBounds.left === metricBounds.left && resourceBounds.width === metricBounds.width,
     resourcesUnderHeading: !!resourceGroup && systemHeading.nextElementSibling === resourceGroup &&
       resourceGroup.nextElementSibling === specificationGroup,
-    resourceDivider: (() => {
-      if (!specificationGroup || !resourceBounds) return false
-      const groupBox = bounds(specificationGroup)
-      const rule = getComputedStyle(specificationGroup, '::before')
-      const ruleY = groupBox.top + parseFloat(rule.top)
-      const ruleWidth = parseFloat(rule.width)
-      return rule.content !== 'none' && rule.borderTopStyle === 'solid' && rule.borderTopWidth === '1px' &&
-        ruleWidth >= 32 && ruleWidth <= groupBox.width / 4 && ruleY > resourceBounds.bottom &&
-        ruleY < bounds(specificationGroup.querySelector('h3')).top
+    specificationDividers: (() => {
+      if (!specificationGroup || getComputedStyle(specificationGroup, '::before').content !== 'none') return false
+      const headings = [...specificationGroup.querySelectorAll('h3')]
+      return headings.length === 4 && headings.every((heading) => {
+        const style = getComputedStyle(heading)
+        const rule = getComputedStyle(heading, '::after')
+        const width = parseFloat(rule.width)
+        return Number(style.fontWeight) >= 600 && style.borderBottomWidth === '0px' && rule.content !== 'none' &&
+          rule.borderTopStyle === 'solid' && rule.borderTopWidth === '1px' && width >= 24 && width <= 64 &&
+          width < bounds(heading).width / 2 && parseFloat(rule.marginTop) > 0
+      })
     })(),
     systemDivider: !!systemInfo && top?.nextElementSibling === systemInfo &&
       getComputedStyle(systemInfo).borderTopWidth === '1px' && getComputedStyle(systemInfo).borderTopStyle === 'solid',
@@ -426,7 +428,8 @@ const PROBE = `JSON.stringify((() => {
     mapCanvas: atlas ? [bounds(atlas).width, bounds(atlas).height] : null,
     mapSidebar: regionList ? {
       width: bounds(side).width, height: bounds(side).height, total: Number(regionList.dataset.regionTotal),
-      all: Number(regionList.querySelector('.globe-reg-all b').textContent), text: regionList.innerText,
+      count: Number(regionList.querySelector('.globe-side-count').textContent), text: regionList.innerText,
+      clear: !!regionList.querySelector('[aria-label="清除地区筛选"]'),
     } : null,
     specifications: [...document.querySelectorAll('[data-summary-specification]')].map((item) => item.innerText),
     polylines: panel?.querySelectorAll('svg polyline').length ?? 0,
@@ -814,8 +817,9 @@ let classicNet = null
   check('节点概览标题在读数上方，系统信息上方有分割线',
     dom.headings.join('/') === '节点概览/系统信息' && dom.overviewTitleAboveMetrics && dom.systemDivider)
   check('统计和地图共用一个外框，中间只有一道分隔线', dom.joined && dom.mapMode === '3d')
-  check('地图右侧保留地区分布和全部节点台数',
-    dom.mapSidebar.text.startsWith('地区分布') && dom.mapSidebar.total === 12 && dom.mapSidebar.all === 12)
+  check('地图右侧直接显示地区分组，标题右侧保留地区总数',
+    dom.mapSidebar.text.startsWith('地区分布') && !dom.mapSidebar.text.includes('全部节点') &&
+    !dom.mapSidebar.clear && dom.mapSidebar.total === 12 && dom.mapSidebar.count === 12)
   await evalJS(`document.querySelector('[data-map-control="mode-2d"]').click()`)
   const flat = JSON.parse(await evalJS(PROBE))
   check('地图切换到 2D 后仍在同一个外框，侧栏和画布尺寸不变',
@@ -848,7 +852,7 @@ let classicNet = null
     const selected = await press(button)
     check(`系统条目：${label} 筛出对应节点，可直接切换条目`, sameNodes(selected, indexes) &&
       await pressed(button) && await evalJS(`document.querySelectorAll('.summary-specification-option[aria-pressed="true"]').length === 1`) &&
-      selected.mapSidebar?.all === 12 && JSON.stringify(selected.specifications) === JSON.stringify(dom.specifications))
+      selected.mapSidebar?.total === 12 && JSON.stringify(selected.specifications) === JSON.stringify(dom.specifications))
   }
   const amdButton = specButton('CPU', 'AMD')
   await evalJS(`(${amdButton}).focus({ preventScroll: true })`)
@@ -860,10 +864,10 @@ let classicNet = null
   if (await pressed(amdButton)) await press(amdButton)
 
   const europeTitle = headingButton('欧洲')
+  const clearRegion = `document.querySelector('[aria-label="清除地区筛选"]')`
   const europe = await press(europeTitle)
   check('地图分组标题：筛出同组的所有城市，地图仍显示全部节点', sameNodes(europe, [5, 6, 7]) &&
-    europe.resources[0].includes('28 核') && europe.mapSidebar?.all === 12 && await pressed(europeTitle) &&
-    !(await pressed(`document.querySelector('.globe-reg-all')`)))
+    europe.resources[0].includes('28 核') && europe.mapSidebar?.total === 12 && europe.mapSidebar.clear && await pressed(europeTitle))
   const europeKvm = await press(specButton('虚拟化', 'KVM'))
   check('地图分组与系统条目可叠加', sameNodes(europeKvm, [6]) && europeKvm.resources[0].includes('4 核'))
   const frankfurtButton = `document.querySelector('.globe-regions [data-region-code="DE"]')`
@@ -872,15 +876,14 @@ let classicNet = null
     noIntersection.body.includes('没有匹配「KVM」的节点') && await pressed(specButton('虚拟化', 'KVM')))
   check('取消系统条目保留选中的城市', sameNodes(await press(specButton('虚拟化', 'KVM')), [5]) && await pressed(frankfurtButton))
   check('点击标题可从城市切换为整组，再点标题取消', sameNodes(await press(europeTitle), [5, 6, 7]) &&
-    (await press(europeTitle)).nodeCards === 12 && await pressed(`document.querySelector('.globe-reg-all')`))
+    (await press(europeTitle)).nodeCards === 12 && !(await evalJS(`!!${clearRegion}`)))
   await press(europeTitle)
-  check('地图的全部节点按钮可以取消整组筛选',
-    (await press(`document.querySelector('.globe-reg-all')`)).nodeCards === 12)
+  check('地图标题旁的按钮可以取消整组筛选', (await press(clearRegion)).nodeCards === 12)
 
   const apac = await clickGroup('亚太')
   check('节点统计：切换分组后同时重算资源和规格，地图侧栏显示当前分组',
     apac.clicked === 'ok' && apac.dom.nodeCards === 5 && apac.dom.resources[0].includes('26 核') &&
-    apac.dom.mapSidebar?.all === 5 && normalized(apac.dom.specifications)[2].includes('Ubuntu 2 台'))
+    apac.dom.mapSidebar?.total === 5 && normalized(apac.dom.specifications)[2].includes('Ubuntu 2 台'))
   const clicked = await evalJS(`(() => {
     const region = document.querySelector('.globe-regions [data-region-code="JP"]')
     region?.click()
@@ -888,7 +891,7 @@ let classicNet = null
   })()`)
   const tokyo = JSON.parse(await evalJS(PROBE))
   check('节点统计：地区叠加分组，卡片只统计命中的东京节点',
-    clicked && tokyo.nodeCards === 1 && tokyo.resources[0].includes('4 核') && tokyo.mapSidebar?.all === 5 &&
+    clicked && tokyo.nodeCards === 1 && tokyo.resources[0].includes('4 核') && tokyo.mapSidebar?.total === 5 &&
     normalized(tokyo.specifications)[2].includes('Debian 1 台'))
   const search = async (query) => {
     await evalJS(`(() => {
@@ -901,11 +904,11 @@ let classicNet = null
   const empty = await search('Ubuntu')
   check('节点统计：搜索无结果时资源为缺测，地图仍列出当前分组的全部地区',
     empty.nodeCards === 0 && block(empty, '节点').text.includes('没有匹配的节点') &&
-    empty.resources.every((item) => /—\s+—$/.test(item)) && empty.resourceHints.length === 0 && empty.mapSidebar?.all === 5)
-  await evalJS(`document.querySelector('.globe-reg-all').click()`)
+    empty.resources.every((item) => /—\s+—$/.test(item)) && empty.resourceHints.length === 0 && empty.mapSidebar?.total === 5)
+  await press(clearRegion)
   const searched = JSON.parse(await evalJS(PROBE))
   check('节点统计：清除地区后继续按当前分组和系统词统计',
-    searched.nodeCards === 2 && searched.resources[0].includes('12 核') && searched.mapSidebar?.all === 5)
+    searched.nodeCards === 2 && searched.resources[0].includes('12 核') && searched.mapSidebar?.total === 5)
 
   const noMap = await render({ ...overviewConfig, globeOn: false }, 'overview-without-map', 'overview')
   check('地图关闭时只显示概览卡片', noMap.homeCount === 1 && noMap.panelCount === 1 && !noMap.mapMode)
@@ -925,7 +928,7 @@ let classicNet = null
     checkMetricLayout(`合并概览 @${width}`, view, columns)
     check(`合并概览 @${width}：两组标题与分割线完整，资源紧跟系统信息标题`,
       view.resourceRows === rows && view.overviewTitleAboveMetrics && view.resourcesUnderHeading && view.resourcesBelowMetrics && view.systemDivider)
-    check(`合并概览 @${width}：短横线分隔资源和系统分类`, view.resourceDivider)
+    check(`合并概览 @${width}：四个系统分类标题各有一条短横线`, view.specificationDividers)
   }
 
   for (const [name, width, gruvboxOn, themeMode] of [
@@ -1328,7 +1331,7 @@ if (!CUSTOM_ONLY) try {
   await pick('节点名称')
   await click('[data-region-code=JP]')
   check('节点排序：地区筛选后只在结果中排序', await order() === '2,10')
-  await click('.globe-reg-all')
+  await click('[aria-label="清除地区筛选"]')
   await clickGroup('亚太')
   check('节点排序：分组筛选后只在结果中排序', await order() === '2,10')
   await evalJS(`(() => {

@@ -1775,18 +1775,22 @@ async function locationConfirmationChecks() {
     makeNode(43, 'Tirana-01', 'AL', 'Fixtures'),
     makeNode(44, '未知地点', '', 'Fixtures'),
     makeNode(45, '刚添加的节点', 'BF', 'Fixtures'),
+    makeNode(46, 'Thessaloniki-01, GR (Host.AL)', 'GR', 'Fixtures'),
+    makeNode(47, 'Johor-01', 'MY', 'Fixtures'),
+    makeNode(48, 'Andalusia-01', 'ES', 'Fixtures'),
   ]
   const chooseRegion = (key) => evaluate((value) => {
     const button = [...document.querySelectorAll('[data-region-key]')].find((row) => row.dataset.regionKey === value)
     if (!button) throw Error(`找不到地区 ${value}`)
     button.click()
   }, key)
-  const countries = [
+  const places = [
     ['US · North Bergen', 40], ['MK · Skopje', 41], ['AL · Tirana', 43], ['BF', 45],
+    ['GR · Thessaloniki', 46], ['MY · Johor', 47], ['ES · Andalusia', 48],
   ]
   for (const modeName of ['2d', '3d']) {
     await preferences(modeName, '0')
-    for (const [key, id] of countries) {
+    for (const [key, id] of places) {
       await chooseRegion(key)
       await waitFor((value) => document.querySelector(`.hit[data-node="${value}"]`) &&
         document.querySelectorAll('[data-slot="card"] h3').length === 1, id)
@@ -1805,8 +1809,9 @@ async function locationConfirmationChecks() {
   await waitFor(() => !!document.querySelector('.hit[data-node="44"]'))
   check('确认模式保留已确认地点并将未确认城市回退到国家', await evaluate(() => {
     const keys = [...document.querySelectorAll('[data-region-key]')].map((row) => row.dataset.regionKey)
-    return keys.includes('US · North Bergen') && keys.includes('MK') && keys.includes('AL') &&
-      keys.some((key) => key.includes('自定义小镇')) && !keys.includes('MK · Skopje') && !keys.includes('unlocated')
+    return keys.includes('US · North Bergen') && keys.includes('MK') && keys.includes('AL') && keys.includes('GR') &&
+      keys.some((key) => key.includes('自定义小镇')) && !keys.includes('MK · Skopje') &&
+      !keys.includes('GR · Thessaloniki') && !keys.includes('unlocated')
   }))
 }
 

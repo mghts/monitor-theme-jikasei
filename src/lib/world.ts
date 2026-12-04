@@ -286,6 +286,8 @@ export const CITY_HINTS: { country: string; match: RegExp; ll: [number, number];
   { country: 'PT', match: /\b(LISBON|LIS)\b|里斯本/i, ll: [-9.1393, 38.7223], name: 'Lisbon' },
   { country: 'IT', match: /\b(MILAN|MILANO|MXP)\b|米兰|米蘭/i, ll: [9.19, 45.4642], name: 'Milan' },
   { country: 'GR', match: /\b(ATHENS|ATH)\b|雅典/i, ll: [23.7275, 37.9838], name: 'Athens' },
+  // GeoNames 734077，Thessaloniki 的城市代表点。
+  { country: 'GR', match: /\b(THESSALONIKI|THESSALONICA|SALONICA|SALONIKA|SKG)\b|萨洛尼卡|薩洛尼卡|塞萨洛尼基|塞薩洛尼基/i, ll: [22.93493, 40.64072], name: 'Thessaloniki' },
   { country: 'PL', match: /\b(WARSAW|WAW)\b|华沙|華沙/i, ll: [21.0122, 52.2297], name: 'Warsaw' },
   { country: 'CZ', match: /\b(PRAGUE|PRG)\b|布拉格/i, ll: [14.4378, 50.0755], name: 'Prague' },
   { country: 'HU', match: /\b(BUDAPEST|BUD)\b|布达佩斯|布達佩斯/i, ll: [19.0402, 47.4979], name: 'Budapest' },

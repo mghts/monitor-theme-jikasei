@@ -96,7 +96,7 @@ Hub 明确返回未知时长 `null` 时，仅显示离线状态。
 同地点合并为一枚信标。仅知道国家时，显示国家全名和国家代表点。国家表覆盖 249 个
 [ISO 3166-1 两字母代码](https://www.ripe.net/community/internet-governance/internet-technical-community/the-rir-system/list-of-country-codes-and-rirs/)。
 新增国家代表点来自 [Natural Earth Admin 0 Map Units](https://www.naturalearthdata.com/downloads/10m-cultural-vectors/10m-admin-0-details/)，
-UM 取其中 Midway Islands 标签点。North Bergen、Skopje、Tirana 的地点代表点来自
+UM 取其中 Midway Islands 标签点。North Bergen、Skopje、Tirana、[Thessaloniki](https://www.geonames.org/734077/thessaloniki.html) 的地点代表点来自
 [GeoNames（CC BY 4.0）](https://www.geonames.org/export/)。
 未确认城市时显示国家或地区全名；仅确认行政区时保留行政区名与代表点，不推断城市或机房位置。
 安达卢西亚支持 `Andalusia`、`Andalucía` 与中文名称，代表点来自

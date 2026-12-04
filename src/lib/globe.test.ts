@@ -237,6 +237,7 @@ const namedRegions: [string, string, string, [number, number]][] = [
   ["North Bergen-01, US (FireVPS)", "US", "North Bergen", [-74.01208, 40.80427]],
   ["Skopje-01, MK (Host.AL)", "MK", "Skopje", [21.43141, 41.99646]],
   ["Tirana-01, AL (Host.AL)", "AL", "Tirana", [19.81866, 41.32744]],
+  ["Thessaloniki-01, GR (Host.AL)", "GR", "Thessaloniki", [22.93493, 40.64072]],
 ]
 for (const [name, code, city, base] of namedRegions) {
   eq(regionOf(node(32, name, code)), { key: `${code} · ${city}`, code, city, label: city, base }, `${name} 按真实名称与所属国家识别`)
@@ -250,8 +251,10 @@ for (const [name, code, city] of [
   ["Kuala_Lumpur_01", "MY", "Kuala Lumpur"], ["Kuala-Lumpur-01", "MY", "Kuala Lumpur"], ["Kuala.Lumpur-01", "MY", "Kuala Lumpur"],
   ["Kuala   Lumpur-01", "MY", "Kuala Lumpur"], ["KUL-01", "MY", "Kuala Lumpur"], ["XIY-01", "CN", "Xi'an"], ["西安一号", "CN", "Xi'an"],
   ["Andalucía_01", "ES", "Andalusia"], ["安达卢西亚一号", "ES", "Andalusia"], ["安達盧西亞一號", "ES", "Andalusia"],
+  ["Thessaloníki_01", "GR", "Thessaloniki"], ["Salonika-01", "GR", "Thessaloniki"], ["SKG-01", "GR", "Thessaloniki"],
+  ["萨洛尼卡一号", "GR", "Thessaloniki"], ["塞萨洛尼基一号", "GR", "Thessaloniki"],
 ]) eq(cityHint(node(33, name, code))?.name, city, `${name} 的中文/英文/机场码别名可识别`)
-for (const [name, code] of [["Sandefjordian", "NO"], ["Chisinau01", "MD"], ["KULTURE", "MY"], ["LOS1", "NG"], ["TRF123", "NO"], ["VALDIVIANA", "CL"], ["Andalusians", "ES"]]) {
+for (const [name, code] of [["Sandefjordian", "NO"], ["Chisinau01", "MD"], ["KULTURE", "MY"], ["LOS1", "NG"], ["TRF123", "NO"], ["VALDIVIANA", "CL"], ["Andalusians", "ES"], ["SKG123", "GR"]]) {
   eq(cityHint(node(34, name, code)), null, `${name} 不从长词或编号中截出城市/机场码`)
 }
 eq(regionOf(node(34, "Seattle-01", "CN"))?.label, "China", "Seattle 名字不能将 CN 节点误放到美国")

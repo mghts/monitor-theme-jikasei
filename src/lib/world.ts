@@ -243,7 +243,9 @@ export const CITY_HINTS: { country: string; match: RegExp; ll: [number, number];
   { country: 'MO', match: /\b(MACAU|MACAO|MFM)\b|澳门|澳門/i, ll: [113.5439, 22.1987], name: 'Macau' },
   { country: 'TH', match: /\b(BANGKOK|BKK)\b|曼谷/i, ll: [100.5018, 13.7563], name: 'Bangkok' },
   { country: 'MY', match: /\b(KUALA LUMPUR|KUL)\b|吉隆坡/i, ll: [101.6869, 3.139], name: 'Kuala Lumpur' },
-  // 州级地区代表点（不推断 Johor Bahru 或具体机房）：GeoNames ADM1 https://www.geonames.org/1733049/johor.html
+  // GeoNames 1732752，完整城市名须优先于下方的州名。
+  { country: 'MY', match: /\b(JOHOR BAHRU|JOHOR BAARU|JOHOR BARU|JOHOR BAHARU)\b|新山/i, ll: [103.7578, 1.4655], name: 'Johor Bahru' },
+  // 州级地区代表点：GeoNames ADM1 https://www.geonames.org/1733049/johor.html
   { country: 'MY', match: /\b(JOHOR)\b|柔佛/i, ll: [103.5, 2], name: 'Johor' },
   { country: 'ID', match: /\b(JAKARTA|CGK)\b|雅加达|雅加達/i, ll: [106.8456, -6.2088], name: 'Jakarta' },
   { country: 'PH', match: /\b(MANILA|MNL)\b|马尼拉|馬尼拉/i, ll: [120.9842, 14.5995], name: 'Manila' },
@@ -281,6 +283,8 @@ export const CITY_HINTS: { country: string; match: RegExp; ll: [number, number];
   { country: 'AT', match: /\b(VIENNA|VIE)\b|维也纳|維也納/i, ll: [16.3738, 48.2082], name: 'Vienna' },
   { country: 'BE', match: /\b(BRUSSELS|BRU)\b|布鲁塞尔|布魯塞爾/i, ll: [4.3517, 50.8503], name: 'Brussels' },
   { country: 'ES', match: /\b(MADRID|MAD)\b|马德里|馬德里/i, ll: [-3.7038, 40.4168], name: 'Madrid' },
+  // GeoNames 2514256，Málaga 的城市代表点。
+  { country: 'ES', match: /\b(MALAGA|AGP)\b|马拉加|馬拉加/i, ll: [-4.42034, 36.72016], name: 'Málaga' },
   // Eurostat/GISCO NUTS 2024 ES61 地区标签点（非城市或机房定位）：https://gisco-services.ec.europa.eu/distribution/v2/nuts/geojson/NUTS_LB_2024_4326_LEVL_2.geojson
   { country: 'ES', match: /\b(ANDALUSIA|ANDALUCIA)\b|安达卢西亚|安達盧西亞/i, ll: [-4.5756, 37.4634], name: 'Andalusia' },
   { country: 'PT', match: /\b(LISBON|LIS)\b|里斯本/i, ll: [-9.1393, 38.7223], name: 'Lisbon' },

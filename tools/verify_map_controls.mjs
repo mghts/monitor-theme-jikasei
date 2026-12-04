@@ -1778,6 +1778,8 @@ async function locationConfirmationChecks() {
     makeNode(46, 'Thessaloniki-01, GR (Host.AL)', 'GR', 'Fixtures'),
     makeNode(47, 'Johor-01', 'MY', 'Fixtures'),
     makeNode(48, 'Andalusia-01', 'ES', 'Fixtures'),
+    makeNode(49, 'Johor Bahru-01, MY (Terabix)', 'MY', 'Fixtures'),
+    makeNode(50, 'Málaga-01, ES (JCloud)', 'ES', 'Fixtures'),
   ]
   const chooseRegion = (key) => evaluate((value) => {
     const button = [...document.querySelectorAll('[data-region-key]')].find((row) => row.dataset.regionKey === value)
@@ -1787,6 +1789,7 @@ async function locationConfirmationChecks() {
   const places = [
     ['US · North Bergen', 40], ['MK · Skopje', 41], ['AL · Tirana', 43], ['BF', 45],
     ['GR · Thessaloniki', 46], ['MY · Johor', 47], ['ES · Andalusia', 48],
+    ['MY · Johor Bahru', 49], ['ES · Málaga', 50],
   ]
   for (const modeName of ['2d', '3d']) {
     await preferences(modeName, '0')

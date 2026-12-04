@@ -229,11 +229,13 @@ const namedRegions: [string, string, string, [number, number]][] = [
   ["Dobrich-01", "BG", "Dobrich", [27.8419, 43.5795]],
   ["Dronten-01", "NL", "Dronten", [5.7535, 52.5291]],
   ["Johor-01", "MY", "Johor", [103.5, 2]],
+  ["Johor Bahru-01, MY (Terabix)", "MY", "Johor Bahru", [103.7578, 1.4655]],
   ["Lagos-01", "NG", "Lagos", [3.3833, 6.45]],
   ["Sandefjord-01", "NO", "Sandefjord", [10.2167, 59.1167]],
   ["Valdivia-01", "CL", "Valdivia", [-73.2333, -39.8]],
   ["Xi’an-01", "CN", "Xi'an", [108.9398, 34.3416]],
   ["Andalusia-01, ES (JCloud)", "ES", "Andalusia", [-4.5756, 37.4634]],
+  ["Málaga-01, ES (JCloud)", "ES", "Málaga", [-4.42034, 36.72016]],
   ["North Bergen-01, US (FireVPS)", "US", "North Bergen", [-74.01208, 40.80427]],
   ["Skopje-01, MK (Host.AL)", "MK", "Skopje", [21.43141, 41.99646]],
   ["Tirana-01, AL (Host.AL)", "AL", "Tirana", [19.81866, 41.32744]],
@@ -253,6 +255,8 @@ for (const [name, code, city] of [
   ["Andalucía_01", "ES", "Andalusia"], ["安达卢西亚一号", "ES", "Andalusia"], ["安達盧西亞一號", "ES", "Andalusia"],
   ["Thessaloníki_01", "GR", "Thessaloniki"], ["Salonika-01", "GR", "Thessaloniki"], ["SKG-01", "GR", "Thessaloniki"],
   ["萨洛尼卡一号", "GR", "Thessaloniki"], ["塞萨洛尼基一号", "GR", "Thessaloniki"],
+  ["Johor_Bahru-01", "MY", "Johor Bahru"], ["Johor Baharu-01", "MY", "Johor Bahru"], ["新山一号", "MY", "Johor Bahru"],
+  ["Malaga-01", "ES", "Málaga"], ["AGP-01", "ES", "Málaga"], ["马拉加一号", "ES", "Málaga"],
 ]) eq(cityHint(node(33, name, code))?.name, city, `${name} 的中文/英文/机场码别名可识别`)
 for (const [name, code] of [["Sandefjordian", "NO"], ["Chisinau01", "MD"], ["KULTURE", "MY"], ["LOS1", "NG"], ["TRF123", "NO"], ["VALDIVIANA", "CL"], ["Andalusians", "ES"], ["SKG123", "GR"]]) {
   eq(cityHint(node(34, name, code)), null, `${name} 不从长词或编号中截出城市/机场码`)
@@ -268,6 +272,7 @@ eq(globeNodes(spainNodes).map((point) => point.region.label).sort(), ["Andalusia
 eq(regionView(spainNodes, "ES · Andalusia").shown.map((n) => n.id), [60], "安达卢西亚筛选准确命中实际节点")
 eq(cityHint(node(62, "ES-01", "ES", { group: "Andalucía" }))?.name, "Andalusia", "分组名也可识别安达卢西亚")
 eq(cityHint(node(62, "Madrid-01", "ES", { group: "Andalusia" }))?.name, "Madrid", "节点名中的具体城市优先于分组中的行政区")
+eq(cityHint(node(62, "Málaga-01, Andalusia", "ES"))?.name, "Málaga", "同一名称中的马拉加市优先于安达卢西亚行政区")
 eq(regionOf(node(63, "ES-unknown", "ES"))?.label, "Spain", "只有西班牙国家码时仍显示国家全名，不推断城市")
 
 // ★ 2026-10 数据扩展：国家表 12 → 80+、城市线索 24 → ~100（第三方的大机群以前大半

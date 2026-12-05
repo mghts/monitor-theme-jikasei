@@ -578,6 +578,8 @@
 .globe-border { fill: none; stroke: var(--globe-border); stroke-width: 0.55; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; pointer-events: none; }
 .globe-disk { fill: url(#globe-shade); stroke: var(--globe-outline); stroke-width: 0.85; }
 .globe-wire { fill: none; stroke: var(--globe-grid); }
+.globe-stem { fill: none; stroke: var(--muted-foreground); stroke-width: 0.75; stroke-opacity: 0.65; }
+.globe-label { fill: var(--muted-foreground); stroke: var(--card); paint-order: stroke; stroke-linejoin: round; }
 
 .globe-flow-track, .globe-flow-pulse, .globe-flow-center {
   fill: none;

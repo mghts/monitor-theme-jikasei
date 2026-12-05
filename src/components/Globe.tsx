@@ -3,8 +3,8 @@ import { ChevronLeft, ChevronRight, Minus, Pause, Play, Plus, X } from "lucide-r
 import { Dialog, Tooltip } from "radix-ui"
 
 import {
-  camera, clampLat, globeNodes, globeProfile, graticule,
-  GLOBE_ZOOM, groupedRegionRows, paginateRegionRows, VIEW, wrapLon, type GlobeNode,
+  camera, clampLat, globeLabelStackHeight, globeNodes, globeProfile, graticule, inkWidthWith, layoutLabels, mapLabelText, wrapMapLabel,
+  GLOBE_LABEL, GLOBE_ZOOM, groupedRegionRows, paginateRegionRows, VIEW, wrapLon, type GlobeNode,
 } from "@/lib/globe"
 import { MAP_INSET, flatCamera, flatNodes, mapHitAreas, mapViewport } from "@/lib/map"
 import { flatGeographyProjection, geographyPaths, globeGeographyProjection } from "@/lib/map-geography"
@@ -29,6 +29,7 @@ import { Button } from "@/components/ui/button"
  * 鼠标拖动支持两个方向。触屏保留竖向页面滚动（`touch-action: pan-y`）。
  */
 const WHEEL_ZOOM_DELTA = 80
+const LABEL_FONT = 'ui-monospace, SFMono-Regular, "IBM Plex Mono", monospace'
 const MAP_MODE_KEY = "jikasei:map_mode"
 const MAP_SPIN_KEY = "jikasei:map_spin"
 const profile = globeProfile("medium")
@@ -138,6 +139,7 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
   const flatLat = Math.max(-flatLatLimit, Math.min(flatLatLimit, flatView.lat))
   const zoomId = useId()
   const mapClipId = useId()
+  const globeClipId = useId()
   const flowClipId = useId()
   const flowMaskId = useId()
   const beaconGlowId = useId()
@@ -147,21 +149,36 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
   const [box, setBox] = useState<{ w: number; h: number } | null>(null)
   const flowExtent = useMemo(() => globeFlowExtent(globeFlows), [globeFlows])
   const width = box?.w ?? VIEW.w
+  const measureLabel = useMemo(() => {
+    const context = document.createElement("canvas").getContext("2d")
+    if (!context) return undefined
+    context.font = `${GLOBE_LABEL.fontSize}px ${LABEL_FONT}`
+    return (text: string) => context.measureText(text).width
+  }, [])
+  const { labelWidth, labelLines, labelHeight } = useMemo(() => {
+    const labels = points.map((point) => [point.key, mapLabelText(point.region)] as const)
+    const longest = labels.reduce((max, [, text]) => Math.max(max, inkWidthWith(measureLabel, text)), 0)
+    const labelWidth = Math.min(longest, Math.max(1, width / 4 - GLOBE_LABEL.sideOffset - MAP_INSET))
+    const labelLines = new Map(labels.map(([key, text]) => [key, wrapMapLabel(text, labelWidth, measureLabel)]))
+    return { labelWidth, labelLines, labelHeight: globeLabelStackHeight(labelLines.values()) }
+  }, [points, width, measureLabel])
+  const plotInset = labelWidth ? labelWidth + GLOBE_LABEL.sideOffset + MAP_INSET : 0
   // 流向可用略高于 2:1 的画布，避免为抬高的弧线撑出大段空白。
   const flowHeight = globeFlows.length ? Math.min(width * 9 / 16 + 2 * MAP_INSET, 330) : 0
-  const sharedHeight = Math.ceil(Math.max(width / 2 + MAP_INSET, narrow ? 0 : 260, flowHeight))
+  const sharedHeight = Math.ceil(Math.max(width / 2 + MAP_INSET, narrow ? 0 : 260, flowHeight, labelHeight))
   const viewport = useMemo(() => mapViewport(width, box?.h ?? sharedHeight), [width, box?.h, sharedHeight])
   const frame = useMemo(() => {
     const { w, h, bounds } = viewport
     const cx = w / 2, cy = h / 2
     // 将 100% 倍率的球体和最外侧空间弧放进可用区域，缩放只改变投影。
-    const globeRadius = (Math.min(cx, cy) - MAP_INSET) / flowExtent
+    const globeRadius = (Math.min(cx - plotInset, cy) - MAP_INSET) / flowExtent
     const r = mode === "2d" ? bounds.w / 2 : globeRadius * zoom / 100
     return { w, h, cx, cy, r }
-  }, [mode, viewport, flowExtent, zoom])
+  }, [mode, viewport, plotInset, flowExtent, zoom])
   const mapBounds = viewport.bounds
   const reduced = useReducedMotion()
   const pageVisible = useSyncExternalStore(subscribeVisibility, () => !document.hidden)
+  const labelSides = useRef(new Map<string, "L" | "R">())
   const host = useRef<HTMLDivElement>(null)
   const controls = useRef<HTMLDivElement>(null)
   const choiceHost = useRef<HTMLDivElement>(null)
@@ -390,11 +407,19 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
   const geography = useMemo(() => geographyPaths(projection, activeCodes), [projection, activeCodes])
   const wires = mode === "3d" ? graticule(cam, profile, null) : []
   const flatPoints = mode === "2d" ? flatNodes(points, flat) : []
-  const placed = mode === "2d" ? flatPoints.filter((point) => point.visible) : points.flatMap((point) => {
-    const p = cam.at(...point.ll)
-    if (!p || p.x < 0 || p.x > frame.w || p.y < 0 || p.y > frame.h) return []
-    return [{ ...point, px: p.x, py: p.y }]
-  })
+  const visibleGlobe = {
+    view: frame,
+    at(lon: number, lat: number) {
+      const p = cam.at(lon, lat)
+      return p && p.x >= plotInset && p.x <= frame.w - plotInset && p.y >= 0 && p.y <= frame.h ? p : null
+    },
+  }
+  // eslint-disable-next-line react/refs -- 圆心附近沿用上次的左右分配，避免旋转抖动。
+  const globePlaced = mode === "3d" ? layoutLabels(visibleGlobe, points, labelSides.current,
+    labelWidth, frame.cx, measureLabel, { offset: frame.cx - plotInset + GLOBE_LABEL.sideOffset, lines: labelLines }) : []
+  const placed = mode === "3d" ? globePlaced : flatPoints.filter((point) => point.visible)
+  const labels = globePlaced.flatMap((point) => point.labels)
+  const globeClip = mode === "3d" ? `url(#${globeClipId})` : undefined
   const globeCenter = mode === "3d" && flowPoint ? globeFlowPoint(cam, flowPoint.ll) : null
   const flatFlowCenter = flowPoint && flatPoints.find((point) => point.key === flowPoint.key)
   const flowCenter = globeCenter
@@ -438,6 +463,9 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
               <clipPath id={mapClipId}>
                 <rect data-map-bounds x={mapBounds.x} y={mapBounds.y} width={mapBounds.w} height={mapBounds.h} />
               </clipPath>
+              {mode === "3d" && <clipPath id={globeClipId}>
+                <rect data-globe-plot x={plotInset} y={0} width={frame.w - 2 * plotInset} height={frame.h} />
+              </clipPath>}
               {flowBounds && <clipPath id={flowClipId}>
                 <rect x={flowBounds.x} y={flowBounds.y} width={flowBounds.w} height={flowBounds.h} />
               </clipPath>}
@@ -450,7 +478,7 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
                 </radialGradient>
               ))}
             </defs>
-            <g aria-hidden="true">
+            <g aria-hidden="true" clipPath={globeClip}>
             {mode === "3d" && <>
               <circle className="globe-ocean" cx={frame.cx} cy={frame.cy} r={frame.r} />
             </>}
@@ -468,8 +496,10 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
             ))}
             {mode === "3d" && <circle className="globe-disk" cx={frame.cx} cy={frame.cy} r={frame.r} />}
             </g>
+            {labels.map((label) => <path key={label.key} aria-hidden="true" className="globe-stem" data-label-node={label.id} data-pin-key={label.key}
+              d={`M ${label.px} ${label.py} L ${label.lx + (label.end ? 4 : -4)} ${label.ly}`} />)}
             {flowPaths.length > 0 && (
-              <g aria-hidden="true" clipPath={flowBounds ? `url(#${flowClipId})` : undefined}>
+              <g aria-hidden="true" clipPath={globeClip ?? (flowBounds ? `url(#${flowClipId})` : undefined)}>
                 {flowPaths.map((path, index) => (
                   <g key={path.key} className="globe-flow-route" data-map-flow-route={path.key} data-active={path.active}>
                     {path.front !== undefined && <defs>
@@ -487,7 +517,7 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
                 ))}
               </g>
             )}
-            <g clipPath={mode === "2d" ? `url(#${mapClipId})` : undefined}>
+            <g clipPath={globeClip ?? `url(#${mapClipId})`}>
               {flowCenter && (
                 <circle className="globe-flow-center" data-map-flow-center={flowNode?.id} data-back={flowCenterBack} cx={flowCenter.px} cy={flowCenter.py} r={8.7 * markerScale} aria-hidden="true" />
               )}
@@ -501,6 +531,11 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
                 <Pin key={p.key} p={p} hitArea={hitAreas[index]} members={p.nodeIds.flatMap((id) => { const node = nodeById.get(id); return node ? [node] : [] })} markerScale={markerScale} glowId={beaconGlowId} active={hoveredKey === p.key || focusedKey === p.key} tooltipOpen={hoveredKey === p.key && !dragging && !choosing} choiceId={choiceId} choosing={choiceKey === p.key && choosing} onHover={hoverPoint} onFocus={setFocusedKey} onActivate={activatePoint} onWarm={onWarm} />
               ))}
             </g>
+            {labels.map((label) => <text key={label.key} aria-hidden="true" className="globe-label" data-label-node={label.id} data-pin-key={label.key}
+              x={label.lx} y={label.ly - (label.lines.length - 1) * GLOBE_LABEL.lineGap / 2 + GLOBE_LABEL.textOffset}
+              fontFamily={LABEL_FONT} fontSize={GLOBE_LABEL.fontSize} strokeWidth={GLOBE_LABEL.strokeWidth} textAnchor={label.end ? "end" : "start"}>
+              {label.lines.map((line, i) => <tspan key={i} x={label.lx} dy={i ? GLOBE_LABEL.lineGap : 0}>{line}</tspan>)}
+            </text>)}
           </svg>
         </div>
         <div ref={controls} className="globe-toolbar">

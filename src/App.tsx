@@ -222,6 +222,15 @@ function useTheme(siteMode: ThemeMode, gruvboxOn: boolean) {
 
 export default function App() {
   const { config, ready: configReady } = useThemeConfig()
+  const { customCss } = config
+  useEffect(() => {
+    if (!customCss.trim()) return
+    const style = document.createElement("style")
+    style.dataset.themeCustomCss = ""
+    style.textContent = customCss
+    document.head.append(style)
+    return () => style.remove()
+  }, [customCss])
   const [latencyChoice, setLatencyChoice] = useState<{ siteDefault: LatencyStyle; style: LatencyStyle } | null>(null)
   // 配置异步到达或默认档变化时，旧默认下的临时选择失效，所有延迟曲线一起跟随新默认。
   const latencyStyle = latencyChoice?.siteDefault === config.latencyStyle ? latencyChoice.style : config.latencyStyle

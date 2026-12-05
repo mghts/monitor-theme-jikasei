@@ -150,7 +150,7 @@ eq(normalizeConfig({ cardStyle: "detail", showSummary: true }).latencyStyle, "br
 //   后续增加仍需有对应用户需求，避免后台配置无关扩张。
 const manifest = JSON.parse(readFileSync(new URL("../../theme.json", import.meta.url), "utf8"))
 const fields = manifest.config.filter((f: { type: string }) => f.type !== "title")
-eq(fields.length, 13, "13 个设置项（含地图流向模式）")
+eq(fields.length, 14, "14 个设置项（含自定义 CSS）")
 eq(manifest.config.slice(0, 7).map((f: { key?: string; label: string }) => f.key ?? f.label),
   ["地图", "globeOn", "mapFlowMode", "mapFlowCenterId", "mapNodeLocations", "mapConfirmedOnly", "列表"],
   "地图配置独立成节")
@@ -168,6 +168,12 @@ eq(flowField?.default, DEFAULTS.mapFlowCenterId, "旧站不启用流向示意")
 const gruvboxField = fields.find((f: { key: string }) => f.key === "gruvboxOn")
 eq(gruvboxField?.type, "boolean", "Gruvbox 在主题设置中使用独立开关")
 eq(gruvboxField?.default, false, "后台 Gruvbox 开关默认关闭")
+const cssField = fields.find((f: { key: string }) => f.key === "customCss")
+eq(cssField?.type, "text", "自定义 CSS 使用多行输入框")
+eq(cssField?.default, DEFAULTS.customCss, "旧站默认沿用主题样式")
+const css = "body {\n  font-size: 15px;\n}"
+eq(normalizeConfig({ customCss: css }).customCss, css, "保存的 CSS 保留换行及内容")
+eq(normalizeConfig({ customCss: [css] }).customCss, "", "无效的 CSS 字段忽略")
 const latencyField = fields.find((f: { key: string }) => f.key === "latencyStyle")
 eq(latencyField?.type, "select", "延迟曲线样式是单个下拉字段")
 eq(latencyField?.default, DEFAULTS.latencyStyle, "延迟曲线 manifest 默认与页面一致")

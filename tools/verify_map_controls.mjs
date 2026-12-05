@@ -335,7 +335,9 @@ function inspect() {
     zoom: Number(panel.querySelector('input[type="range"]')?.value), drag: panel.querySelector('.globe-atlas')?.dataset.drag,
     touchAction: getComputedStyle(panel.querySelector('.globe-atlas')).touchAction,
     paths, caption: caption?.textContent, pins,
-    memberLabels: [...svg.querySelectorAll('text.globe-label')].map((el) => ({ id: Number(el.dataset.labelNode), key: el.dataset.pinKey, text: el.textContent, ...rect(el) })),
+    memberLabels: [...svg.querySelectorAll('text.globe-label')].map((el) => ({
+      id: Number(el.dataset.labelNode), key: el.dataset.pinKey, text: [...el.querySelectorAll('tspan')].map((line) => line.textContent).join(' '), ...rect(el),
+    })),
     memberStems: [...svg.querySelectorAll('path.globe-stem')].map((el) => {
       const d = el.getAttribute('d') || '', origin = d.match(/^M\s*(-?[\d.]+)[,\s]+(-?[\d.]+)/)
       return { id: Number(el.dataset.labelNode), key: el.dataset.pinKey, d, x: origin ? Number(origin[1]) : null, y: origin ? Number(origin[2]) : null }
@@ -343,6 +345,7 @@ function inspect() {
     cameraLongitude: svg.hasAttribute('data-camera-longitude') ? Number(svg.dataset.cameraLongitude) : null,
     cameraLatitude: svg.hasAttribute('data-camera-latitude') ? Number(svg.dataset.cameraLatitude) : null,
     cameraView: { w: svg.viewBox.baseVal.width, h: svg.viewBox.baseVal.height, cx: Number(svg.dataset.cameraCx), cy: Number(svg.dataset.cameraCy), r: Number(svg.dataset.cameraR) },
+    globePlotWidth: svg.querySelector('[data-globe-plot]')?.getBBox().width ?? null,
     nameLabels: svg.querySelectorAll('.globe-label').length, countLabels: svg.querySelectorAll('.globe-count').length,
     stems: svg.querySelectorAll('.globe-stem').length, links: svg.querySelectorAll('.globe-link').length,
     selected: !!svg.querySelector('.globe-selected'), markersAboveSelection: !svg.querySelector('.globe-selected') || [...svg.querySelectorAll('.globe-pin')].every((marker) => !!(svg.querySelector('.globe-selected').compareDocumentPosition(marker) & Node.DOCUMENT_POSITION_FOLLOWING)),
@@ -603,7 +606,11 @@ function mobileWhitespaceChecks(tag, previous, snapshot) {
 }
 function renderingChecks(tag, snapshot) {
   check(`${tag}：没有节点间装饰性路径`, snapshot.links === 0, `globe-link=${snapshot.links}`)
-  check(`${tag}：画布只显示信标，无地点文字、引线和台数`, snapshot.nameLabels === 0 && snapshot.stems === 0 && snapshot.countLabels === 0)
+  check(`${tag}：画布与模式对应的地点标签和引线一致`, snapshot.countLabels === 0 && (snapshot.mode === '2d'
+    ? snapshot.nameLabels === 0 && snapshot.stems === 0
+    : snapshot.nameLabels === snapshot.pins.length && snapshot.stems === snapshot.pins.length
+      && snapshot.pins.every((pin) => snapshot.memberLabels.some((label) => label.key === pin.key && /^[A-Z]{2} · \S/.test(label.text))
+        && snapshot.memberStems.some((stem) => stem.key === pin.key && Math.abs(stem.x - pin.x) <= 0.15 && Math.abs(stem.y - pin.y) <= 0.15))))
   check(`${tag}：节点圈、命中区域与名称状态说明保留`, snapshot.pins.length > 0 && snapshot.pins.every((p) => p.hit && p.ring && p.title && p.count > 0), `pins=${snapshot.pins.length}`)
   markerChecks(tag, snapshot)
   if (snapshot.mode === '2d') {
@@ -1288,7 +1295,7 @@ async function flowChecks() {
   await waitFor(() => !!document.querySelector('[data-map-flow-center]'))
   const globe = await snapshot()
   check('3D 空间弧包含全部地点且不显示箭头', globe.clean && globe.routes.length === 3 && globe.routes.filter((route) => route.active).length === 2 && globe.routes.every((route) => !route.arrow))
-  check('3D 流向保留光点的前后裁切，画布无需为地点文字遮罩', await evaluate(() => {
+  check('3D 流向保留光点的前后裁切，无文字造成的断口', await evaluate(() => {
     const routes = document.querySelector('.globe-flow-route')?.parentElement
     const pulses = [...(routes?.querySelectorAll('.globe-flow-pulse:not(.globe-flow-pulse-back)') ?? [])]
     return routes && !routes.hasAttribute('mask') && !document.querySelector('[data-map-flow-label-mask]')
@@ -1296,13 +1303,21 @@ async function flowChecks() {
   }))
   const spatialGeometry = () => evaluate(() => {
     const svg = document.querySelector('svg[data-map-canvas]')
-    const frame = svg.viewBox.baseVal
+    const plot = svg.querySelector('[data-globe-plot]')
+    const frame = plot.getBBox()
     const cx = Number(svg.dataset.cameraCx), cy = Number(svg.dataset.cameraCy), r = Number(svg.dataset.cameraR)
     const paths = [...svg.querySelectorAll('.globe-flow-track')].filter((path) => path.getAttribute('d'))
-    const viewport = svg.getBoundingClientRect(), matrix = svg.getScreenCTM()
+    const matrix = svg.getScreenCTM()
+    const topLeft = new DOMPoint(frame.x, frame.y).matrixTransform(matrix)
+    const bottomRight = new DOMPoint(frame.x + frame.width, frame.y + frame.height).matrixTransform(matrix)
     const visible = (path) => Array.from({ length: 21 }, (_, i) => path.getPointAtLength(path.getTotalLength() * i / 20).matrixTransform(matrix))
-      .some(({ x, y }) => x > viewport.left && x < viewport.right && y > viewport.top && y < viewport.bottom)
+      .some(({ x, y }) => x > topLeft.x && x < bottomRight.x && y > topLeft.y && y < bottomRight.y)
+    const labels = [...svg.querySelectorAll('text.globe-label')]
     return {
+      separated: labels.length > 0 && labels.every((label) => {
+        const box = label.getBBox(), margin = parseFloat(getComputedStyle(label).strokeWidth) / 2
+        return box.x + box.width + margin < frame.x || box.x - margin > frame.x + frame.width
+      }) && svg.querySelector('.globe-flow-route')?.parentElement.getAttribute('clip-path') === `url(#${plot.parentElement.id})`,
       raised: paths.some((path) => Array.from({ length: 21 }, (_, i) => path.getPointAtLength(path.getTotalLength() * i / 20)).some((p) => Math.hypot(p.x - cx, p.y - cy) > r + 1)),
       inside: paths.every((path) => {
         if (!path.getAttribute('d')) return true
@@ -1339,7 +1354,9 @@ async function flowChecks() {
         }, zoom)
         await waitFor((value) => document.querySelector('.globe-controls output')?.textContent === `${value}%`, zoom)
         const spatial = await spatialGeometry()
-        check(`空间弧/${width}/${dark ? '暗' : '亮'}/${zoom}%：背面中心线路按画布裁切并保持可见`, (await snapshot()).routes.length === 3 && spatial.visibleRoutes === 3 && (zoom > 100 || spatial.inside) && !(await state()).overflow)
+        check(`空间弧/${width}/${dark ? '暗' : '亮'}/${zoom}%：标签与流向绘图区分离`, spatial.separated)
+        check(`空间弧/${width}/${dark ? '暗' : '亮'}/${zoom}%：背面中心线路按画布裁切并保持可见`, (await snapshot()).routes.length === 3
+          && (zoom > 100 ? spatial.visibleRoutes > 0 : spatial.inside && spatial.visibleRoutes === 3) && !(await state()).overflow)
       }
     }
     await screenshot(`flow-3d-behind-${width}`)
@@ -1425,6 +1442,10 @@ async function flowChecks() {
       const location = await state(tag)
       const flow = await snapshot()
       check(`${tag}：筛选定位到实际节点，保留完整名称`, JSON.stringify(location.cards) === JSON.stringify(['Andalusia-01, ES (JCloud)']) && location.pins.some((pin) => pin.id === 31) && !location.overflow)
+      if (selectedMode === '3d') {
+        check(`${tag}：多行标签保留国家代码和行政区全名`, location.memberLabels.some((label) =>
+          label.id === 31 && label.text.replace(/\s/gu, '') === 'ES·Andalusia'))
+      }
       check(`${tag}：地区筛选不缩减地图线路且没有箭头`, flow.routes.length === 2 && flow.routes.every((route) => !route.arrow))
       if (selectedMode === '3d' && width === 1440) {
         await clearPointer()
@@ -1470,8 +1491,8 @@ async function appearanceChecks() {
           check(`${tag}：移除流向说明、独立暂停、扫掠和底注`, await evaluate(() => !document.querySelector('.globe-flow-legend,[data-map-control="flow"],.globe-sweep,.globe-base,.globe-caption')))
           if (selectedMode === '3d') {
             check(`${tag}：放大的球体遵循缩放倍率`, Math.abs(snapshot.cameraView.r - normal.cameraView.r * percent / 100) < 0.01)
-            const diameter = Math.min(normal.host.w, normal.host.h) - 2 * MAP_INSET
-            check(`${tag}：默认球体尽量填满画布且四周完整`, Math.abs(normal.projection.w - diameter) < 0.1 && Math.abs(normal.projection.h - diameter) < 0.1)
+            const diameter = Math.min(normal.globePlotWidth, normal.host.h) - 2 * MAP_INSET
+            check(`${tag}：默认球体填满两列文字间的可用空间`, Math.abs(normal.projection.w - diameter) < 0.1 && Math.abs(normal.projection.h - diameter) < 0.1)
           }
           if (percent === 100) await screenshot(`appearance-${selectedMode}-${width}-${dark ? 'dark' : 'light'}`)
         }
@@ -1585,15 +1606,9 @@ async function compactRegionChecks() {
           const snapshot = await state('compact-' + (before ? 'before-' : '') + tag)
           const measured = await panel()
           if (before) { heights.set(tag, { ...measured, projection: snapshot.projection }); continue }
-          if (heights.has(tag)) {
+          if (heights.has(tag) && selectedMode === '2d') {
             const old = heights.get(tag)
-            if (selectedMode === '3d') {
-              check(tag + '：默认球体比对照版更大', snapshot.projection.w > old.projection.w + 1 && snapshot.projection.h > old.projection.h + 1, `${old.projection.w.toFixed(1)} → ${snapshot.projection.w.toFixed(1)}px`)
-            } else {
-              const gap = (snapshot.host.h - snapshot.projection.h) / 2
-              const oldGap = (old.atlasHeight - old.projection.h) / 2
-              check(tag + '：世界地图保持大小，留白不增加', snapshot.projection.w >= old.projection.w - 0.5 && gap <= oldGap + 0.5, `上下留白 ${oldGap.toFixed(1)} → ${gap.toFixed(1)}px`)
-            }
+            check(tag + '：2D 完整世界保持对照版的大小', Math.abs(snapshot.projection.w - old.projection.w) < 0.5)
           }
           layoutChecks('紧凑/' + tag, snapshot)
           if (flow && width === 1440) await screenshot('compact-panel-' + selectedMode)

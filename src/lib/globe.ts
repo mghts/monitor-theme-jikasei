@@ -16,7 +16,7 @@
  * 不变量（改这里之前先读）：**极角超过 120° 的点不画**（`LIMB_K`，上游那行 `cosc <= 0.02`），
  * 落在背面的点直接丢、跨过边缘的线段裁到边缘上，否则地球背面的大陆会翻到正面来。
  */
-import { CITY_HINTS, COUNTRY_CITY_FALLBACK, COUNTRY_LL, COUNTRY_NAMES, cityHintCodes, type Ring } from "./world.ts"
+import { CITY_HINTS, COUNTRY_CITY_FALLBACK, COUNTRY_LL, COUNTRY_NAMES, type Ring } from "./world.ts"
 import type { MapLocations } from "./map-locations.ts"
 import type { Node } from "@/lib/api"
 
@@ -870,26 +870,38 @@ export function regionView(nodes: Node[], current: string | null, group: string 
 
 /* ------------------------------------------------------------------ 标签排布 */
 
-const cityCodes = new Map(CITY_HINTS.flatMap(({ country, name, match }) => {
-  const code = cityHintCodes(match)[0]
-  return code ? [[`${country}/${name.toLowerCase()}`, code] as const] : []
-}))
-
-export function mapPlaceCode({ code, city, label }: Region): string {
-  if (!city || label === COUNTRY_NAMES[code]) return code
-  const known = cityCodes.get(`${code}/${label.toLowerCase()}`)
-  if (known) return known
-  // 管理员可以填任意地点名。用名称缩写显示，也适用于行政区和没有约定三字码的地点。
-  const words = label.normalize("NFKD").replace(/\p{M}/gu, "").toUpperCase().match(/[\p{L}\p{N}]+/gu) ?? []
-  const first = [...(words[0] ?? "")]
-  if (words.length > 1) return words.slice(0, 3).map((word) => [...word][0]).join("")
-  return first.slice(0, /^[A-Z0-9]/.test(first[0] ?? "") ? 3 : 2).join("") || code
+export function mapLabelText({ code, label }: Region): string {
+  return code ? `${code} · ${label}` : label
 }
 
-export function mapLabelText(region: Region, maxWidth = Infinity, measure?: LabelMeasure): string {
-  const short = mapPlaceCode(region)
-  const full = short === region.code ? short : `${region.code}·${short}`
-  return inkWidthWith(measure, full) <= maxWidth ? full : trimLabel(short, maxWidth, measure)
+/** 按词优先换行。超长的词也分行，保留完整地点及字母附标。 */
+export function wrapMapLabel(text: string, maxWidth: number, measure?: LabelMeasure): string[] {
+  if (inkWidthWith(measure, text) <= maxWidth) return [text]
+  const lines: string[] = []
+  let line = ""
+  for (const word of text.trim().split(/\s+/u)) {
+    const combined = line ? `${line} ${word}` : word
+    if (inkWidthWith(measure, combined) <= maxWidth) {
+      line = combined
+      continue
+    }
+    if (line) lines.push(line)
+    line = ""
+    for (const char of word.match(/\P{M}\p{M}*|\p{M}+/gu) ?? []) {
+      if (line && inkWidthWith(measure, line + char) > maxWidth) {
+        lines.push(line)
+        line = ""
+      }
+      line += char
+    }
+  }
+  return line ? [...lines, line] : lines
+}
+
+export function globeLabelStackHeight(labels: Iterable<readonly string[]>): number {
+  const heights = Array.from(labels, (lines) => lines.length).sort((a, b) => b - a)
+  const rows = heights.slice(0, Math.ceil(heights.length / 2) + 1).reduce((sum, height) => sum + height, 0)
+  return GLOBE_LABEL.verticalInset * 2 + Math.max(0, rows - 1) * GLOBE_LABEL.lineGap
 }
 
 export type PlacedLabel = {
@@ -903,9 +915,9 @@ export type PlacedLabel = {
   lx: number
   ly: number
   end: boolean
-  /** 最终显示的那一行（按落到的左右侧从下面两个里取）。 */
+  /** 完整文案及实际绘制的行。 */
   label: string
-  /** 两侧均使用地点缩写；有余量时带国家或地区代码。 */
+  lines: readonly string[]
   left: string
   right: string
   width: number
@@ -926,30 +938,29 @@ export type Placed = GlobeNode & {
 }
 
 /**
- * 标签排布：每个地点一行短码，完整地点与成员名称保留在信标数据中。
+ * 标签排布：每个地点使用国家代码与完整地点名。
  *
  * 步骤（除③外都是上游的原样）：
  *   ① 投影，投影不到的（在背面）直接不要；
  *   ② 左右分流：以圆心为界，中心附近 ±18 的按上一帧的选择留在原侧（否则在这个角度上会左右闪烁）；
  *   ③ 两侧数量差超过 2 就把**离中心最近**的那几个挪到对面（地理位置仍然主导）；
- *   ④ 每摞按 y 排序并等距铺开，整摞居中于它们的平均高度，并留在画布上下边界内。
+ *   ④ 每摞按 y 排序并按实际行数铺开，居中于它们的平均高度。
  *
  * `sides` 是跨帧记忆（信标键 → 左/右），由调用方持有（React 里放 ref）。
  *
- * `maxWidth` 是"一行标签最宽能有多宽"（用户单位，见组件的画布留白那段）：宽屏上它很大
- * （两侧的空白也算进去），窄屏上就只剩两摞标签到画布边缘的那点地方 —— 超出的字用 `…` 截掉，
- * 绝不留给 SVG 视口去裁。`measure` 是那个**真量字宽**的函数（见 `inkWidthWith`）。
+ * 组件可传入按列宽预排的行及固定两侧锚点，旋转与缩放时复用。
  */
-export function layoutLabels(cam: Pick<Camera, "view" | "at">, points: GlobeNode[], sides: Map<string, "L" | "R">, maxWidth = Infinity, cx: number = cam.view.cx, measure?: LabelMeasure): Placed[] {
+export function layoutLabels(cam: Pick<Camera, "view" | "at">, points: GlobeNode[], sides: Map<string, "L" | "R">, maxWidth = Infinity, cx: number = cam.view.cx, measure?: LabelMeasure, columns?: { offset: number; lines: ReadonlyMap<string, string[]> }): Placed[] {
   const visible: { point: GlobeNode; px: number; py: number; labels: PlacedLabel[] }[] = []
   for (const point of points) {
     const p = cam.at(point.ll[0], point.ll[1])
     if (!p) continue
-    const label = mapLabelText(point.region, maxWidth, measure)
+    const label = mapLabelText(point.region)
+    const lines = columns?.lines.get(point.key) ?? wrapMapLabel(label, maxWidth, measure)
     const labels = [{
       id: point.id, name: point.region.label, code: point.code, index: point.index,
-      key: point.key, px: p.x, py: p.y, lx: 0, ly: 0, end: false, label,
-      width: inkWidthWith(measure, label), left: label, right: label,
+      key: point.key, px: p.x, py: p.y, lx: 0, ly: 0, end: false, label, lines,
+      width: Math.max(...lines.map((line) => inkWidthWith(measure, line))), left: label, right: label,
     }]
     visible.push({ point, px: p.x, py: p.y, labels })
   }
@@ -980,23 +991,21 @@ export function layoutLabels(cam: Pick<Camera, "view" | "at">, points: GlobeNode
     list.sort((a, b) => a.py - b.py || a.index - b.index)
     const top = GLOBE_LABEL.verticalInset
     const bottom = cam.view.h - top
-    // zoomView 已按地点数预留行距，较小的自定义画布仍需限制在边界内。
-    const gap = Math.min(GLOBE_LABEL.lineGap, Math.max(0, bottom - top) / Math.max(1, list.length - 1))
+    const rows = list.reduce((sum, item) => sum + item.lines.length, 0)
+    const steps = rows - 1
+    const gap = Math.min(GLOBE_LABEL.lineGap, Math.max(0, bottom - top) / Math.max(1, steps))
     const mean = list.reduce((sum, item) => sum + item.py, 0) / list.length
-    let y0 = mean - ((list.length - 1) * gap) / 2
-    if (y0 < top) y0 = top
-    const last = y0 + (list.length - 1) * gap
-    if (last > bottom) y0 -= last - bottom
-    if (y0 < top) y0 = top
-    list.forEach((item, i) => {
+    let y = Math.max(top, Math.min(mean - steps * gap / 2, bottom - steps * gap))
+    for (const item of list) {
       item.lx = x
-      item.ly = y0 + i * gap
+      item.ly = y + (item.lines.length - 1) * gap / 2
+      y += item.lines.length * gap
       item.end = end
       item.label = end ? item.left : item.right
       sides.set(item.key, end ? "L" : "R")
-    })
+    }
   }
-  const offset = cam.view.r + GLOBE_LABEL.sideOffset
+  const offset = columns?.offset ?? cam.view.r + GLOBE_LABEL.sideOffset
   stack(left, cx - offset, true)
   stack(right, cx + offset, false)
   return visible.map(({ point, px, py, labels }) => {

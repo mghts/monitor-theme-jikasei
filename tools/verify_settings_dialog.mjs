@@ -1,4 +1,4 @@
-// node tools/verify_settings_dialog.mjs /path/to/hub/web-admin/dist [theme.json]
+// THEME_DIST=/path/to/theme/dist node tools/verify_settings_dialog.mjs /path/to/hub/web-admin/dist [theme.json]
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createServer } from 'node:http'
@@ -9,6 +9,8 @@ import { setTimeout as sleep } from 'node:timers/promises'
 
 const dist = resolve(process.argv[2] || '.')
 if (!existsSync(join(dist, 'index.html'))) throw new Error('请提供 Hub 后台已构建的 dist 路径')
+const publicDist = process.env.THEME_DIST ? resolve(process.env.THEME_DIST) : null
+if (publicDist && !existsSync(join(publicDist, 'index.html'))) throw new Error('THEME_DIST 缺少前台 index.html')
 const manifest = JSON.parse(readFileSync(process.argv[3] || new URL('../theme.json', import.meta.url), 'utf8'))
 const output = mkdtempSync(join(tmpdir(), 'monitor-settings-'))
 const groups = []
@@ -40,8 +42,10 @@ const server = createServer(async (req, res) => {
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
     return res.end(JSON.stringify(value))
   }
-  const file = resolve(dist, '.' + pathname.replace(/^\/admin/, ''))
-  const actual = file.startsWith(dist + sep) && existsSync(file) && statSync(file).isFile() ? file : join(dist, 'index.html')
+  const isAdmin = /^\/admin(?:\/|$)/.test(pathname)
+  const assetRoot = isAdmin ? dist : publicDist ?? dist
+  const file = resolve(assetRoot, '.' + (isAdmin ? pathname.replace(/^\/admin/, '') : pathname))
+  const actual = file.startsWith(assetRoot + sep) && existsSync(file) && statSync(file).isFile() ? file : join(assetRoot, 'index.html')
   res.writeHead(200, { 'Content-Type': MIME[extname(actual)] || 'application/octet-stream' })
   res.end(readFileSync(actual))
 })
@@ -211,7 +215,8 @@ try {
     console.log(`PASS ${width}px ${dark ? '暗色' : '亮色'}，分组、字号、控件边缘和弹窗边界`)
   }
 
-  saved = { mapFlowCenterId: '42', removedField: 'retained' }
+  const css = ':root {\n  --monitor-custom-css-check: saved;\n}\n/* </style><script id="css-escape-probe"></script> */'
+  saved = { mapFlowCenterId: '42', customCss: 'body { color: red; }', removedField: 'retained' }
   await navigate()
   const input = '[data-theme-field="mapFlowCenterId"] input'
   assert.equal(await evaluate((selector) => document.querySelector(selector).value, input), '42')
@@ -239,17 +244,44 @@ try {
   await goTo('汇率')
   await goTo('地图')
   assert.equal(await evaluate((selector) => document.querySelector(selector).value, input), '108')
+  await goTo('外观')
+  const cssInput = '[data-theme-field="customCss"] textarea'
+  await waitFor(cssInput)
+  assert.equal(await evaluate((selector) => document.querySelector(selector).value, cssInput), 'body { color: red; }')
+  await evaluate((selector, value) => {
+    const field = document.querySelector(selector)
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, value)
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  }, cssInput, css)
   await click('[data-theme-settings] button[type="submit"]')
   for (let retry = 0; retry < 30; retry++) {
     if (writes.length && await evaluate(() => !document.querySelector('[data-theme-settings]'))) break
     await sleep(100)
   }
-  assert.deepEqual(writes[0], { mapFlowCenterId: '108', globeOn: false, mapFlowMode: 'auto', removedField: 'retained' })
-  await open()
+  assert.deepEqual(writes[0], { mapFlowCenterId: '108', globeOn: false, mapFlowMode: 'auto', customCss: css, removedField: 'retained' })
+  if (publicDist) {
+    await send('Page.navigate', { url: base + '/' })
+    await waitFor('style[data-theme-custom-css]')
+    const applied = await evaluate(() => ({
+      value: getComputedStyle(document.documentElement).getPropertyValue('--monitor-custom-css-check').trim(),
+      text: document.querySelector('style[data-theme-custom-css]').textContent,
+      createsMarkup: !!document.querySelector('#css-escape-probe'),
+    }))
+    assert.deepEqual(applied, { value: 'saved', text: css, createsMarkup: false })
+    console.log('PASS 前台读取已保存的 CSS，并按样式文本应用')
+    await navigate()
+  } else {
+    await open()
+  }
   await evaluate(() => [...document.querySelectorAll('[data-slot="dialog-footer"] button')].find((button) => button.textContent.trim() === '恢复默认').click())
   await click('[data-theme-settings] button[type="submit"]')
   for (let retry = 0; retry < 30 && writes.length < 2; retry++) await sleep(100)
   assert.deepEqual(writes[1], {})
+  if (publicDist) {
+    await send('Page.navigate', { url: base + '/' })
+    await waitFor('main')
+    assert.equal(await evaluate(() => document.querySelectorAll('style[data-theme-custom-css]').length), 0)
+  }
   console.log('PASS 键盘打开和退出下拉菜单，跨分组保留编辑，保存和恢复默认')
 } finally {
   writeFileSync(join(output, 'report.json'), JSON.stringify({ viewports: report, writes }, null, 2))

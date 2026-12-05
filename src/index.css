@@ -469,8 +469,8 @@
    换成本站的设计 token。规则**故意不放进 `@layer`**：SVG 内部那些类（.globe-land 等）
    上游是直接写的，不套层才能稳稳盖住 Tailwind 的工具类。
 
-   地图与分组地区列表等宽；地图基准高度 260px，地区列表独立分页、滚动，不撑高地图。
-   窄到 900px 以下改成上下两段。画布为密集标签预留高度，缩放时高度固定。 */
+   地图与分组地区列表等宽；地图基准高度 260px，地区列表使用独立分页。
+   窄到 900px 以下改成上下两段。画布尺寸随容器适配，缩放时高度固定。 */
 .globe-panel {
   display: grid;
   grid-template-columns: 1fr;
@@ -578,7 +578,6 @@
 .globe-border { fill: none; stroke: var(--globe-border); stroke-width: 0.55; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; pointer-events: none; }
 .globe-disk { fill: url(#globe-shade); stroke: var(--globe-outline); stroke-width: 0.85; }
 .globe-wire { fill: none; stroke: var(--globe-grid); }
-.globe-stem { fill: none; stroke: var(--muted-foreground); stroke-width: 0.75; stroke-opacity: 0.65; }
 
 .globe-flow-track, .globe-flow-pulse, .globe-flow-center {
   fill: none;
@@ -669,13 +668,6 @@
 .globe-node-options button:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .globe-selected-ring { fill: none; stroke: var(--foreground); stroke-width: 1.2; stroke-dasharray: 2 2; }
 .globe-selected-core { fill: var(--foreground); stroke: var(--card); stroke-width: 1.4; }
-/* 用卡片底色在文字背后描边，让标签在地图与引线上保持清晰。 */
-.globe-label {
-  fill: var(--muted-foreground);
-  stroke: var(--card);
-  paint-order: stroke;
-  stroke-linejoin: round;
-}
 
 .globe-side {
   display: flex;

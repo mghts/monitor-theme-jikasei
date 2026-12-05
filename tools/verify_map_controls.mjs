@@ -1486,15 +1486,34 @@ async function appearanceChecks() {
           await sleep(250) // 等待缩放触发的 ResizeObserver 和标签留白重新计算。
           const tag = `简化地图/${selectedMode}/${width}/${dark ? '暗' : '亮'}/${percent}%`
           const snapshot = await state(tag)
-          layoutChecks(tag, snapshot)
+          layoutChecks(tag, snapshot, percent > 100)
           check(`${tag}：卡片、画布、地区侧栏及工具栏位置和尺寸固定`, layout(snapshot) === before)
           check(`${tag}：移除流向说明、独立暂停、扫掠和底注`, await evaluate(() => !document.querySelector('.globe-flow-legend,[data-map-control="flow"],.globe-sweep,.globe-base,.globe-caption')))
           if (selectedMode === '3d') {
-            check(`${tag}：放大的球体遵循缩放倍率`, Math.abs(snapshot.cameraView.r - normal.cameraView.r * percent / 100) < 0.01)
+            const radius = Math.min(normal.cameraView.r * percent / 100, snapshot.cameraView.cx - MAP_INSET)
+            check(`${tag}：球体按倍率放大到画布宽度为止`, Math.abs(snapshot.cameraView.r - radius) < 0.01)
             const diameter = Math.min(normal.globePlotWidth, normal.host.h) - 2 * MAP_INSET
             check(`${tag}：默认球体填满两列文字间的可用空间`, Math.abs(normal.projection.w - diameter) < 0.1 && Math.abs(normal.projection.h - diameter) < 0.1)
+            const visibleSides = await evaluate(() => {
+              const ocean = document.querySelector('.globe-ocean')
+              const { x, y, width, height } = ocean.getBBox()
+              const matrix = ocean.getScreenCTM()
+              // 命中检测遵守实际裁切，单独测量圆的 BBox 会漏掉两侧被裁掉的回归。
+              ocean.style.pointerEvents = 'fill'
+              try {
+                return [x + 1, x + width - 1].map((edge) => {
+                  const point = new DOMPoint(edge, y + height / 2).matrixTransform(matrix)
+                  return document.elementsFromPoint(point.x, point.y).includes(ocean)
+                })
+              } finally {
+                ocean.style.removeProperty('pointer-events')
+              }
+            })
+            check(`${tag}：球体左右边缘实际可见`, visibleSides.every(Boolean), JSON.stringify(visibleSides))
           }
-          if (percent === 100) await screenshot(`appearance-${selectedMode}-${width}-${dark ? 'dark' : 'light'}`)
+          if (percent === 100 || (selectedMode === '3d' && percent === 150)) {
+            await screenshot(`appearance-${selectedMode}-${width}-${dark ? 'dark' : 'light'}${percent === 150 ? '-zoomed' : ''}`)
+          }
         }
       }
     }
@@ -2058,11 +2077,11 @@ async function colorChecks() {
   servingDist = DIST
 }
 
-function layoutChecks(tag, snapshot) {
+function layoutChecks(tag, snapshot, allowClippedLabels = false) {
   check(`${tag}：实际绘出陆地与定位点`, snapshot.paths?.some((p) => p.kind === 'globe-land' && p.d.length > 100) && snapshot.pins.length > 0)
   check(`${tag}：路径与命中坐标有限`, snapshot.paths.every((p) => !/NaN|Infinity/.test(p.d)) && snapshot.pins.every((p) => Number.isFinite(Number(p.x)) && Number.isFinite(Number(p.y))))
   check(`${tag}：控件与页面不横向溢出`, !snapshot.overflow && snapshot.controls.filter((r) => r.visible).every((r) => r.x >= -1 && r.right <= snapshot.svg.x + snapshot.svg.w + 40 && r.h >= 20))
-  check(`${tag}：标签未被画布裁切且未压底注`, snapshot.clipped.length === 0 && snapshot.captionOverlap.length === 0, [...snapshot.clipped, ...snapshot.captionOverlap].slice(0, 4).join(' | '))
+  if (!allowClippedLabels) check(`${tag}：标签未被画布裁切且未压底注`, snapshot.clipped.length === 0 && snapshot.captionOverlap.length === 0, [...snapshot.clipped, ...snapshot.captionOverlap].slice(0, 4).join(' | '))
   check(`${tag}：标签互不重叠`, snapshot.overlaps.length === 0, JSON.stringify(snapshot.overlaps.slice(0, 3)))
   renderingChecks(tag, snapshot)
   dockChecks(tag, snapshot)

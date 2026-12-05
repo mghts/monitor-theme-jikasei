@@ -139,7 +139,6 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
   const flatLat = Math.max(-flatLatLimit, Math.min(flatLatLimit, flatView.lat))
   const zoomId = useId()
   const mapClipId = useId()
-  const globeClipId = useId()
   const flowClipId = useId()
   const flowMaskId = useId()
   const beaconGlowId = useId()
@@ -162,7 +161,7 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
     const labelLines = new Map(labels.map(([key, text]) => [key, wrapMapLabel(text, labelWidth, measureLabel)]))
     return { labelWidth, labelLines, labelHeight: globeLabelStackHeight(labelLines.values()) }
   }, [points, width, measureLabel])
-  const plotInset = labelWidth ? labelWidth + GLOBE_LABEL.sideOffset + MAP_INSET : 0
+  const labelInset = labelWidth ? labelWidth + GLOBE_LABEL.sideOffset + MAP_INSET : 0
   // 流向可用略高于 2:1 的画布，避免为抬高的弧线撑出大段空白。
   const flowHeight = globeFlows.length ? Math.min(width * 9 / 16 + 2 * MAP_INSET, 330) : 0
   const sharedHeight = Math.ceil(Math.max(width / 2 + MAP_INSET, narrow ? 0 : 260, flowHeight, labelHeight))
@@ -171,10 +170,13 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
     const { w, h, bounds } = viewport
     const cx = w / 2, cy = h / 2
     // 将 100% 倍率的球体和最外侧空间弧放进可用区域，缩放只改变投影。
-    const globeRadius = (Math.min(cx - plotInset, cy) - MAP_INSET) / flowExtent
-    const r = mode === "2d" ? bounds.w / 2 : globeRadius * zoom / 100
+    const globeRadius = (Math.min(cx - labelInset, cy) - MAP_INSET) / flowExtent
+    // 放大时可以占用文字的空间，球体两侧仍要留在画布内。
+    const r = mode === "2d" ? bounds.w / 2 : Math.min(globeRadius * zoom / 100, cx - MAP_INSET)
     return { w, h, cx, cy, r }
-  }, [mode, viewport, plotInset, flowExtent, zoom])
+  }, [mode, viewport, labelInset, flowExtent, zoom])
+  // 给球体与外侧弧线腾出宽度。文字随绘图区外移，超出画布的部分由 SVG 裁切。
+  const flowInset = Math.min(labelInset, Math.max(0, frame.cx - frame.r * flowExtent - MAP_INSET))
   const mapBounds = viewport.bounds
   const reduced = useReducedMotion()
   const pageVisible = useSyncExternalStore(subscribeVisibility, () => !document.hidden)
@@ -411,15 +413,14 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
     view: frame,
     at(lon: number, lat: number) {
       const p = cam.at(lon, lat)
-      return p && p.x >= plotInset && p.x <= frame.w - plotInset && p.y >= 0 && p.y <= frame.h ? p : null
+      return p && p.y >= 0 && p.y <= frame.h ? p : null
     },
   }
   // eslint-disable-next-line react/refs -- 圆心附近沿用上次的左右分配，避免旋转抖动。
   const globePlaced = mode === "3d" ? layoutLabels(visibleGlobe, points, labelSides.current,
-    labelWidth, frame.cx, measureLabel, { offset: frame.cx - plotInset + GLOBE_LABEL.sideOffset, lines: labelLines }) : []
+    labelWidth, frame.cx, measureLabel, { offset: frame.cx - flowInset + GLOBE_LABEL.sideOffset, lines: labelLines }) : []
   const placed = mode === "3d" ? globePlaced : flatPoints.filter((point) => point.visible)
   const labels = globePlaced.flatMap((point) => point.labels)
-  const globeClip = mode === "3d" ? `url(#${globeClipId})` : undefined
   const globeCenter = mode === "3d" && flowPoint ? globeFlowPoint(cam, flowPoint.ll) : null
   const flatFlowCenter = flowPoint && flatPoints.find((point) => point.key === flowPoint.key)
   const flowCenter = globeCenter
@@ -463,11 +464,10 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
               <clipPath id={mapClipId}>
                 <rect data-map-bounds x={mapBounds.x} y={mapBounds.y} width={mapBounds.w} height={mapBounds.h} />
               </clipPath>
-              {mode === "3d" && <clipPath id={globeClipId}>
-                <rect data-globe-plot x={plotInset} y={0} width={frame.w - 2 * plotInset} height={frame.h} />
-              </clipPath>}
-              {flowBounds && <clipPath id={flowClipId}>
-                <rect x={flowBounds.x} y={flowBounds.y} width={flowBounds.w} height={flowBounds.h} />
+              {(mode === "3d" || flowBounds) && <clipPath id={flowClipId}>
+                {flowBounds
+                  ? <rect x={flowBounds.x} y={flowBounds.y} width={flowBounds.w} height={flowBounds.h} />
+                  : <rect data-globe-plot x={flowInset} y={0} width={frame.w - 2 * flowInset} height={frame.h} />}
               </clipPath>}
               {(["online", "offline"] as const).map((state) => (
                 <radialGradient key={state} id={`${beaconGlowId}-${state}`}>
@@ -478,7 +478,7 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
                 </radialGradient>
               ))}
             </defs>
-            <g aria-hidden="true" clipPath={globeClip}>
+            <g aria-hidden="true">
             {mode === "3d" && <>
               <circle className="globe-ocean" cx={frame.cx} cy={frame.cy} r={frame.r} />
             </>}
@@ -499,7 +499,7 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
             {labels.map((label) => <path key={label.key} aria-hidden="true" className="globe-stem" data-label-node={label.id} data-pin-key={label.key}
               d={`M ${label.px} ${label.py} L ${label.lx + (label.end ? 4 : -4)} ${label.ly}`} />)}
             {flowPaths.length > 0 && (
-              <g aria-hidden="true" clipPath={globeClip ?? (flowBounds ? `url(#${flowClipId})` : undefined)}>
+              <g aria-hidden="true" clipPath={`url(#${flowClipId})`}>
                 {flowPaths.map((path, index) => (
                   <g key={path.key} className="globe-flow-route" data-map-flow-route={path.key} data-active={path.active}>
                     {path.front !== undefined && <defs>
@@ -517,7 +517,7 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
                 ))}
               </g>
             )}
-            <g clipPath={globeClip ?? `url(#${mapClipId})`}>
+            <g clipPath={mode === "2d" ? `url(#${mapClipId})` : undefined}>
               {flowCenter && (
                 <circle className="globe-flow-center" data-map-flow-center={flowNode?.id} data-back={flowCenterBack} cx={flowCenter.px} cy={flowCenter.py} r={8.7 * markerScale} aria-hidden="true" />
               )}

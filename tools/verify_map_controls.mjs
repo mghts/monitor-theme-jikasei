@@ -336,7 +336,8 @@ function inspect() {
     touchAction: getComputedStyle(panel.querySelector('.globe-atlas')).touchAction,
     paths, caption: caption?.textContent, pins,
     memberLabels: [...svg.querySelectorAll('text.globe-label')].map((el) => ({
-      id: Number(el.dataset.labelNode), key: el.dataset.pinKey, text: [...el.querySelectorAll('tspan')].map((line) => line.textContent).join(' '), ...rect(el),
+      id: Number(el.dataset.labelNode), key: el.dataset.pinKey, end: el.getAttribute('text-anchor') === 'end',
+      text: [...el.querySelectorAll('tspan')].map((line) => line.textContent).join(' '), ...rect(el),
     })),
     memberStems: [...svg.querySelectorAll('path.globe-stem')].map((el) => {
       const d = el.getAttribute('d') || '', origin = d.match(/^M\s*(-?[\d.]+)[,\s]+(-?[\d.]+)/)
@@ -609,7 +610,10 @@ function renderingChecks(tag, snapshot) {
   check(`${tag}：画布与模式对应的地点标签和引线一致`, snapshot.countLabels === 0 && (snapshot.mode === '2d'
     ? snapshot.nameLabels === 0 && snapshot.stems === 0
     : snapshot.nameLabels === snapshot.pins.length && snapshot.stems === snapshot.pins.length
-      && snapshot.pins.every((pin) => snapshot.memberLabels.some((label) => label.key === pin.key && /^[A-Z]{2} · \S/.test(label.text))
+      && snapshot.pins.every((pin) => snapshot.memberLabels.some((label) => {
+        const code = pin.region.slice(0, 2), text = label.text.replace(/\s/gu, '')
+        return label.key === pin.key && (label.end ? text.endsWith(`·${code}`) : text.startsWith(`${code}·`))
+      })
         && snapshot.memberStems.some((stem) => stem.key === pin.key && Math.abs(stem.x - pin.x) <= 0.15 && Math.abs(stem.y - pin.y) <= 0.15))))
   check(`${tag}：节点圈、命中区域与名称状态说明保留`, snapshot.pins.length > 0 && snapshot.pins.every((p) => p.hit && p.ring && p.title && p.count > 0), `pins=${snapshot.pins.length}`)
   markerChecks(tag, snapshot)
@@ -1444,7 +1448,7 @@ async function flowChecks() {
       check(`${tag}：筛选定位到实际节点，保留完整名称`, JSON.stringify(location.cards) === JSON.stringify(['Andalusia-01, ES (JCloud)']) && location.pins.some((pin) => pin.id === 31) && !location.overflow)
       if (selectedMode === '3d') {
         check(`${tag}：多行标签保留国家代码和行政区全名`, location.memberLabels.some((label) =>
-          label.id === 31 && label.text.replace(/\s/gu, '') === 'ES·Andalusia'))
+          label.id === 31 && label.text.replace(/\s/gu, '') === (label.end ? 'Andalusia·ES' : 'ES·Andalusia')))
       }
       check(`${tag}：地区筛选不缩减地图线路且没有箭头`, flow.routes.length === 2 && flow.routes.every((route) => !route.arrow))
       if (selectedMode === '3d' && width === 1440) {

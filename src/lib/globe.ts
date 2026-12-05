@@ -870,8 +870,9 @@ export function regionView(nodes: Node[], current: string | null, group: string 
 
 /* ------------------------------------------------------------------ 标签排布 */
 
-export function mapLabelText({ code, label }: Region): string {
-  return code ? `${code} · ${label}` : label
+export function mapLabelText({ code, label }: Region, side: "L" | "R" = "R"): string {
+  if (!code) return label
+  return side === "L" ? `${label} · ${code}` : `${code} · ${label}`
 }
 
 /** 按词优先换行。超长的词也分行，保留完整地点及字母附标。 */
@@ -950,17 +951,16 @@ export type Placed = GlobeNode & {
  *
  * 组件可传入按列宽预排的行及固定两侧锚点，旋转与缩放时复用。
  */
-export function layoutLabels(cam: Pick<Camera, "view" | "at">, points: GlobeNode[], sides: Map<string, "L" | "R">, maxWidth = Infinity, cx: number = cam.view.cx, measure?: LabelMeasure, columns?: { offset: number; lines: ReadonlyMap<string, string[]> }): Placed[] {
+export function layoutLabels(cam: Pick<Camera, "view" | "at">, points: GlobeNode[], sides: Map<string, "L" | "R">, maxWidth = Infinity, cx: number = cam.view.cx, measure?: LabelMeasure, columns?: { offset: number; lines: ReadonlyMap<string, { left: string[]; right: string[] }> }): Placed[] {
   const visible: { point: GlobeNode; px: number; py: number; labels: PlacedLabel[] }[] = []
   for (const point of points) {
     const p = cam.at(point.ll[0], point.ll[1])
     if (!p) continue
-    const label = mapLabelText(point.region)
-    const lines = columns?.lines.get(point.key) ?? wrapMapLabel(label, maxWidth, measure)
-    const labels = [{
+    const right = mapLabelText(point.region, "R")
+    const labels: PlacedLabel[] = [{
       id: point.id, name: point.region.label, code: point.code, index: point.index,
-      key: point.key, px: p.x, py: p.y, lx: 0, ly: 0, end: false, label, lines,
-      width: Math.max(...lines.map((line) => inkWidthWith(measure, line))), left: label, right: label,
+      key: point.key, px: p.x, py: p.y, lx: 0, ly: 0, end: false, label: right, lines: [],
+      width: 0, left: mapLabelText(point.region, "L"), right,
     }]
     visible.push({ point, px: p.x, py: p.y, labels })
   }
@@ -989,6 +989,13 @@ export function layoutLabels(cam: Pick<Camera, "view" | "at">, points: GlobeNode
   const stack = (list: PlacedLabel[], x: number, end: boolean) => {
     if (!list.length) return
     list.sort((a, b) => a.py - b.py || a.index - b.index)
+    const side = end ? "left" : "right"
+    for (const item of list) {
+      item.end = end
+      item.label = item[side]
+      item.lines = columns?.lines.get(item.key)?.[side] ?? wrapMapLabel(item.label, maxWidth, measure)
+      item.width = Math.max(...item.lines.map((line) => inkWidthWith(measure, line)))
+    }
     const top = GLOBE_LABEL.verticalInset
     const bottom = cam.view.h - top
     const rows = list.reduce((sum, item) => sum + item.lines.length, 0)
@@ -1000,8 +1007,6 @@ export function layoutLabels(cam: Pick<Camera, "view" | "at">, points: GlobeNode
       item.lx = x
       item.ly = y + (item.lines.length - 1) * gap / 2
       y += item.lines.length * gap
-      item.end = end
-      item.label = end ? item.left : item.right
       sides.set(item.key, end ? "L" : "R")
     }
   }

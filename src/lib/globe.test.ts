@@ -481,8 +481,9 @@ const laidLabels = laid.flatMap((point) => point.labels)
 eq(laid.length, 5, "5 枚信标各返回一条 Placed，不重复信标命中区域")
 eq(laidLabels.length, 5, "5 个地点各有一条标签与引线")
 eq(laid.map((p) => [p.id, p.nodeIds]), placed.map((p) => [p.id, p.nodeIds]), "球面标签布局保留信标代表 ID 与完整成员")
-eq(laidLabels.map((label) => label.label).sort(), placed.map((point) => mapLabelText(point.region)).sort(), "引线与完整地点名来自同一地点")
+eq(laid.map((point) => point.label), placed.map((point) => mapLabelText(point.region, sides.get(point.key))), "引线与完整地点名来自同一地点，国家码靠近球体")
 eq(mapLabelText(regionOf(node(6, "Frankfurt", "DE"))!), "DE · Frankfurt am Main", "显示国家码和城市全名")
+eq(mapLabelText(regionOf(node(6, "Frankfurt", "DE"))!, "L"), "Frankfurt am Main · DE", "左侧标签在地球一端显示国家码")
 eq(mapLabelText(regionOf(node(8, "Unknown", "JP"))!), "JP · Japan", "只有国家级信息时显示国家全名")
 const narrowName = "ES · Málaga del Norte"
 const wrapped = wrapMapLabel(narrowName, 48)
@@ -522,7 +523,7 @@ for (const size of [52, 120, 200]) {
     const beacons = layoutLabels(camera(139.7, 35.7, frame), crowd, new Map())
     const labels = beacons.flatMap((point) => point.labels)
     eq(beacons.length, 1, `${percent}% / ${size} 成员布局不重复信标`)
-    eq(labels.map((label) => label.label), ["JP · Tokyo"], `${percent}% / ${size} 成员共用一组完整地点名`)
+    eq(labels.map((label) => label.label), [labels[0].end ? "Tokyo · JP" : "JP · Tokyo"], `${percent}% / ${size} 成员共用一组完整地点名`)
     eq(beacons[0].nodeIds, crowd[0].nodeIds, `${percent}% / ${size} 完整成员保留在信标中`)
     ok(labels.every((p) => p.ly >= 12 && p.ly <= frame.h - 12), `${percent}% / ${size} 地点标签留在画布内`)
     const counts = [labels.filter((label) => label.end).length, labels.filter((label) => !label.end).length]
@@ -571,6 +572,7 @@ ok(inkWidth("abcd") > 4 * 12 * 0.6 + 3, "无 Canvas 时，按放大后的等宽�
 // 同一份节点、给定很小的余量：完整地点换行，节点实际位置保持不变。
 const tightlaid = layoutLabels(cam, placed, new Map(), 100)
 ok(tightlaid.flatMap((p) => p.labels).every((p) => p.lines.every((line) => inkWidth(line) <= 100)), "窄余量下每行宽度都在余量之内")
+ok(tightlaid.every(({ labels: [label] }) => label.end ? label.lines.at(-1)?.endsWith(label.code) : label.lines[0].startsWith(label.code)), "换行后国家码仍在靠近球体的一端")
 eq(tightlaid.map((p) => [p.px, p.py]), laidRef.map((p) => [p.px, p.py]), "换行不影响节点的地图位置")
 
 // 单侧空掉也不能崩：只有一台机器时它独自成摞。

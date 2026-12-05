@@ -155,11 +155,16 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
     return (text: string) => context.measureText(text).width
   }, [])
   const { labelWidth, labelLines, labelHeight } = useMemo(() => {
-    const labels = points.map((point) => [point.key, mapLabelText(point.region)] as const)
-    const longest = labels.reduce((max, [, text]) => Math.max(max, inkWidthWith(measureLabel, text)), 0)
+    const labels = points.map(({ key, region }) => ({ key, left: mapLabelText(region, "L"), right: mapLabelText(region, "R") }))
+    const longest = labels.reduce((max, { left, right }) => Math.max(max, inkWidthWith(measureLabel, left), inkWidthWith(measureLabel, right)), 0)
     const labelWidth = Math.min(longest, Math.max(1, width / 4 - GLOBE_LABEL.sideOffset - MAP_INSET))
-    const labelLines = new Map(labels.map(([key, text]) => [key, wrapMapLabel(text, labelWidth, measureLabel)]))
-    return { labelWidth, labelLines, labelHeight: globeLabelStackHeight(labelLines.values()) }
+    const labelLines = new Map(labels.map(({ key, left, right }) => [key, {
+      left: wrapMapLabel(left, labelWidth, measureLabel),
+      right: wrapMapLabel(right, labelWidth, measureLabel),
+    }]))
+    // 给两种排列中行数较多的一种留出高度，旋转换边时画布不跳动。
+    const longestStacks = Array.from(labelLines.values(), ({ left, right }) => left.length >= right.length ? left : right)
+    return { labelWidth, labelLines, labelHeight: globeLabelStackHeight(longestStacks) }
   }, [points, width, measureLabel])
   const labelInset = labelWidth ? labelWidth + GLOBE_LABEL.sideOffset + MAP_INSET : 0
   // 流向可用略高于 2:1 的画布，避免为抬高的弧线撑出大段空白。

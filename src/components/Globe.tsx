@@ -169,17 +169,21 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
   const labelInset = labelWidth ? labelWidth + GLOBE_LABEL.sideOffset + MAP_INSET : 0
   // 流向可用略高于 2:1 的画布，避免为抬高的弧线撑出大段空白。
   const flowHeight = globeFlows.length ? Math.min(width * 9 / 16 + 2 * MAP_INSET, 330) : 0
-  const sharedHeight = Math.ceil(Math.max(width / 2 + MAP_INSET, narrow ? 0 : 260, flowHeight, labelHeight))
+  // 窄屏共用紧凑画布，防止多行标签为两种地图撑出大段留白。
+  const labelSpace = narrow ? Math.min(labelHeight, width * 5 / 8 + 2 * MAP_INSET) : labelHeight
+  const sharedHeight = Math.ceil(Math.max(width / 2 + MAP_INSET, narrow ? 0 : 260, flowHeight, labelSpace))
   const viewport = useMemo(() => mapViewport(width, box?.h ?? sharedHeight), [width, box?.h, sharedHeight])
   const frame = useMemo(() => {
     const { w, h, bounds } = viewport
     const cx = w / 2, cy = h / 2
     // 将 100% 倍率的球体和最外侧空间弧放进可用区域，缩放只改变投影。
-    const globeRadius = (Math.min(cx - labelInset, cy) - MAP_INSET) / flowExtent
-    // 放大时可以占用文字的空间，球体两侧仍要留在画布内。
-    const r = mode === "2d" ? bounds.w / 2 : Math.min(globeRadius * zoom / 100, cx - MAP_INSET)
+    // 手机默认视角留一点向上缩放的空间，放大后球体仍完整显示。
+    const verticalRadius = (cy - MAP_INSET) / (narrow ? 1.1 : 1)
+    const globeRadius = Math.min(cx - labelInset - MAP_INSET, verticalRadius) / flowExtent
+    const limit = (narrow ? Math.min(cx, cy) : cx) - MAP_INSET
+    const r = mode === "2d" ? bounds.w / 2 : Math.min(globeRadius * zoom / 100, limit)
     return { w, h, cx, cy, r }
-  }, [mode, viewport, labelInset, flowExtent, zoom])
+  }, [mode, viewport, labelInset, flowExtent, narrow, zoom])
   // 给球体与外侧弧线腾出宽度。文字随绘图区外移，超出画布的部分由 SVG 裁切。
   const flowInset = Math.min(labelInset, Math.max(0, frame.cx - frame.r * flowExtent - MAP_INSET))
   const mapBounds = viewport.bounds
@@ -423,7 +427,7 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
   }
   // eslint-disable-next-line react/refs -- 圆心附近沿用上次的左右分配，避免旋转抖动。
   const globePlaced = mode === "3d" ? layoutLabels(visibleGlobe, points, labelSides.current,
-    labelWidth, frame.cx, measureLabel, { offset: frame.cx - flowInset + GLOBE_LABEL.sideOffset, lines: labelLines }) : []
+    labelWidth, frame.cx, measureLabel, { offset: frame.cx - flowInset + GLOBE_LABEL.sideOffset, lines: labelLines, fitHeight: narrow }) : []
   const placed = mode === "3d" ? globePlaced : flatPoints.filter((point) => point.visible)
   const labels = globePlaced.flatMap((point) => point.labels)
   const globeCenter = mode === "3d" && flowPoint ? globeFlowPoint(cam, flowPoint.ll) : null

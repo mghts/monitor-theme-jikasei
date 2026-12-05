@@ -609,12 +609,13 @@ function renderingChecks(tag, snapshot) {
   check(`${tag}：没有节点间装饰性路径`, snapshot.links === 0, `globe-link=${snapshot.links}`)
   check(`${tag}：画布与模式对应的地点标签和引线一致`, snapshot.countLabels === 0 && (snapshot.mode === '2d'
     ? snapshot.nameLabels === 0 && snapshot.stems === 0
-    : snapshot.nameLabels === snapshot.pins.length && snapshot.stems === snapshot.pins.length
-      && snapshot.pins.every((pin) => snapshot.memberLabels.some((label) => {
+    : snapshot.nameLabels === snapshot.stems && snapshot.nameLabels > 0
+      && (snapshot.viewportWidth <= 720 ? snapshot.nameLabels <= snapshot.pins.length : snapshot.nameLabels === snapshot.pins.length)
+      && snapshot.memberLabels.every((label) => snapshot.pins.some((pin) => {
         const code = pin.region.slice(0, 2), text = label.text.replace(/\s/gu, '')
         return label.key === pin.key && (label.end ? text.endsWith(`·${code}`) : text.startsWith(`${code}·`))
-      })
-        && snapshot.memberStems.some((stem) => stem.key === pin.key && Math.abs(stem.x - pin.x) <= 0.15 && Math.abs(stem.y - pin.y) <= 0.15))))
+          && snapshot.memberStems.some((stem) => stem.key === pin.key && Math.abs(stem.x - pin.x) <= 0.15 && Math.abs(stem.y - pin.y) <= 0.15)
+      }))))
   check(`${tag}：节点圈、命中区域与名称状态说明保留`, snapshot.pins.length > 0 && snapshot.pins.every((p) => p.hit && p.ring && p.title && p.count > 0), `pins=${snapshot.pins.length}`)
   markerChecks(tag, snapshot)
   if (snapshot.mode === '2d') {
@@ -1494,26 +1495,30 @@ async function appearanceChecks() {
           check(`${tag}：卡片、画布、地区侧栏及工具栏位置和尺寸固定`, layout(snapshot) === before)
           check(`${tag}：移除流向说明、独立暂停、扫掠和底注`, await evaluate(() => !document.querySelector('.globe-flow-legend,[data-map-control="flow"],.globe-sweep,.globe-base,.globe-caption')))
           if (selectedMode === '3d') {
-            const radius = Math.min(normal.cameraView.r * percent / 100, snapshot.cameraView.cx - MAP_INSET)
-            check(`${tag}：球体按倍率放大到画布宽度为止`, Math.abs(snapshot.cameraView.r - radius) < 0.01)
-            const diameter = Math.min(normal.globePlotWidth, normal.host.h) - 2 * MAP_INSET
+            const narrow = width <= 720
+            const limit = (narrow ? Math.min(snapshot.cameraView.cx, snapshot.cameraView.cy) : snapshot.cameraView.cx) - MAP_INSET
+            const radius = Math.min(normal.cameraView.r * percent / 100, limit)
+            check(`${tag}：球体随倍率放大并遵守画布边界`, Math.abs(snapshot.cameraView.r - radius) < 0.01)
+            const diameter = Math.min(normal.globePlotWidth - 2 * MAP_INSET, (normal.host.h - 2 * MAP_INSET) / (narrow ? 1.1 : 1))
             check(`${tag}：默认球体填满两列文字间的可用空间`, Math.abs(normal.projection.w - diameter) < 0.1 && Math.abs(normal.projection.h - diameter) < 0.1)
-            const visibleSides = await evaluate(() => {
+            const visibleEdges = await evaluate((narrow) => {
               const ocean = document.querySelector('.globe-ocean')
               const { x, y, width, height } = ocean.getBBox()
               const matrix = ocean.getScreenCTM()
               // 命中检测遵守实际裁切，单独测量圆的 BBox 会漏掉两侧被裁掉的回归。
               ocean.style.pointerEvents = 'fill'
               try {
-                return [x + 1, x + width - 1].map((edge) => {
-                  const point = new DOMPoint(edge, y + height / 2).matrixTransform(matrix)
+                const sides = [[x + 1, y + height / 2], [x + width - 1, y + height / 2]]
+                if (narrow) sides.push([x + width / 2, y + 1], [x + width / 2, y + height - 1])
+                return sides.map(([edgeX, edgeY]) => {
+                  const point = new DOMPoint(edgeX, edgeY).matrixTransform(matrix)
                   return document.elementsFromPoint(point.x, point.y).includes(ocean)
                 })
               } finally {
                 ocean.style.removeProperty('pointer-events')
               }
-            })
-            check(`${tag}：球体左右边缘实际可见`, visibleSides.every(Boolean), JSON.stringify(visibleSides))
+            }, narrow)
+            check(`${tag}：${narrow ? '球体完整可见' : '球体左右边缘实际可见'}`, visibleEdges.every(Boolean), JSON.stringify(visibleEdges))
           }
           if (percent === 100 || (selectedMode === '3d' && percent === 150)) {
             await screenshot(`appearance-${selectedMode}-${width}-${dark ? 'dark' : 'light'}${percent === 150 ? '-zoomed' : ''}`)
@@ -1522,6 +1527,45 @@ async function appearanceChecks() {
       }
     }
   }
+}
+
+async function denseMobileMapChecks() {
+  const previousNodes = nodes
+  const previousSettings = locationSettings
+  const places = Array.from({ length: 36 }, (_, i) => ({
+    id: 3200 + i, name: `Station ${i + 1} Research Campus`, lon: 28 + i % 9 * 12, lat: 8 + Math.floor(i / 9) * 13,
+  }))
+  nodes = places.map(({ id, name }, i) => makeNode(id, name, 'CN', '多地区', i > 0))
+  locationSettings = { mapNodeLocations: places.map(({ id, name, lon, lat }) => `${id}|CN|${name}|${lon}|${lat}`).join('\n') }
+  for (const width of [320, 360, 430]) {
+    await viewport(width, 900)
+    await media(false)
+    await preferences('3d', '0')
+    const tag = `密集手机地图/${width}`
+    const globe = await state(`${tag}/3D`)
+    layoutChecks(`${tag}/3D`, globe)
+    check(`${tag}：长标签未把 3D 画布撑高，仍保留全部地点信标`, globe.host.h <= globe.host.w * 0.66
+      && globe.pins.length === places.length && globe.nameLabels > 0 && globe.nameLabels < places.length,
+    `画布 ${globe.host.w}×${globe.host.h}，信标 ${globe.pins.length}，标签 ${globe.nameLabels}`)
+    await mode('2d')
+    const flat = await state(`${tag}/2D`)
+    layoutChecks(`${tag}/2D`, flat)
+    check(`${tag}：两种地图画布一样高，2D 完整世界贴合宽度`, Math.abs(flat.host.h - globe.host.h) <= 1
+      && flat.host.h - flat.projection.h <= flat.host.w * 0.15 + 10 && flat.pins.length === places.length)
+    const countOnOneLine = await evaluate(() => {
+      const dot = document.querySelector('.globe-reg-dot')
+      if (!dot) return false
+      const tally = dot.parentElement
+      const digit = document.createRange()
+      digit.selectNode(tally.firstChild)
+      const { top, bottom } = digit.getBoundingClientRect()
+      const dotBox = dot.getBoundingClientRect()
+      return dotBox.top >= top && dotBox.bottom <= bottom
+    })
+    check(`${tag}：地区台数与离线提示在同一行`, countOnOneLine)
+  }
+  nodes = previousNodes
+  locationSettings = previousSettings
 }
 
 async function gestureChecks() {
@@ -2143,7 +2187,10 @@ try {
   await navigate()
   console.log(`本地夹具 ${base}；输出 ${OUT}`)
   if (FLOW_ONLY) await flowChecks()
-  if (APPEARANCE_ONLY) await appearanceChecks()
+  if (APPEARANCE_ONLY) {
+    await appearanceChecks()
+    await denseMobileMapChecks()
+  }
   if (GESTURES_ONLY) await gestureChecks()
   if (COLORS_ONLY) await colorChecks()
   if (COUNTRIES_ONLY) await countryChecks()

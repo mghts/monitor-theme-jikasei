@@ -789,6 +789,7 @@
    窄屏才撑高，行与行之间仍保留独立间隔。 */
 @media (max-width: 899px) {
   .globe-reg { min-height: 32px; }
+  .globe-reg b { flex: none; white-space: nowrap; }
   .globe-region-pager { min-height: 48px; }
   .globe-region-pager button { width: 40px; height: 40px; }
 }

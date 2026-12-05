@@ -951,7 +951,7 @@ export type Placed = GlobeNode & {
  *
  * 组件可传入按列宽预排的行及固定两侧锚点，旋转与缩放时复用。
  */
-export function layoutLabels(cam: Pick<Camera, "view" | "at">, points: GlobeNode[], sides: Map<string, "L" | "R">, maxWidth = Infinity, cx: number = cam.view.cx, measure?: LabelMeasure, columns?: { offset: number; lines: ReadonlyMap<string, { left: string[]; right: string[] }> }): Placed[] {
+export function layoutLabels(cam: Pick<Camera, "view" | "at">, points: GlobeNode[], sides: Map<string, "L" | "R">, maxWidth = Infinity, cx: number = cam.view.cx, measure?: LabelMeasure, columns?: { offset: number; lines: ReadonlyMap<string, { left: string[]; right: string[] }>; fitHeight?: boolean }): Placed[] {
   const visible: { point: GlobeNode; px: number; py: number; labels: PlacedLabel[] }[] = []
   for (const point of points) {
     const p = cam.at(point.ll[0], point.ll[1])
@@ -986,6 +986,8 @@ export function layoutLabels(cam: Pick<Camera, "view" | "at">, points: GlobeNode
   }
   rebalance(right, left)
   rebalance(left, right)
+  const top = GLOBE_LABEL.verticalInset
+  const bottom = cam.view.h - top
   const stack = (list: PlacedLabel[], x: number, end: boolean) => {
     if (!list.length) return
     list.sort((a, b) => a.py - b.py || a.index - b.index)
@@ -996,13 +998,12 @@ export function layoutLabels(cam: Pick<Camera, "view" | "at">, points: GlobeNode
       item.lines = columns?.lines.get(item.key)?.[side] ?? wrapMapLabel(item.label, maxWidth, measure)
       item.width = Math.max(...item.lines.map((line) => inkWidthWith(measure, line)))
     }
-    const top = GLOBE_LABEL.verticalInset
-    const bottom = cam.view.h - top
     const rows = list.reduce((sum, item) => sum + item.lines.length, 0)
     const steps = rows - 1
-    const gap = Math.min(GLOBE_LABEL.lineGap, Math.max(0, bottom - top) / Math.max(1, steps))
+    const gap = columns?.fitHeight ? GLOBE_LABEL.lineGap : Math.min(GLOBE_LABEL.lineGap, Math.max(0, bottom - top) / Math.max(1, steps))
     const mean = list.reduce((sum, item) => sum + item.py, 0) / list.length
-    let y = Math.max(top, Math.min(mean - steps * gap / 2, bottom - steps * gap))
+    const height = steps * gap
+    let y = height > bottom - top ? (cam.view.h - height) / 2 : Math.max(top, Math.min(mean - height / 2, bottom - height))
     for (const item of list) {
       item.lx = x
       item.ly = y + (item.lines.length - 1) * gap / 2
@@ -1014,8 +1015,11 @@ export function layoutLabels(cam: Pick<Camera, "view" | "at">, points: GlobeNode
   stack(left, cx - offset, true)
   stack(right, cx + offset, false)
   return visible.map(({ point, px, py, labels }) => {
-    const { lx, ly, end, label, left, right, width } = labels[0]
-    return { ...point, px, py, labels, lx, ly, end, label, left, right, width }
+    const { lx, ly, end, label, lines, left, right, width } = labels[0]
+    // 保留信标及命中区，超出文字区的整组标签与引线一起省略。
+    const halfHeight = (lines.length - 1) * GLOBE_LABEL.lineGap / 2
+    const fits = !columns?.fitHeight || (ly - halfHeight >= top && ly + halfHeight <= bottom)
+    return { ...point, px, py, labels: fits ? labels : [], lx, ly, end, label, left, right, width }
   })
 }
 

@@ -22,6 +22,11 @@ export function globeFlowView(view: GlobeView): GlobeView {
   return { ...view, cy: view.cy + margin, h: view.h + margin * 2 }
 }
 
+/** 空间弧的最大球心距离，以球体半径为单位。旋转时使用同一余量。 */
+export function globeFlowExtent(flows: readonly PreparedGlobeFlow[]): number {
+  return flows.reduce((extent, { samples }) => samples.reduce((outer, point) => Math.max(outer, Math.hypot(...point)), extent), 1)
+}
+
 function unit([lon, lat]: [number, number]): Vector {
   const a = lon * Math.PI / 180
   const b = lat * Math.PI / 180

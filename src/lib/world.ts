@@ -318,6 +318,11 @@ export const CITY_HINTS: { country: string; match: RegExp; ll: [number, number];
   { country: 'US', match: /\b(NYC|NEW[ _.-]*YORK)\b|CHICAGO[^A-Z0-9]*VPS[^A-Z0-9]*NY/i, ll: [-74.006, 40.7128], name: 'New York' },
 ]
 
+/** CITY_HINTS 中作为独立词匹配的拉丁短码，顺序沿用原表。 */
+export function cityHintCodes(match: RegExp): string[] {
+  return (match.source.match(/\\b\(([^)]*)\)\\b/)?.[1] ?? "").split("|").filter((word) => /^[A-Z]{2,3}$/.test(word))
+}
+
 /**
  * 国家级兜底城名：名字里认不出城市时，这几个国家**照样有个城名**（上游 `fallbackCity`
  * 的那几条 if：HK/SG 无条件兜、JP/KR 是「上游没给地区信息就兜」、TW 常有 Taiwan/Taipei/

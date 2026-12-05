@@ -16,7 +16,7 @@
  * 不变量（改这里之前先读）：**极角超过 120° 的点不画**（`LIMB_K`，上游那行 `cosc <= 0.02`），
  * 落在背面的点直接丢、跨过边缘的线段裁到边缘上，否则地球背面的大陆会翻到正面来。
  */
-import { CITY_HINTS, COUNTRY_CITY_FALLBACK, COUNTRY_LL, COUNTRY_NAMES, type Ring } from "./world.ts"
+import { CITY_HINTS, COUNTRY_CITY_FALLBACK, COUNTRY_LL, COUNTRY_NAMES, cityHintCodes, type Ring } from "./world.ts"
 import type { MapLocations } from "./map-locations.ts"
 import type { Node } from "@/lib/api"
 
@@ -28,18 +28,22 @@ export const GLOBE_LABEL = {
   fontSize: 12,
   strokeWidth: 3,
   textOffset: 4,
-  sideOffset: 15,
+  sideOffset: 8,
   lineGap: 16,
   verticalInset: 12,
 } as const
+
+export function globeLabelHeight(labelCount: number): number {
+  // 左右数量差最多 2；给全部落点预留空间，自转过程中高度不跳动。
+  const rows = Math.ceil(Math.max(0, Number.isFinite(labelCount) ? labelCount : 0) / 2) + 1
+  return 2 * GLOBE_LABEL.verticalInset + (rows - 1) * GLOBE_LABEL.lineGap
+}
 
 /** 缩放投影半径，保留文字大小；给完整圆盘、密集标签与底部说明留出空间。 */
 export function zoomView(percent: number, labelCount = 0): GlobeView {
   const zoom = Number.isFinite(percent) ? Math.max(GLOBE_ZOOM.min, Math.min(GLOBE_ZOOM.max, percent)) : GLOBE_ZOOM.default
   const r = VIEW.r * zoom / 100
-  // 左右数量差最多 2；用全部落点预留空间，避免自转过程中可见数量变化导致高度跳动。
-  const rows = Math.ceil(Math.max(0, Number.isFinite(labelCount) ? labelCount : 0) / 2) + 1
-  const h = Math.max(VIEW.h, r * 2 + 32, 2 * GLOBE_LABEL.verticalInset + (rows - 1) * GLOBE_LABEL.lineGap)
+  const h = Math.max(VIEW.h, r * 2 + 32, globeLabelHeight(labelCount))
   return { w: VIEW.w, h, cx: VIEW.cx, cy: h / 2, r }
 }
 
@@ -866,6 +870,28 @@ export function regionView(nodes: Node[], current: string | null, group: string 
 
 /* ------------------------------------------------------------------ 标签排布 */
 
+const cityCodes = new Map(CITY_HINTS.flatMap(({ country, name, match }) => {
+  const code = cityHintCodes(match)[0]
+  return code ? [[`${country}/${name.toLowerCase()}`, code] as const] : []
+}))
+
+export function mapPlaceCode({ code, city, label }: Region): string {
+  if (!city || label === COUNTRY_NAMES[code]) return code
+  const known = cityCodes.get(`${code}/${label.toLowerCase()}`)
+  if (known) return known
+  // 管理员可以填任意地点名。用名称缩写显示，也适用于行政区和没有约定三字码的地点。
+  const words = label.normalize("NFKD").replace(/\p{M}/gu, "").toUpperCase().match(/[\p{L}\p{N}]+/gu) ?? []
+  const first = [...(words[0] ?? "")]
+  if (words.length > 1) return words.slice(0, 3).map((word) => [...word][0]).join("")
+  return first.slice(0, /^[A-Z0-9]/.test(first[0] ?? "") ? 3 : 2).join("") || code
+}
+
+export function mapLabelText(region: Region, maxWidth = Infinity, measure?: LabelMeasure): string {
+  const short = mapPlaceCode(region)
+  const full = short === region.code ? short : `${region.code}·${short}`
+  return inkWidthWith(measure, full) <= maxWidth ? full : trimLabel(short, maxWidth, measure)
+}
+
 export type PlacedLabel = {
   key: string
   id: number
@@ -879,7 +905,7 @@ export type PlacedLabel = {
   end: boolean
   /** 最终显示的那一行（按落到的左右侧从下面两个里取）。 */
   label: string
-  /** 两侧都使用「国家/地区代码 · 城市或已确认的地区名」。 */
+  /** 两侧均使用地点缩写；有余量时带国家或地区代码。 */
   left: string
   right: string
   width: number
@@ -900,7 +926,7 @@ export type Placed = GlobeNode & {
 }
 
 /**
- * 标签排布：每个地点一行代码与城市名，完整成员名称仍保存在信标数据中。
+ * 标签排布：每个地点一行短码，完整地点与成员名称保留在信标数据中。
  *
  * 步骤（除③外都是上游的原样）：
  *   ① 投影，投影不到的（在背面）直接不要；
@@ -919,7 +945,7 @@ export function layoutLabels(cam: Pick<Camera, "view" | "at">, points: GlobeNode
   for (const point of points) {
     const p = cam.at(point.ll[0], point.ll[1])
     if (!p) continue
-    const label = trimLabel(`${point.code} · ${point.region.label}`, maxWidth, measure)
+    const label = mapLabelText(point.region, maxWidth, measure)
     const labels = [{
       id: point.id, name: point.region.label, code: point.code, index: point.index,
       key: point.key, px: p.x, py: p.y, lx: 0, ly: 0, end: false, label,

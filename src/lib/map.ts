@@ -2,6 +2,7 @@ import type { Camera, GlobeNode, GlobeView } from "./globe.ts"
 import type { Ring } from "./world.ts"
 
 export const MAP_VIEW = { w: 460, h: 240, viewBox: "0 0 460 240" } as const
+export const MAP_INSET = 3
 /** 2:1 等距矩形；组件可按实际可用区域传入自适应边界。 */
 export const MAP_BOUNDS = { x: 20, y: 10, w: 420, h: 210 } as const
 export type MapBounds = { x: number; y: number; w: number; h: number }
@@ -12,11 +13,11 @@ export type FlatNode = GlobeNode & { px: number; py: number; visible: boolean }
 type GeoBox = { left: number; right: number; bottom: number; top: number }
 const EPS = 1e-9
 
-/** 用 CSS 像素作 SVG 坐标，完整世界居中铺开，四周仅留信标光晕所需的空间。 */
+/** 用 CSS 像素作 SVG 坐标，保持 2:1 并贴近画布边缘，给边缘描边留少量空间。 */
 export function mapViewport(width: number = MAP_VIEW.w, height: number = MAP_VIEW.h): { w: number; h: number; bounds: MapBounds } {
   const w = Number.isFinite(width) && width > 48 ? width : MAP_VIEW.w
   const h = Number.isFinite(height) && height > 48 ? height : MAP_VIEW.h
-  const mapWidth = Math.min(w - 16, 2 * (h - 16))
+  const mapWidth = Math.min(w - 2 * MAP_INSET, 2 * (h - 2 * MAP_INSET))
   const mapHeight = mapWidth / 2
   return { w, h, bounds: { x: (w - mapWidth) / 2, y: (h - mapHeight) / 2, w: mapWidth, h: mapHeight } }
 }

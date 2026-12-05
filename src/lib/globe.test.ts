@@ -6,7 +6,7 @@
 // 所以测试里把上游那两行公式**原样**再写一遍，逐点比对。
 import {
   camera, cityHint, clampLat, curvePath, globeCaption, globeNodes, globeProfile, graticule, groupedRegionRows, inkWidth, landPaths, mergeRegion,
-  layoutLabels, links, paginateRegionRows, prepareRings, regionOf, regionRows, regionView, sweepLonAt, sweepOpacity, trimLabel, VIEW, wrapLon, zoomView,
+  layoutLabels, links, mapLabelText, paginateRegionRows, prepareRings, regionOf, regionRows, regionView, sweepLonAt, sweepOpacity, trimLabel, VIEW, wrapLon, zoomView,
 } from "./globe.ts"
 import { CITY_HINTS, COARSE_WORLD_OUTLINES, COUNTRY_LL, COUNTRY_NAMES, WORLD_OUTLINES } from "./world.ts"
 import { confirmedLocations } from "./map-locations.ts"
@@ -481,7 +481,13 @@ const laidLabels = laid.flatMap((point) => point.labels)
 eq(laid.length, 5, "5 枚信标各返回一条 Placed，不重复信标命中区域")
 eq(laidLabels.length, 5, "5 个地点各有一条标签与引线")
 eq(laid.map((p) => [p.id, p.nodeIds]), placed.map((p) => [p.id, p.nodeIds]), "球面标签布局保留信标代表 ID 与完整成员")
-eq(laidLabels.map((label) => label.label).sort(), placed.map((point) => `${point.code} · ${point.region.label}`).sort(), "标签显示代码和已确认城市，未知城市使用国家全名")
+eq(laidLabels.map((label) => label.label).sort(), placed.map((point) => mapLabelText(point.region)).sort(), "引线与短码来自同一地点")
+eq(mapLabelText(regionOf(node(6, "Frankfurt", "DE"))!), "DE·FRA", "复用地点识别表中的三字码")
+eq(mapLabelText(regionOf(node(7, "Tokyo", "JP"))!, 28), "TYO", "窄空间优先保留完整城市代码")
+eq(mapLabelText(regionOf(node(8, "Unknown", "JP"))!), "JP", "只有国家级信息时显示国家码")
+eq(mapLabelText(regionOf(node(9, "Andalusia", "ES"))!), "ES·AND", "已知行政区使用名称简称")
+eq(mapLabelText(regionOf(node(10, "北卑尔根", "US"))!), "US·NB", "没有三字码的地点使用名称缩写")
+eq(mapLabelText({ key: "JP:test", label: "横滨港区", city: "横滨港区", code: "JP", base: [139.6, 35.4] }), "JP·横滨", "手动填入的非拉丁名称使用短写")
 eq(laid.map((p) => p.memberLabels), placed.map((p) => p.memberLabels), "球面投影完整保留成员标签源数据")
 for (const point of laid) {
   eq(point.labels.map((label) => label.key), [point.key], "地点标签使用稳定信标键")
@@ -500,8 +506,7 @@ ok(Math.abs(counts[0] - counts[1]) <= 2, `左右两摞数量均衡（${counts[0]
 eq(sides.size, 5, "每个地点的左右侧独立记忆")
 const left = laidLabels.find((p) => p.end)
 const right = laidLabels.find((p) => !p.end)
-eq(left?.label, `${left?.code} · ${left?.name}`, "左侧标签是「代码 · 地点」")
-eq(right?.label, `${right?.code} · ${right?.name}`, "右侧标签是「代码 · 地点」")
+ok(Boolean(left?.label && right?.label), "左右两侧都保留短码")
 const laidRef = laid
 
 // 缩放保持地理位置、可见节点和逆投影；标签留在圆盘外，岸线仍正确裁在新半径上。
@@ -517,7 +522,7 @@ for (const size of [52, 120, 200]) {
     const beacons = layoutLabels(camera(139.7, 35.7, frame), crowd, new Map())
     const labels = beacons.flatMap((point) => point.labels)
     eq(beacons.length, 1, `${percent}% / ${size} 成员布局不重复信标`)
-    eq(labels.map((label) => label.label), ["JP · Tokyo"], `${percent}% / ${size} 成员共用一组城市标签`)
+    eq(labels.map((label) => label.label), ["JP·TYO"], `${percent}% / ${size} 成员共用一组城市短码`)
     eq(beacons[0].nodeIds, crowd[0].nodeIds, `${percent}% / ${size} 完整成员保留在信标中`)
     ok(labels.every((p) => p.ly >= 12 && p.ly <= frame.h - 12), `${percent}% / ${size} 地点标签留在画布内`)
     const counts = [labels.filter((label) => label.end).length, labels.filter((label) => !label.end).length]

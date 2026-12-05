@@ -500,10 +500,6 @@
   -webkit-user-select: none;
 }
 .globe-atlas[data-drag="true"] { cursor: grabbing; }
-/* 手机高度贴合投影和地点标签，去掉固定高盒产生的上下空白；控件仍独立占位。 */
-@media (max-width: 720px) {
-  .globe-atlas { height: var(--globe-mobile-height, 180px); }
-}
 .globe-toolbar {
   position: absolute;
   inset: auto 0 0;

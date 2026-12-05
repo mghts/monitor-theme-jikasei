@@ -22,7 +22,8 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { extname, join, resolve, sep } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { globeNodes, VIEW } from '../src/lib/globe.ts'
+import { globeNodes, mapLabelText, mapPlaceCode } from '../src/lib/globe.ts'
+import { MAP_INSET } from '../src/lib/map.ts'
 import { CITY_HINTS } from '../src/lib/world.ts'
 
 const parentOutput = process.argv[2] ? resolve(process.argv[2]) : tmpdir()
@@ -610,7 +611,7 @@ function renderingChecks(tag, snapshot) {
   if (snapshot.mode === '2d') {
     check(`${tag}：2D没有节点名称、引线和计数字样`, snapshot.nameLabels === 0 && snapshot.stems === 0 && snapshot.countLabels === 0, `names=${snapshot.nameLabels}, stems=${snapshot.stems}, counts=${snapshot.countLabels}`)
     const { host, projection } = snapshot
-    const worldWidth = Math.min(host.w - 16, 2 * (host.h - 16))
+    const worldWidth = Math.min(host.w - 2 * MAP_INSET, 2 * (host.h - 2 * MAP_INSET))
     const worldHeight = worldWidth / 2
     const expectedX = host.x + (host.w - worldWidth) / 2
     const expectedY = host.y + (host.h - worldHeight) / 2
@@ -621,9 +622,12 @@ function renderingChecks(tag, snapshot) {
 function sharedOriginChecks(tag, snapshot) {
   if (snapshot.mode !== '3d') return
   const locations = new Map(globeNodes(nodes).map((point) => [point.key, point]))
-  const expected = snapshot.pins.map((pin) => ({ id: pin.id, key: pin.key, x: Number(pin.x), y: Number(pin.y), label: `${locations.get(pin.key)?.code} · ${locations.get(pin.key)?.region.label}` }))
+  const expected = snapshot.pins.map((pin) => {
+    const place = locations.get(pin.key)?.region
+    return { id: pin.id, key: pin.key, x: Number(pin.x), y: Number(pin.y), labels: place ? [mapLabelText(place), mapPlaceCode(place)] : [] }
+  })
   const labels = snapshot.memberLabels, stems = snapshot.memberStems
-  check(`${tag}：每个地点一组代码与城市标签及引线`, expected.length > 0 && labels.length === expected.length && stems.length === expected.length && expected.every((point) => labels.some((label) => label.id === point.id && label.key === point.key && (label.text === point.label || label.text.endsWith('…') && point.label.startsWith(label.text.slice(0, -1)))) && stems.some((stem) => stem.id === point.id && stem.key === point.key)), `pins=${snapshot.pins.length}, labels=${labels.length}, stems=${stems.length}`)
+  check(`${tag}：每个地点一组完整短码及引线`, expected.length > 0 && labels.length === expected.length && stems.length === expected.length && expected.every((point) => labels.some((label) => label.id === point.id && label.key === point.key && point.labels.includes(label.text)) && stems.some((stem) => stem.id === point.id && stem.key === point.key)), `pins=${snapshot.pins.length}, labels=${labels.length}, stems=${stems.length}`)
   check(`${tag}：地点引线从唯一信标中心出发`, expected.every((member) => {
     const stem = stems.find((candidate) => candidate.id === member.id && candidate.key === member.key)
     return stem && Number.isFinite(stem.x) && Number.isFinite(stem.y) && Math.abs(stem.x - member.x) <= 0.15 && Math.abs(stem.y - member.y) <= 0.15 && !/NaN|Infinity/.test(stem.d)
@@ -1314,7 +1318,8 @@ async function flowChecks() {
       inside: paths.every((path) => {
         if (!path.getAttribute('d')) return true
         const box = path.getBBox()
-        return box.x >= frame.x && box.x + box.width <= frame.x + frame.width && box.y >= frame.y && box.y + box.height < frame.y + frame.height - 12
+        return box.x >= frame.x + 2 && box.x + box.width <= frame.x + frame.width - 2
+          && box.y >= frame.y + 2 && box.y + box.height <= frame.y + frame.height - 2
       }),
       visibleRoutes: [...svg.querySelectorAll('.globe-flow-route')].filter((route) => paths.some((path) => route.contains(path) && visible(path))).length,
       data: paths.map((path) => path.getAttribute('d')).join('|'),
@@ -1343,7 +1348,7 @@ async function flowChecks() {
           Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, String(value))
           input.dispatchEvent(new Event('input', { bubbles: true }))
         }, zoom)
-        await waitFor((value, radius) => Number(document.querySelector('svg[data-map-canvas]')?.dataset.cameraR) === radius * value / 100, zoom, VIEW.r)
+        await waitFor((value) => document.querySelector('.globe-controls output')?.textContent === `${value}%`, zoom)
         const spatial = await spatialGeometry()
         check(`空间弧/${width}/${dark ? '暗' : '亮'}/${zoom}%：背面中心线路按画布裁切并保持可见`, (await snapshot()).routes.length === 3 && spatial.visibleRoutes === 3 && (zoom > 100 || spatial.inside) && !(await state()).overflow)
       }
@@ -1431,7 +1436,7 @@ async function flowChecks() {
       const location = await state(tag)
       const flow = await snapshot()
       check(`${tag}：筛选定位到实际节点，保留完整名称`, JSON.stringify(location.cards) === JSON.stringify(['Andalusia-01, ES (JCloud)']) && location.pins.some((pin) => pin.id === 31) && !location.overflow)
-      if (selectedMode === '3d') check(`${tag}：侧标签显示 ES 与行政区名`, location.memberLabels.some((label) => label.id === 31 && (label.text === 'ES · Andalusia' || label.text.endsWith('…') && 'ES · Andalusia'.startsWith(label.text.slice(0, -1)))))
+      if (selectedMode === '3d') check(`${tag}：侧标签使用行政区短码，侧栏保留完整地区名`, location.memberLabels.some((label) => label.id === 31 && ['ES·AND', 'AND'].includes(label.text)))
       check(`${tag}：地区筛选不缩减地图线路且没有箭头`, flow.routes.length === 2 && flow.routes.every((route) => !route.arrow))
       await screenshot(`flow-andalusia-${selectedMode}-${width}`)
     }
@@ -1510,7 +1515,9 @@ async function appearanceChecks() {
       await mode(selectedMode)
       for (const dark of [false, true]) {
         await media(dark)
-        const before = layout(await state())
+        await resetZoom()
+        const normal = await state()
+        const before = layout(normal)
         for (const percent of [50, 100, 150]) {
           await evaluate((value) => {
             const input = document.querySelector('.globe-controls input')
@@ -1524,7 +1531,7 @@ async function appearanceChecks() {
           layoutChecks(tag, snapshot)
           check(`${tag}：卡片、画布、地区侧栏及工具栏位置和尺寸固定`, layout(snapshot) === before)
           check(`${tag}：移除流向说明、独立暂停、扫掠和底注`, await evaluate(() => !document.querySelector('.globe-flow-legend,[data-map-control="flow"],.globe-sweep,.globe-base,.globe-caption')))
-          if (selectedMode === '3d') check(`${tag}：放大的球体遵循缩放倍率`, snapshot.cameraView.r === VIEW.r * percent / 100 && VIEW.r > 100)
+          if (selectedMode === '3d') check(`${tag}：放大的球体遵循缩放倍率`, Math.abs(snapshot.cameraView.r - normal.cameraView.r * percent / 100) < 0.01)
           if (percent === 100) await screenshot(`appearance-${selectedMode}-${width}-${dark ? 'dark' : 'light'}`)
         }
       }
@@ -1639,7 +1646,12 @@ async function compactRegionChecks() {
           if (before) { heights.set(tag, { ...measured, projection: snapshot.projection }); continue }
           if (heights.has(tag)) {
             const old = heights.get(tag)
-            if (selectedMode === '2d') check(tag + '：2D地图内容较旧版放大', snapshot.projection.w >= old.projection.w - 1 && snapshot.projection.h >= old.projection.h - 1, JSON.stringify({ before: old.projection, after: snapshot.projection }))
+            check(tag + '：默认地图比对照版更大', snapshot.projection.w > old.projection.w + 1 && snapshot.projection.h > old.projection.h + 1, `${old.projection.w.toFixed(1)}×${old.projection.h.toFixed(1)} → ${snapshot.projection.w.toFixed(1)}×${snapshot.projection.h.toFixed(1)}px`)
+            if (selectedMode === '2d') {
+              const gap = (snapshot.host.h - snapshot.projection.h) / 2
+              const oldGap = (old.atlasHeight - old.projection.h) / 2
+              check(tag + '：世界地图上下留白缩小', gap < oldGap - 1, `${oldGap.toFixed(1)} → ${gap.toFixed(1)}px`)
+            }
           }
           layoutChecks('紧凑/' + tag, snapshot)
           if (flow && width === 1440) await screenshot('compact-panel-' + selectedMode)
@@ -1878,7 +1890,7 @@ async function paginationChecks() {
         const globe = snapshots.get(key)
         check(tag + '：2D和3D画布尺寸一致', Math.abs(first.w - globe.w) <= 1 && Math.abs(first.h - globe.h) <= 1, `${globe.w}×${globe.h} / ${first.w}×${first.h}`)
         const flat = await state()
-        const maximum = Math.min(flat.host.w - 16, 2 * (flat.host.h - 16))
+        const maximum = Math.min(flat.host.w - 2 * MAP_INSET, 2 * (flat.host.h - 2 * MAP_INSET))
         check(tag + '：完整世界保持2:1并最大化铺满可用区域', flat.projection && Math.abs(flat.projection.w - maximum) <= 2 && Math.abs(flat.projection.h * 2 - maximum) <= 2 && flat.nameLabels === 0)
       }
       await mode(selectedMode === '3d' ? '2d' : '3d')

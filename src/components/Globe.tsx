@@ -3,12 +3,12 @@ import { ChevronLeft, ChevronRight, Minus, Pause, Play, Plus, X } from "lucide-r
 import { Dialog, Tooltip } from "radix-ui"
 
 import {
-  camera, clampLat, globeNodes, globeProfile, graticule, inkWidthWith, layoutLabels,
-  GLOBE_LABEL, GLOBE_ZOOM, groupedRegionRows, paginateRegionRows, VIEW, wrapLon, zoomView, type Placed, type PlacedLabel,
+  camera, clampLat, globeLabelHeight, globeNodes, globeProfile, graticule, inkWidthWith, layoutLabels, mapPlaceCode,
+  GLOBE_LABEL, GLOBE_ZOOM, groupedRegionRows, paginateRegionRows, VIEW, wrapLon, type Placed, type PlacedLabel,
 } from "@/lib/globe"
-import { flatCamera, flatNodes, mapHitAreas, mapViewport, type FlatNode } from "@/lib/map"
+import { MAP_INSET, flatCamera, flatNodes, mapHitAreas, mapViewport, type FlatNode } from "@/lib/map"
 import { flatGeographyProjection, geographyPaths, globeGeographyProjection } from "@/lib/map-geography"
-import { flowMapBounds, globeFlowPaths, globeFlowPoint, globeFlowView, mapFlowPaths, prepareGlobeFlows } from "@/lib/map-flow"
+import { flowMapBounds, globeFlowExtent, globeFlowPaths, globeFlowPoint, mapFlowPaths, prepareGlobeFlows } from "@/lib/map-flow"
 import type { Node } from "@/lib/api"
 import type { MapLocations } from "@/lib/map-locations"
 import { Button } from "@/components/ui/button"
@@ -41,6 +41,8 @@ import { Button } from "@/components/ui/button"
  */
 const LABEL_FONT_FAMILY = 'ui-monospace, SFMono-Regular, "IBM Plex Mono", monospace'
 const LABEL_EDGE_INSET = GLOBE_LABEL.sideOffset + GLOBE_LABEL.textOffset + 3
+const GLOBE_EDGE_INSET = 6
+const FLOW_EDGE_INSET = 8
 const WHEEL_ZOOM_DELTA = 80
 let labelCtx: CanvasRenderingContext2D | null | undefined
 const MAP_MODE_KEY = "jikasei:map_mode"
@@ -98,7 +100,6 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
   const narrow = useNarrow()
   const points = useMemo(() => globeNodes(nodes, locations), [nodes, locations])
   const activeCodes = useMemo(() => new Set(points.map((point) => point.code)), [points])
-  const labelCount = points.length
   const pointByKey = useMemo(() => new Map(points.map((point) => [point.key, point])), [points])
   const nodeById = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes])
   const flowNode = flowCenterId === null ? undefined : nodeById.get(flowCenterId)
@@ -179,16 +180,26 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
   const beaconGlowId = useId()
   const choiceId = useId()
   const regionListId = useId()
-  // 画布实际像素尺寸：3D 用来计算标签留白，2D 用来适配完整地图。
+  // 两种视图直接使用同一画布的 CSS 像素尺寸。
   const [box, setBox] = useState<{ w: number; h: number } | null>(null)
-  const viewport = useMemo(() => mapViewport(box?.w, box?.h), [box])
-  const globeViewport = useMemo(() => {
-    const base = zoomView(GLOBE_ZOOM.default, labelCount)
-    return globeFlows.length ? globeFlowView(base) : base
-  }, [labelCount, globeFlows.length])
-  const frame = useMemo(() => mode === "2d"
-    ? { w: viewport.w, h: viewport.h, cx: viewport.w / 2, cy: viewport.bounds.y + viewport.bounds.h / 2, r: viewport.bounds.w / 2 }
-    : { ...globeViewport, r: globeViewport.r * zoom / GLOBE_ZOOM.default }, [mode, viewport, globeViewport, zoom])
+  const measured = useMemo(() => measureLabel("W") === null ? undefined : (text: string) => measureLabel(text) as number, [])
+  const labelWidth = useMemo(() => points.reduce((width, point) => Math.max(width, inkWidthWith(measured, mapPlaceCode(point.region))), 0), [points, measured])
+  const flowExtent = useMemo(() => globeFlowExtent(globeFlows), [globeFlows])
+  const edgeInset = globeFlows.length ? FLOW_EDGE_INSET : GLOBE_EDGE_INSET
+  const width = box?.w ?? VIEW.w
+  // 流向可用略高于 2:1 的画布，避免为抬高的弧线撑出大段空白。
+  const flowHeight = globeFlows.length ? Math.min(width * 9 / 16 + 2 * MAP_INSET, 330) : 0
+  const sharedHeight = Math.ceil(Math.max(width / 2 + MAP_INSET, narrow ? 0 : 260, globeLabelHeight(points.length), flowHeight))
+  const viewport = useMemo(() => mapViewport(width, box?.h ?? sharedHeight), [width, box?.h, sharedHeight])
+  const frame = useMemo(() => {
+    const { w, h, bounds } = viewport
+    const cx = w / 2, cy = h / 2
+    // 给 150% 倍率下的两侧短码留位置。100% 时球体及抬高的空间弧都在可见范围内。
+    const horizontal = Math.max(1, (cx - LABEL_EDGE_INSET - labelWidth) * 100 / GLOBE_ZOOM.max)
+    const vertical = (cy - edgeInset) / flowExtent
+    const r = mode === "2d" ? bounds.w / 2 : Math.min(horizontal, vertical) * zoom / 100
+    return { w, h, cx, cy, r }
+  }, [mode, viewport, labelWidth, edgeInset, flowExtent, zoom])
   const mapBounds = viewport.bounds
   const reduced = useReducedMotion()
   const pageVisible = useSyncExternalStore(subscribeVisibility, () => !document.hidden)
@@ -411,57 +422,8 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
     saveMapPreference(MAP_SPIN_KEY, next ? "1" : "0")
   }
 
-  /**
-   * 画布留白。★ 这不是装饰，是**防裁**：
-   *
-   * SVG 根元素的视口就是它的裁切框，`preserveAspectRatio="xMidYMid meet"` 只在
-   * **容器比画布宽**（桌面那种 830px 宽的格子）时才会在两侧留下空白 —— 那时标签可以
-   * 溢到 viewBox 外面去，上游正是靠这块空白吸收长名字的。窄屏（手机上 390 宽、画布
-   * 460）是"按宽度贴合"的，两侧一个像素的空白都没有，于是比 126 个用户单位还长的名字
-   * 会被直接裁掉 —— 屏幕上只看到半句话，页面什么都不会报。
-   *
-   * 所以这里量出容器实际比例、算出每侧还剩多少余量，不够就把 viewBox 往两边撑开
-   * （最多各 36，其余长名字省略）。画布与左右留白按默认倍率计算，缩放时只调整标签宽度。
-   */
-  // 真量函数：一次量不出来（老浏览器）就整个退回估法，别每帧都试。
-  const measured = useMemo(() => {
-    const probe = measureLabel("W")
-    return probe === null ? undefined : (text: string) => measureLabel(text) as number
-  }, [])
-  const globeCanvas = useMemo(() => {
-    const { w, h, cx, r } = globeViewport
-    const plain = { pad: 0, viewBox: `0 0 ${w} ${h}` }
-    if (!box || !points.length) return plain
-    const ink = Math.max(0, ...points.map((point) => inkWidthWith(measured, `${point.code} · ${point.region.label}`)))
-    const scale = Math.min(box.w / w, box.h / h)
-    // 一侧还剩多少余量（用户单位）：宽屏是"容器比画布宽"留下的空白，窄屏约等于 0。
-    // 手机按最终 viewBox 宽度决定高度，左右余量只由 pad 提供，避免高度与 pad 相互反馈。
-    const room = narrow ? 0 : (box.w / scale - w) / 2
-    // 撑开最多 36：再长宁可截字（见 labelMax），也不能让地球被挤小一圈 ——
-    // 460 的画布撑到 532 已经让圆盘小 13%，再多就不是"复刻"那个地球了。
-    const labelRoom = cx - r - LABEL_EDGE_INSET
-    const pad = Math.max(0, Math.min(36, ink - (labelRoom + room)))
-    return { pad, viewBox: `${-pad} 0 ${w + pad * 2} ${h}` }
-  }, [box, points, measured, globeViewport, narrow])
-  const canvas = mode === "2d"
-    ? { pad: 0, viewBox: `0 0 ${viewport.w} ${viewport.h}` }
-    : globeCanvas
-  // 两种模式共用默认倍率的画布尺寸；宽屏也为完整的 2:1 世界预留足够高度。
-  const sharedHeight = Math.max(260 * globeViewport.h / VIEW.h, (box?.w ?? 0) / 2 + 8)
-  const mobileHeight = box
-    ? Math.max(box.w / 2 + 8, Math.min(250 * globeViewport.h / VIEW.h, box.w * globeViewport.h / (globeViewport.w + globeCanvas.pad * 2)))
-    : 180
-  // 100% 保留获批信标大小，再按缩放倍率同步核心、光晕和命中区域。
-  const pixelScale = box && box.w > 0 && box.h > 0
-    ? Math.max((frame.w + canvas.pad * 2) / box.w, frame.h / box.h)
-    : 1
-  const markerScale = pixelScale * zoom / 100
-  // 把真实画布边缘换算成 SVG 坐标，同时计入 preserveAspectRatio 留出的空白。
-  const canvasWidth = box ? box.w * pixelScale : frame.w + canvas.pad * 2
-  const canvasHeight = box ? box.h * pixelScale : frame.h
-  const canvasLeft = frame.cx - canvasWidth / 2
-  const canvasTop = frame.cy - canvasHeight / 2
-  const labelMax = canvasWidth / 2 - frame.r - LABEL_EDGE_INSET
+  const markerScale = zoom / 100
+  const labelMax = frame.cx - frame.r - LABEL_EDGE_INSET
 
   // 只在相机、画布或国家集合变化时重新投影底图。
   const cam = camera(view.lon, view.lat, frame)
@@ -479,7 +441,7 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
     view: frame,
     at(lon: number, lat: number) {
       const point = cam.at(lon, lat)
-      return point && point.y >= canvasTop && point.y <= canvasTop + canvasHeight ? point : null
+      return point && point.y >= 0 && point.y <= frame.h ? point : null
     },
   }
   // eslint-disable-next-line react/refs -- 跨帧记忆，见上
@@ -496,7 +458,7 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
   const flowBounds = mode === "2d" && flowPaths.length ? flowMapBounds(flat) : null
   const flowLabels = flowPaths.length > 0 ? globePlaced.flatMap((point) => point.labels) : []
   // 保留 8px 可见空隙，并给 2px 的光点描边预留一半宽度。
-  const flowLabelGap = 9 * pixelScale
+  const flowLabelGap = 9
   // 不同城市的信标仍保留真实位置；重叠点击区按最近中心分开，不再被上层的针盖住。
   const hitAreas = mapHitAreas(placed, 9 * markerScale)
   const aim = region ? rows.find((row) => row.region.key === region)?.aim : undefined
@@ -508,7 +470,7 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
   return (
     <Tooltip.Provider delayDuration={0}>
     <section className="globe-panel" aria-label="节点地图" data-map-mode={mode} data-map-spin={rotating ? "true" : "false"} data-map-spinning={spinning ? "true" : "false"} data-marker-pulse={inView && pageVisible && !reduced ? "true" : "false"} data-map-flow-playing={flowPoint ? flowPlaying : undefined}>
-      <div className="globe-main" style={{ "--globe-shared-height": `${sharedHeight}px`, "--globe-mobile-height": `${mobileHeight}px` } as CSSProperties}>
+      <div className="globe-main" style={{ "--globe-shared-height": `${sharedHeight}px` } as CSSProperties}>
         <div
           ref={host}
           className="globe-atlas"
@@ -520,7 +482,7 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
           onLostPointerCapture={(e) => endDrag(e, false)}
         >
           {/* 装饰层单独隐藏，信标提供有名称的键盘入口与多节点选择。 */}
-          <svg data-map-canvas data-camera-longitude={mode === "3d" ? view.lon : flat.lon} data-camera-latitude={mode === "3d" ? view.lat : flat.lat} data-camera-cx={frame.cx} data-camera-cy={frame.cy} data-camera-r={frame.r} viewBox={canvas.viewBox} preserveAspectRatio="xMidYMid meet" role="group" aria-label="地图节点" focusable="false">
+          <svg data-map-canvas data-camera-longitude={mode === "3d" ? view.lon : flat.lon} data-camera-latitude={mode === "3d" ? view.lat : flat.lat} data-camera-cx={frame.cx} data-camera-cy={frame.cy} data-camera-r={frame.r} viewBox={`0 0 ${frame.w} ${frame.h}`} preserveAspectRatio="xMidYMid meet" role="group" aria-label="地图节点" focusable="false">
             <defs>
               {/* 中央保留与 2D 相同的底色，只在球缘叠加柔和暗影。 */}
               <radialGradient id="globe-shade" cx="38%" cy="36%" r="68%">
@@ -536,8 +498,8 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
               </clipPath>}
               {flowLabels.length > 0 && (
                 <mask id={flowLabelMaskId} data-map-flow-label-mask maskUnits="userSpaceOnUse"
-                  x={canvasLeft} y={canvasTop} width={canvasWidth} height={canvasHeight}>
-                  <rect x={canvasLeft} y={canvasTop} width={canvasWidth} height={canvasHeight} fill="white" />
+                  x={0} y={0} width={frame.w} height={frame.h}>
+                  <rect width={frame.w} height={frame.h} fill="white" />
                   {/* 用当前帧的字宽给线和光点让出空白，也保留标签引线。 */}
                   {flowLabels.map((label) => {
                     const { x, y } = labelAnchor(label)
@@ -583,8 +545,8 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
                 {flowPaths.map((path, index) => (
                   <g key={path.key} className="globe-flow-route" data-map-flow-route={path.key} data-active={path.active}>
                     {path.front !== undefined && <defs>
-                      <mask id={`${flowMaskId}-${index}`} maskUnits="userSpaceOnUse" x={canvasLeft} y={canvasTop} width={canvasWidth} height={canvasHeight}>
-                        <path d={path.front} fill="none" stroke="white" strokeWidth={6 * pixelScale} strokeLinecap="round" strokeLinejoin="round" />
+                      <mask id={`${flowMaskId}-${index}`} maskUnits="userSpaceOnUse" x={0} y={0} width={frame.w} height={frame.h}>
+                        <path d={path.front} fill="none" stroke="white" strokeWidth={6} strokeLinecap="round" strokeLinejoin="round" />
                       </mask>
                     </defs>}
                     {path.back && <path className="globe-flow-track globe-flow-back" d={path.back} />}
@@ -815,7 +777,7 @@ function Pin({ p, hitArea, members, markerScale, glowId, active, tooltipOpen, ch
     </g>
     <Tooltip.Portal>
       <Tooltip.Content className="globe-node-tooltip" data-map-tooltip={p.key} side="top" sideOffset={12} collisionPadding={12} aria-label={`${title}。${members.map((node) => `${node.name}，${node.online ? "在线" : "离线"}`).join("；")}`} onPointerDown={(event) => event.stopPropagation()}>
-        <div className="globe-node-tooltip-heading">{p.count > 1 ? `${p.region.label} · ${members.length} 台节点` : "节点"}</div>
+        <div className="globe-node-tooltip-heading">{p.count > 1 ? `${p.region.label} · ${members.length} 台节点` : p.region.label}</div>
         <ul>
           {members.map((node) => <li key={node.id} data-map-tooltip-member={node.id} data-online={node.online ? "1" : "0"}>
             <span className="globe-node-name" data-map-node-name>{node.name}</span>

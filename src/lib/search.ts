@@ -4,7 +4,7 @@ import type { Node } from "@/lib/api"
 // 类型导入保留别名（会被剥掉，不影响运行）。本仓库已有的 lib 互引用也都是这么写的。
 import { regionOf } from "./globe.ts"
 import type { MapLocations } from "./map-locations.ts"
-import { CITY_HINTS } from "./world.ts"
+import { CITY_HINTS, cityHintCodes } from "./world.ts"
 
 /**
  * 顶栏右上角那个搜索框的口径：一台机器只要**名称 / 地区 / 系统**里有一处命中就算中。
@@ -147,7 +147,7 @@ function familyWordsOf(word: string): string[] {
 const CITY_ALIASES = CITY_HINTS.map((hint) => {
   const src = hint.match.source
   const cjk = src.match(/[\u4e00-\u9fff]+/g) ?? []
-  const codes = (src.match(/\\b\(([^)]*)\)\\b/)?.[1] ?? "").split("|").filter((word) => /^[A-Z]{2,3}$/.test(word))
+  const codes = cityHintCodes(hint.match)
   return { name: hint.name, aliases: [hint.name, ...cjk, ...codes] }
 })
 

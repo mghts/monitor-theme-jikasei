@@ -27,7 +27,10 @@ const node = (id, country) => ({
     swap_total: 0, swap_used: 0, disk_total: 40 * GB, disk_used: 10 * GB,
     net_rx: 0, net_tx: 0, total_rx: 0, total_tx: 0, month_rx: 0, month_tx: 0, tcp: 10, udp: 2, procs: 100 },
 })
-const nodes = [node(1, 'JP'), node(2, 'US')]
+const nodes = [
+  { ...node(1, 'JP'), ipv4_a: 203 },
+  { ...node(2, 'US'), ip: '198.51.100.30', os: 'Ubuntu 24.04 LTS' },
+]
 const samples = [1, 2, 3].map((i) => ({ ts: Math.floor(Date.now() / 1000) - (4 - i) * 60,
   cpu: 5 + i, mem_used: GB, disk_used: 10 * GB, net_rx: 100 + i, net_tx: 20,
   swap_used: 0, tcp: 10, udp: 2, procs: 100 }))
@@ -42,7 +45,8 @@ const server = createServer(async (req, res) => {
   if (path.endsWith('/config')) {
     const current = fixture
     if (current === 'delayed-config') await sleep(2500)
-    return json({ listTop: 'none', cardStyle: current === 'compact' ? 'compact' : 'classic', globeOn: current === 'map-toggle', remarkPlacement: 'both' })
+    return json({ listTop: 'none', cardStyle: current.startsWith('identity-') ? current.slice(9) : current === 'compact' ? 'compact' : 'classic',
+      globeOn: current === 'map-toggle', remarkPlacement: 'both' })
   }
   if (path.includes('/metrics')) return json(history)
   if (path.startsWith('/chicken/')) return json({})
@@ -140,6 +144,7 @@ try {
   await click('[data-detail-reload]')
   check('刷新绕过失败模块缓存并恢复整页详情', await waitFor(`!!document.querySelector('main h2') && !!document.querySelector('[data-chart]') && !document.querySelector('[data-detail-load-error]')`))
   check('刷新后重新请求脚本且无未处理 rejection', chunkRequests.filter((request) => request.fixture === 'normal').length >= 2 && (await unhandled()).length === 0)
+  check('访客直达详情页可见脱敏 A 段', await js(`location.pathname === '/node/1' && document.querySelector('main [data-node-ipv4-a]')?.textContent === '203.*.*.*'`))
   await shot('02-detail-recovered')
 
   fixture = 'compact'; failures = 1
@@ -175,6 +180,33 @@ try {
   check('访客关闭地图时仍清除地区筛选', await cards() === 2)
   await click('.globe-toggle')
   check('重新打开地图不会复活旧地区筛选', await waitFor(`!!document.querySelector('[data-map-mode]')`) && await cards() === 2 && await js(`!document.querySelector('[aria-label="清除地区筛选"]')`))
+
+  for (const [width, dark, cardStyle] of [
+    [1440, false, 'detailed'], [390, true, 'classic'], [390, false, 'plain'], [390, false, 'latency'],
+    [1440, false, 'compact'], [320, true, 'compact'],
+  ]) {
+    fixture = `identity-${cardStyle}`
+    await send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: width < 640 })
+    await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }] })
+    await send('Page.navigate', { url: BASE + `/?case=${fixture}-${width}` })
+    const compact = cardStyle === 'compact'
+    const selector = `[data-card-style="${cardStyle}"] ${compact ? 'tbody tr[role="button"]' : '[data-slot="card"][role="button"]'}`
+    const loaded = await waitFor(`document.querySelectorAll(${JSON.stringify(selector)}).length === 2`)
+    check(`${cardStyle} @${width}：显示脱敏 A 段和单色系统图标`, loaded && await js(`(() => {
+      const [jp, us] = document.querySelectorAll(${JSON.stringify(selector)})
+      const visibleLogo = (row, label) => [...row.querySelectorAll('[data-node-os]')].find((logo) => logo.dataset.nodeOs === label && logo.offsetWidth > 0)
+      const debian = visibleLogo(jp, 'Debian'), ubuntu = visibleLogo(us, 'Ubuntu')
+      const prefix = jp.querySelector('[data-node-ipv4-a]')
+      const widthOf = (el) => el.getBoundingClientRect().width
+      return !!debian?.querySelector('path') && !!ubuntu?.querySelector('path') &&
+        getComputedStyle(debian.querySelector('svg')).fill === getComputedStyle(debian).color &&
+        (${compact} || Math.abs(debian.getBoundingClientRect().right - debian.parentElement.getBoundingClientRect().right) < 1) &&
+        prefix?.textContent === '203.*.*.*' && widthOf(prefix) > 0 &&
+        !us.querySelector('[data-node-ipv4-a]') && !document.body.innerText.includes('198.51.100.30') &&
+        document.documentElement.scrollWidth <= window.innerWidth
+    })()`))
+    if (cardStyle === 'detailed' || cardStyle === 'classic') await shot(`${fixture}-${width}`)
+  }
   check('全部用例没有未捕获运行异常', errors.length === 0, errors.join('\n'))
 } catch (error) {
   check('验收执行完整', false, String(error))

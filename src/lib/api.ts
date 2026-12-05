@@ -44,6 +44,8 @@ export type Node = {
   /** Seconds since the last report on the hub's clock; null before the first report. Absent on older hubs. */
   last_seen_ago?: number | null
   metrics: Metrics | null
+  /** Hub 已脱敏的公网 IPv4 第一段。旧 Hub 可省略，未确认 IPv4 时为 null。 */
+  ipv4_a?: number | null
   os: string
   kernel: string
   arch: string
@@ -78,6 +80,9 @@ export type Node = {
   /** Panel only. */
   hostname?: string
   ip?: string
+  ipv4?: string
+  ipv4_pin?: string
+  addresses?: { address: string }[]
   remark?: string
 }
 

@@ -11,9 +11,10 @@ import { SearchBox, SearchRow } from "@/components/SearchBox"
 import { NodeOverview } from "@/components/Summary"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
-import { api, groupView, useNodes } from "@/lib/api"
+import { api, groupView, useNodes, type Node } from "@/lib/api"
 import { regionView } from "@/lib/globe"
 import { confirmedLocations } from "@/lib/map-locations"
+import { nodeIpv4A } from "@/lib/node-address"
 import { captureResourceReadings, defaultSortDirection, isResourceSort, savedNodeSort, saveNodeSort, sortNodes, type NodeSort, type NodeSortChoice, type NodeSortPreference } from "@/lib/node-sort"
 import { hasDetailRemarks } from "@/lib/notes"
 import { searchNodes } from "@/lib/search"
@@ -528,7 +529,8 @@ export default function App() {
             <Suspense fallback={<DetailSkeleton hasRemarks={hasDetailRemarks(selected, config.remarkPlacement)} />}>
               {/* 整页详情与紧凑展开里是同一个组件：保留天数也要一起给它，
                   否则「展开里有 30 天、点进去只有 7 天」会显得不一致。 */}
-              <DetailLoader node={selected} historyDays={me.history_days} remarkPlacement={config.remarkPlacement} onLoadFailureBack={() => go(null)} />
+              <DetailLoader node={selected} ipv4A={nodeIpv4A(selected, me.authed)} historyDays={me.history_days}
+                remarkPlacement={config.remarkPlacement} onLoadFailureBack={() => go(null)} />
             </Suspense>
           ) : (
             <p className="py-16 text-center text-sm text-muted-foreground">
@@ -569,7 +571,7 @@ export default function App() {
             ) : globeOn && regions.shown.length === 0 && view.shown.length > 0 ? (
               <p className="text-sm text-muted-foreground" role="status">该地区暂无节点</p>
             ) : null}
-            <NodeList view={listView} group={group} onGroup={setGroup} sort={nodeSort} onSort={chooseNodeSort} onReverseSort={reverseNodeSort} onOpen={go} onWarm={warmDetail}
+            <NodeList view={listView} authed={me.authed} group={group} onGroup={setGroup} sort={nodeSort} onSort={chooseNodeSort} onReverseSort={reverseNodeSort} onOpen={go} onWarm={warmDetail}
               latencyLines={config.pingLines}
               cardStyle={cardStyle}
               historyDays={me.history_days}
@@ -651,9 +653,10 @@ function useProgressive(total: number, first = 24, step = 12): number {
   return limit
 }
 
-function NodeList({ view, group, onGroup, sort, onSort, onReverseSort, onOpen, onWarm, latencyLines, cardStyle, historyDays, remarkPlacement }: {
+function NodeList({ view, authed, group, onGroup, sort, onSort, onReverseSort, onOpen, onWarm, latencyLines, cardStyle, historyDays, remarkPlacement }: {
   /** 保留分组信息，shown 为筛选并排序后的列表。 */
   view: ReturnType<typeof groupView>
+  authed: boolean
   /** 原始选中值（null = 全部，"" = 未分组）：只在归一化后回写时用，见下面的 effect。 */
   group: string | null
   onGroup: (group: string | null) => void
@@ -673,6 +676,7 @@ function NodeList({ view, group, onGroup, sort, onSort, onReverseSort, onOpen, o
   remarkPlacement: RemarkPlacement
 }) {
   const { groups, current, shown, tabs, total, showTabs } = view
+  const ipv4AOf = (node: Node) => nodeIpv4A(node, authed)
   // 首屏先画一屏的量，剩下的分帧补上（见 useProgressive）。
   const list = shown.slice(0, useProgressive(shown.length))
   // 归一化后的值回写给 App（悬空的选中态被回落时纠正一次，见 groupView 的注释）。
@@ -707,11 +711,12 @@ function NodeList({ view, group, onGroup, sort, onSort, onReverseSort, onOpen, o
       {total === 0 ? (
         <p className="py-16 text-center text-sm text-muted-foreground">还没有节点</p>
       ) : cardStyle === "compact" ? (
-        <CompactList nodes={list} onOpen={onOpen} onWarm={onWarm} historyDays={historyDays} remarkPlacement={remarkPlacement} />
+        <CompactList nodes={list} ipv4AOf={ipv4AOf} onOpen={onOpen} onWarm={onWarm} historyDays={historyDays} remarkPlacement={remarkPlacement} />
       ) : (
         <div data-card-style={cardStyle} className={`grid items-start gap-3 sm:grid-cols-2 lg:grid-cols-3 ${cardStyle === "detailed" ? "" : "xl:grid-cols-4"}`}>
           {list.map((n) => (
-            <NodeCard key={n.id} node={n} onOpen={() => onOpen(n.id)} onWarm={onWarm} latencyLines={latencyLines} cardStyle={cardStyle} remarkPlacement={remarkPlacement} />
+            <NodeCard key={n.id} node={n} ipv4A={ipv4AOf(n)} onOpen={() => onOpen(n.id)} onWarm={onWarm}
+              latencyLines={latencyLines} cardStyle={cardStyle} remarkPlacement={remarkPlacement} />
           ))}
         </div>
       )}

@@ -1,6 +1,7 @@
 /// <reference types="node" />
 import assert from "node:assert/strict"
 import { groupView, groupsOf, safeNodes, sample, speedHistory, type Node } from "./api.ts"
+import { nodeIpv4A } from "./node-address.ts"
 
 const node = { id: 1, name: "测试节点", sort: 0, public: true, online: true, country: "JP", last_seen: 0,
   os: "Linux", kernel: "", arch: "", virt: "", cpu_name: "", cpu_cores: 1,
@@ -33,6 +34,21 @@ assert.equal(metadata.month_used, undefined)
 assert.equal(node.country, "JP", "validation does not mutate input")
 assert.equal(safeNodes([{ id: 2 }])[0].metrics, null, "missing fields on old hubs have safe defaults")
 console.log("invalid metadata and malformed nodes are isolated")
+
+assert.equal(nodeIpv4A({ ipv4_a: 203 }, false), "203.*.*.*")
+assert.equal(nodeIpv4A({ ipv4_a: 198, ip: "203.0.113.4" }, true), "198.*.*.*")
+assert.equal(nodeIpv4A({ ipv4_a: null, ip: "203.0.113.4" }, true), undefined)
+for (const invalid of [0, 224, -1, 31.5, "203", "<img>"]) {
+  assert.equal(nodeIpv4A({ ipv4_a: invalid as number, ip: "203.0.113.4" }, false), undefined)
+}
+assert.equal(nodeIpv4A({ ip: "203.0.113.4" }, false), undefined)
+assert.equal(nodeIpv4A({ ipv4_pin: "198.51.100.9", ipv4: "203.0.113.4" }, true), "198.*.*.*")
+assert.equal(nodeIpv4A({ ipv4: "192.168.1.2", ip: "203.0.113.4" }, true), "203.*.*.*")
+assert.equal(nodeIpv4A({ addresses: [{ address: "2001:db8::4" }, { address: "203.0.113.4" }] }, true), "203.*.*.*")
+for (const ip of ["100.64.0.1", "172.16.42.1", "169.254.0.1", "2001:db8::4", "203.00.113.4", "203.0.313.4"]) {
+  assert.equal(nodeIpv4A({ ip }, true), undefined)
+}
+console.log("public IPv4 prefixes and the legacy admin fallback only render masked octets")
 
 for (const elapsed of [0, 120, null]) {
   const report = { ...node, last_seen_ago: elapsed }

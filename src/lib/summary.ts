@@ -147,7 +147,7 @@ function categorizedFact(value: string, labels: ReadonlyMap<string, string>): st
   return labels.get(name.toLowerCase()) ?? (name || unreported)
 }
 
-function operatingSystem(value: string): string {
+export function operatingSystem(value: string): string {
   const name = fact(value)
   if (!name) return unreported
   return osFamilies.find(([, pattern]) => pattern.test(name))?.[0] ??

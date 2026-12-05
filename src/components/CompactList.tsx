@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp, ChevronRight } from "lucide-react"
 
 import { Country, deployed } from "@/components/NodeCard"
 import { DetailLoader } from "@/components/DetailLoader"
+import { NodeOsIcon } from "@/components/NodeOsIcon"
 import { Skeleton } from "@/components/ui/skeleton"
 import type { Node } from "@/lib/api"
 import type { RemarkPlacement } from "@/lib/site-settings"
@@ -148,8 +149,9 @@ function Expanded({ node, span, onOpenDetail, onClose, historyDays, remarkPlacem
   )
 }
 
-function Row({ node, span, open, onToggle, onOpenDetail, onWarm, historyDays, remarkPlacement }: {
+function Row({ node, ipv4A, span, open, onToggle, onOpenDetail, onWarm, historyDays, remarkPlacement }: {
   node: Node
+  ipv4A?: string
   span: number
   open: boolean
   onToggle: () => void
@@ -194,11 +196,18 @@ function Row({ node, span, open, onToggle, onOpenDetail, onWarm, historyDays, re
           <span className="flex min-w-0 items-center gap-2">
             <ChevronRight className={`size-3.5 shrink-0 text-muted-foreground/60 transition-transform ${open ? "rotate-90" : ""}`} />
             <Country node={node} />
-            <span className="truncate text-sm font-medium">{node.name}</span>
+            <span className="min-w-0">
+              <span className="block truncate text-sm font-medium">{node.name}</span>
+              {ipv4A && <span data-node-ipv4-a title="IPv4 A 段" className="tnum block whitespace-nowrap font-mono text-[11px] text-muted-foreground">{ipv4A}</span>}
+            </span>
+            <NodeOsIcon os={node.os} kernel={node.kernel} className="ml-auto xl:hidden" />
           </span>
         </td>
         <td className={`${colCls("os")} ${CELL} ${node.os ? "" : "text-muted-foreground"}`}>
-          <span className="block truncate">{node.os ? osName(node.os) : "—"}</span>
+          <span className="flex min-w-0 items-center justify-center gap-1">
+            <NodeOsIcon os={node.os} kernel={node.kernel} />
+            <span className="truncate">{node.os ? osName(node.os) : "—"}</span>
+          </span>
         </td>
         <td className={`${colCls("uptime")} ${CELL} ${deployed(node) ? "" : "text-muted-foreground"}`}>{shortUptime(node)}</td>
         <td className={`${colCls("expiry")} ${CELL} tnum ${expiry.muted ? "text-muted-foreground" : ""} ${expiry.soon ? "font-medium" : ""}`}>{expiry.text}</td>
@@ -246,7 +255,14 @@ function Row({ node, span, open, onToggle, onOpenDetail, onWarm, historyDays, re
 }
 
 /** 紧凑形态的外壳：一张带边框的表，表头一行。展开的行由 CompactList 统一管开合。 */
-export function CompactList({ nodes, onOpen, onWarm, historyDays, remarkPlacement }: { nodes: Node[]; onOpen: (id: number) => void; onWarm?: () => void; historyDays?: number; remarkPlacement?: RemarkPlacement }) {
+export function CompactList({ nodes, ipv4AOf, onOpen, onWarm, historyDays, remarkPlacement }: {
+  nodes: Node[]
+  ipv4AOf: (node: Node) => string | undefined
+  onOpen: (id: number) => void
+  onWarm?: () => void
+  historyDays?: number
+  remarkPlacement?: RemarkPlacement
+}) {
   const span = useSpan()
   // 一次只摊开一行：表格本来就密，同时摊开两块会把上下文冲散。
   const [open, setOpen] = useState<number | null>(null)
@@ -274,6 +290,7 @@ export function CompactList({ nodes, onOpen, onWarm, historyDays, remarkPlacemen
             <Row
               key={n.id}
               node={n}
+              ipv4A={ipv4AOf(n)}
               span={span}
               open={open === n.id}
               onToggle={() => setOpen((cur) => (cur === n.id ? null : n.id))}

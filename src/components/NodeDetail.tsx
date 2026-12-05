@@ -123,8 +123,9 @@ function Fact({ label, value }: { label: string; value?: string | number | null 
   )
 }
 
-export function NodeDetail({ node, embedded = false, onOpenDetail, historyDays, remarkPlacement }: {
+export function NodeDetail({ node, ipv4A, embedded = false, onOpenDetail, historyDays, remarkPlacement }: {
   node: Node
+  ipv4A?: string
   /** 紧凑形态点开一行时的就地渲染：省掉身份行与规格，直接落在延迟上，高度写死。 */
   embedded?: boolean
   /** 就地展开时通往整页详情的口子。不传就不画那个链接。 */
@@ -399,6 +400,7 @@ export function NodeDetail({ node, embedded = false, onOpenDetail, historyDays, 
       <div className="flex items-center gap-2">
         <Country node={node} />
         <h2 className="truncate text-lg font-medium">{node.name}</h2>
+        {ipv4A && <span data-node-ipv4-a title="IPv4 A 段" className="tnum ml-auto shrink-0 font-mono text-xs text-muted-foreground">{ipv4A}</span>}
       </div>
 
       {/* One flat row of facts: what is left after the traffic figures moved

@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge"
 import { Card } from "@/components/ui/card"
 import { LatencyPanel, PeekLatency } from "@/components/Latency"
 import { Meter } from "@/components/Meter"
+import { NodeOsIcon } from "@/components/NodeOsIcon"
 import type { Node } from "@/lib/api"
 import { CYCLES, FOREVER, bytes, daysUntil, money, monthUsage, offlineSeconds, pair, percent, rate, uptime } from "@/lib/format"
 import { remarkChips, type RemarkChip } from "@/lib/notes"
@@ -174,8 +175,9 @@ export function RemarkChips({ chips, max = "full", keep = false }: { chips: Rema
   )
 }
 
-export function NodeCard({ node, onOpen, onWarm, latencyLines, cardStyle, remarkPlacement }: {
+export function NodeCard({ node, ipv4A, onOpen, onWarm, latencyLines, cardStyle, remarkPlacement }: {
   node: Node
+  ipv4A?: string
   onOpen: () => void
   /** 指针或键盘刚落到这张卡片上：先把手头这块 chunk（详情页的图表那 391KB）取回来。 */
   onWarm?: () => void
@@ -273,15 +275,12 @@ export function NodeCard({ node, onOpen, onWarm, latencyLines, cardStyle, remark
       tabIndex={0}
       onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), onOpen())}
     >
-      {/* 一行身份：旗子在前、名字在后。原先的三段（名称 + 国家徽标 / 系统·虚拟化·
-          架构那一行 / 右侧的状态与到期两行）在这里收成一行——列表页一眼要看的是
-          哪台机器、还剩多少余量；系统与到期在详情页写得更全，挤在卡片上只会把
-          名字推到省略号。 */}
+      {/* 旗子和名字在左，单色系统标志固定在标题行右端。 */}
       <div className="flex min-w-0 items-center gap-2">
         <Country node={node} />
         {/* 简约档只把名字加粗一档（参考站是 600），文字与位置照旧。 */}
         <h3 className={`min-w-0 truncate ${plain ? "font-semibold" : "font-medium"}`}>{node.name}</h3>
-        {/* 「详细」档的备注：挂在**标题行右端**——名字下面那一行、读数格、
+        {/* 「详细」档的备注：挂在标题行系统标志旁——名字下面的读数格、
             三枚读数盒一概不动（早先那套「把价格挤进读数盒、把到期日藏起来」的重排已经取消）。
             写法与公开备注那几处一致：逗号分隔＝多枚，一枚一枚各自成卡片。
             ★名字优先：名字那格照旧（可截断），备注这格 `grow basis-0` —— flex 基准尺寸是 0，
@@ -322,7 +321,7 @@ export function NodeCard({ node, onOpen, onWarm, latencyLines, cardStyle, remark
             经典档最下面还有一条分隔线 + 三网延迟）。卡片自己是 role=button，所以点击与
             Enter/空格都要拦在控件里，别让它冒泡成「打开详情页」；浮层挂在同一个 relative 容器内，
             鼠标从图标移到浮层上不会把它关掉。
-            ★ 这两档常驻这枚控件（20px，挂在标题行右端）：没写备注时它照样在，
+            ★ 这两档常驻这枚控件（20px，挂在系统标志旁）：没写备注时它照样在，
             点开是在线时间/价格/到期；「详细」档不挂它——那几项本来就在卡面上写着。 */}
         {peek && (
           // 触摸只走 click 开合，避免 touchEnd 的 pointerleave 先关、随后 click 又打开。
@@ -377,7 +376,9 @@ export function NodeCard({ node, onOpen, onWarm, latencyLines, cardStyle, remark
             )}
           </span>
         )}
+        <NodeOsIcon os={node.os} kernel={node.kernel} className={peek || (detailed && chips.length > 0) ? "" : "ml-auto"} />
       </div>
+      {ipv4A && <div data-node-ipv4-a title="IPv4 A 段" className="tnum mt-1 font-mono text-xs text-muted-foreground">{ipv4A}</div>}
 
       {/* One layout for both states: a disconnected node still knows its
           cores, memory, disk size and traffic totals, and showing those with

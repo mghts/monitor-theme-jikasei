@@ -206,6 +206,7 @@ const CARD_PROBE = (name) => `JSON.stringify((() => {
   const row = h3 ? h3.parentElement : null
   const grid = card.querySelector('.grid.grid-cols-2')
   const note = card.querySelector('[data-remark="title"]')
+  const osLogo = row?.querySelector('[data-node-os]')
   const tagEls = note ? [...note.querySelectorAll('[data-slot="badge"]')] : []
   const boxes = [...card.querySelectorAll('[class*="bg-muted/60"]')]
   return {
@@ -213,6 +214,7 @@ const CARD_PROBE = (name) => `JSON.stringify((() => {
     rowH: row ? Math.round(row.getBoundingClientRect().height) : null,
     gridTop: grid ? Math.round(grid.getBoundingClientRect().top - c.top) : null,
     nameBox: h3 ? rect(h3) : null,
+    osLogo: osLogo ? rect(osLogo) : null,
     nameClipped: h3 ? h3.scrollWidth > h3.clientWidth + 1 : null,
     note: !!note,
     noteBox: note ? rect(note) : null,
@@ -331,6 +333,10 @@ const card = async (name) => {
   return got
 }
 const hover = async (x, y) => { await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none', buttons: 0 }); await sleep(400) }
+const infoBesideLogo = (card, button) => !!button && !!card.osLogo &&
+  Math.abs(card.cardRight - card.osLogo.r - 16) <= 3 &&
+  Math.abs(card.osLogo.x - button.r - 8) <= 1 && Math.abs(card.osLogo.mid - button.mid) <= 1 &&
+  button.mid < card.cardTop + card.gridTop
 
 /* ────────────────── ① 经典：右上角常驻浮层（备注也在里面） ────────────────── */
 console.log('\n── 经典档：右上角常驻信息图标，点开是 在线时间/价格/到期（+备注） ──')
@@ -342,9 +348,8 @@ console.log('\n── 经典档：右上角常驻信息图标，点开是 在线
   check('经典（没写备注）：右上角那枚控件照样在（原生 button、默认收起）',
     basePop.btn?.tag === 'BUTTON' && basePop.btn?.expanded === 'false' && basePop.panel === null, JSON.stringify(basePop.btn))
   check('经典（没写备注）：标题行上没有备注元素（备注只在浮层里）', base.note === false && base.tags.length === 0, JSON.stringify(base.tags))
-  check('经典（没写备注）：控件贴在卡片右上角、且在读数格之上',
-    basePop.btn !== null && Math.abs(base.cardRight - basePop.btn.r - 16) <= 3 && basePop.btn.mid < base.cardTop + base.gridTop,
-    `卡右 ${base.cardRight} / 控件右 ${basePop.btn?.r} / 控件中线 ${basePop.btn?.mid} vs 读数格上沿 ${base.cardTop + base.gridTop}`)
+  check('经典（没写备注）：信息控件和系统图标在标题行右侧并排',
+    infoBesideLogo(base, basePop.btn), JSON.stringify({ info: basePop.btn, system: base.osLogo }))
 
   // 点开：没有备注时就是那三项，没有备注那一排
   // 控件不在时（实现被弄坏/被判据打回）别让整轮崩在这儿：跳过悬停，让下面几条自己报 FAIL。
@@ -470,9 +475,8 @@ console.log('\n── 延迟档：右上角常驻浮层（与经典同一套） 
     `高 ${on.cardH}/${base.cardH} 行 ${on.rowH}/${base.rowH} 格上沿 ${on.gridTop}/${base.gridTop}`)
   check('延迟（写了备注）：卡片正文里没有备注文字（只在浮层里）',
     !on.text.includes('三网优化') && on.note === false, on.text.slice(0, 120))
-  check('延迟（写了备注）：控件贴在卡片右上角、且在读数格之上',
-    onPop.btn !== null && Math.abs(on.cardRight - onPop.btn.r - 16) <= 3 && onPop.btn.mid < on.cardTop + on.gridTop,
-    `卡右 ${on.cardRight} / 控件右 ${onPop.btn?.r} / 控件中线 ${onPop.btn?.mid} vs 读数格上沿 ${on.cardTop + on.gridTop}`)
+  check('延迟（写了备注）：信息控件和系统图标在标题行右侧并排',
+    infoBesideLogo(on, onPop.btn), JSON.stringify({ info: onPop.btn, system: on.osLogo }))
 
   if (onPop.btn) await hover(onPop.btn.x + onPop.btn.w / 2, onPop.btn.mid)
   const hov = await json(POPOVER_PROBE(CARD('节点一')))

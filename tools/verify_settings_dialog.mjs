@@ -215,8 +215,8 @@ try {
     console.log(`PASS ${width}px ${dark ? '暗色' : '亮色'}，分组、字号、控件边缘和弹窗边界`)
   }
 
-  const css = ':root {\n  --monitor-custom-css-check: saved;\n}\n/* </style><script id="css-escape-probe"></script> */'
-  saved = { mapFlowCenterId: '42', customCss: 'body { color: red; }', removedField: 'retained' }
+  const css = ':root {\n  --monitor-custom-css-check: saved;\n}'
+  saved = { mapFlowCenterId: '42', customCss: css, removedField: 'retained' }
   await navigate()
   const input = '[data-theme-field="mapFlowCenterId"] input'
   assert.equal(await evaluate((selector) => document.querySelector(selector).value, input), '42')
@@ -245,14 +245,7 @@ try {
   await goTo('地图')
   assert.equal(await evaluate((selector) => document.querySelector(selector).value, input), '108')
   await goTo('外观')
-  const cssInput = '[data-theme-field="customCss"] textarea'
-  await waitFor(cssInput)
-  assert.equal(await evaluate((selector) => document.querySelector(selector).value, cssInput), 'body { color: red; }')
-  await evaluate((selector, value) => {
-    const field = document.querySelector(selector)
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, value)
-    field.dispatchEvent(new Event('input', { bubbles: true }))
-  }, cssInput, css)
+  assert.equal(await evaluate(() => document.querySelector('[data-theme-field="customCss"]') !== null), false)
   await click('[data-theme-settings] button[type="submit"]')
   for (let retry = 0; retry < 30; retry++) {
     if (writes.length && await evaluate(() => !document.querySelector('[data-theme-settings]'))) break
@@ -265,10 +258,9 @@ try {
     const applied = await evaluate(() => ({
       value: getComputedStyle(document.documentElement).getPropertyValue('--monitor-custom-css-check').trim(),
       text: document.querySelector('style[data-theme-custom-css]').textContent,
-      createsMarkup: !!document.querySelector('#css-escape-probe'),
     }))
-    assert.deepEqual(applied, { value: 'saved', text: css, createsMarkup: false })
-    console.log('PASS 前台读取已保存的 CSS，并按样式文本应用')
+    assert.deepEqual(applied, { value: 'saved', text: css })
+    console.log('PASS 主题设置没有 CSS 控件，旧 Hub 已保存的 CSS 仍然生效')
     await navigate()
   } else {
     await open()

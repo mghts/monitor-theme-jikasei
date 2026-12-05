@@ -2,7 +2,7 @@
   "name": "Monitor M",
   "short": "jikasei",
   "description": "Monitor 第三方主题，提供节点地图、五种列表布局、资源与延迟图表、月度预算和到期提醒。",
-  "version": "1.56.0",
+  "version": "1.56.1",
   "author": "mghts · 原作 akanotanin",
   "url": "https://github.com/mghts/monitor-theme-jikasei",
   "settings_palette": "neutral",
@@ -219,13 +219,6 @@
         }
       ],
       "help": "按北京时间切换时，19:00–07:00 为暗色。"
-    },
-    {
-      "type": "text",
-      "key": "customCss",
-      "label": "自定义 CSS",
-      "default": "",
-      "help": "直接填写 CSS，应用于主题页面。留空恢复主题样式。"
     }
   ]
 }

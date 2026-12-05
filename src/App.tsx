@@ -223,8 +223,9 @@ function useTheme(siteMode: ThemeMode, gruvboxOn: boolean) {
 export default function App() {
   const { config, ready: configReady } = useThemeConfig()
   const { customCss } = config
+  // Compatibility with CSS saved by Monitor M 1.56.0 on older hubs.
   useEffect(() => {
-    if (!customCss.trim()) return
+    if (!customCss?.trim()) return
     const style = document.createElement("style")
     style.dataset.themeCustomCss = ""
     style.textContent = customCss

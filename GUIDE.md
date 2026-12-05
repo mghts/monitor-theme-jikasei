@@ -82,6 +82,10 @@ Hub 明确返回未知时长 `null` 时，仅显示离线状态。
 ## 地图与地区
 
 默认显示旋转的 3D 地球，可切换为同配色的 2D 世界地图。底图随主题提供，不请求外部地图服务。
+两种视图均显示国界。当前顶部分组中有节点的国家或地区自动以主题强调色填充，在线与离线节点均计入。
+高亮使用节点最终确认或解析出的国家码，随节点列表和顶部分组更新。地区筛选、搜索和系统条目生效时，地图仍按顶部分组高亮。
+国界数据覆盖全部 249 个 ISO 3166-1 两字母代码，使用 Natural Earth 的实际控制边界口径。
+微型国家和岛屿按地理比例绘制，默认缩放下可能小于一个像素。可通过信标定位。
 3D 使用正射投影、静态经纬网与地点引线；2D 使用等距矩形投影，完整世界保持 2:1 比例，
 在与 3D 相同的画布中居中显示，不显示两侧引线、网格与投影说明。
 两种模式共用较暗的陆地、岸线及线路配色；3D 仅在球缘叠加暗影。
@@ -287,6 +291,20 @@ macOS 的 `COPYFILE_DISABLE=1` 避免 AppleDouble 文件进入包。
 每批修改发布一版，修复递增 patch，新兼容功能递增 minor，破坏兼容性递增 major。
 同步 `package.json`、`theme.json` 和 `package-lock.json`，使用不带 `v` 的数字 tag `x.x.x`。
 通过检查与相关浏览器回归后，提交并推送 `master` 与 tag 至 `origin`，发布 GitHub Release 并验证资产可下载。
+
+### 重建国界数据
+
+国界来自 Natural Earth v5.1.2 仓库快照中的 1:10m Admin 0 Map Units（数据层版本 5.1.1）。
+构建脚本按国家码合并地图单元、保留每个单元的主要轮廓并简化共享边线，生成主题内置的 TopoJSON。 [Natural Earth 数据说明](https://www.naturalearthdata.com/downloads/10m-cultural-vectors/10m-admin-0-details/) · [公有领域许可](https://www.naturalearthdata.com/about/terms-of-use/)
+
+```sh
+map_source_dir="$(mktemp -d)"
+curl -fL -o "$map_source_dir/units.geojson" \
+  https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_10m_admin_0_map_units.geojson
+npm install --prefix "$map_source_dir" --save-exact \
+  d3-geo@3.1.2 topojson-client@3.1.0 topojson-server@3.0.1 topojson-simplify@3.0.3
+node tools/build_map_geography.mjs "$map_source_dir/units.geojson" src/lib/map-geography.json "$map_source_dir"
+```
 发布包不自动安装或升级线上探针。
 
 ## 来源与许可

@@ -3,11 +3,11 @@ import { ChevronLeft, ChevronRight, Minus, Pause, Play, Plus, X } from "lucide-r
 import { Dialog, Tooltip } from "radix-ui"
 
 import {
-  camera, clampLat, globeNodes, globeProfile, graticule, inkWidthWith, landPaths, layoutLabels,
-  GLOBE_LABEL, GLOBE_ZOOM, prepareRings, groupedRegionRows, paginateRegionRows, VIEW, wrapLon, zoomView, type Placed, type PlacedLabel, type Quality,
+  camera, clampLat, globeNodes, globeProfile, graticule, inkWidthWith, layoutLabels,
+  GLOBE_LABEL, GLOBE_ZOOM, groupedRegionRows, paginateRegionRows, VIEW, wrapLon, zoomView, type Placed, type PlacedLabel,
 } from "@/lib/globe"
-import { COARSE_WORLD_OUTLINES, WORLD_OUTLINES } from "@/lib/world"
-import { flatCamera, flatNodes, mapHitAreas, mapPaths, mapViewport, prepareMapRings, type FlatNode } from "@/lib/map"
+import { flatCamera, flatNodes, mapHitAreas, mapViewport, type FlatNode } from "@/lib/map"
+import { flatGeographyProjection, geographyPaths, globeGeographyProjection } from "@/lib/map-geography"
 import { flowMapBounds, globeFlowPaths, globeFlowPoint, globeFlowView, mapFlowPaths, prepareGlobeFlows } from "@/lib/map-flow"
 import type { Node } from "@/lib/api"
 import type { MapLocations } from "@/lib/map-locations"
@@ -15,8 +15,7 @@ import { Button } from "@/components/ui/button"
 
 /**
  * 列表页顶部的「节点地球」：正射投影的一颗地球，每个地点一枚信标、一条引线连到左右两摞
- * 地点标签上，旁边列出地区。2D 只显示可点击的节点标记，地图按可用区域铺开。
- * 几何与排布在 `@/lib/globe` 与 `@/lib/map` 里。
+ * 地点标签上，旁边列出地区。2D 不显示地点引线，两种视图共用国界和国家高亮。
  *
  * 这一层负责 3D/2D 切换、重画、旋转、缩放、节点点击与地区筛选。
  * 数据（节点 → 针的落点）只在节点列表变了时算一次。
@@ -46,6 +45,7 @@ const WHEEL_ZOOM_DELTA = 80
 let labelCtx: CanvasRenderingContext2D | null | undefined
 const MAP_MODE_KEY = "jikasei:map_mode"
 const MAP_SPIN_KEY = "jikasei:map_spin"
+const profile = globeProfile("medium")
 type MapMode = "3d" | "2d"
 
 function savedMode(): MapMode {
@@ -96,22 +96,8 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
   onWarm: () => void
 }) {
   const narrow = useNarrow()
-  /**
-   * ★ 窄屏（≤720px）**不再降档**。2026-10-07 站长看过手机上的 low 档之后说「地球太简陋了」——
-   * 那一档只有 104 个点的粗岸线（一格 60° 的网、不画扫掠、不画引线），确实就是一张草图。
-   * 现在跟桌面同档：detailed 岸线（79 环 / 1483 点，但每帧只投影**正面那一半**，约 500 点）、
-   * 30° 经纬网与地点引线。代价是手机上每帧多做约 4 倍的点与路径字符串 ——
-   * **真机若发烫或掉帧，回退就是下面那个开关改回 `true`（一行）**，别犹豫。
-   */
-  const NARROW_LOW_TIER = false
-  const quality: Quality = narrow && NARROW_LOW_TIER ? "low" : "medium"
-  const profile = useMemo(() => globeProfile(quality), [quality])
-  const prep = useMemo(
-    () => prepareRings(profile.land === "coarse" ? COARSE_WORLD_OUTLINES : WORLD_OUTLINES),
-    [profile],
-  )
-  const flatPrep = useMemo(() => prepareMapRings(WORLD_OUTLINES), [])
   const points = useMemo(() => globeNodes(nodes, locations), [nodes, locations])
+  const activeCodes = useMemo(() => new Set(points.map((point) => point.code)), [points])
   const labelCount = points.length
   const pointByKey = useMemo(() => new Map(points.map((point) => [point.key, point])), [points])
   const nodeById = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes])
@@ -200,9 +186,9 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
     const base = zoomView(GLOBE_ZOOM.default, labelCount)
     return globeFlows.length ? globeFlowView(base) : base
   }, [labelCount, globeFlows.length])
-  const frame = mode === "2d"
+  const frame = useMemo(() => mode === "2d"
     ? { w: viewport.w, h: viewport.h, cx: viewport.w / 2, cy: viewport.bounds.y + viewport.bounds.h / 2, r: viewport.bounds.w / 2 }
-    : { ...globeViewport, r: globeViewport.r * zoom / GLOBE_ZOOM.default }
+    : { ...globeViewport, r: globeViewport.r * zoom / GLOBE_ZOOM.default }, [mode, viewport, globeViewport, zoom])
   const mapBounds = viewport.bounds
   const reduced = useReducedMotion()
   const pageVisible = useSyncExternalStore(subscribeVisibility, () => !document.hidden)
@@ -300,7 +286,7 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
     }
     raf = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(raf)
-  }, [spinning, profile.idleMs])
+  }, [spinning])
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button || !e.isPrimary || drag.current) return
@@ -477,11 +463,13 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
   const canvasTop = frame.cy - canvasHeight / 2
   const labelMax = canvasWidth / 2 - frame.r - LABEL_EDGE_INSET
 
-  // ★ 每一帧在这里算一遍：岸线（几百个点）、经纬网和节点标记。
-  // 这些函数都是纯的（标签左右侧的记忆那个 Map 由调用方持有），没有副作用。
+  // 只在相机、画布或国家集合变化时重新投影底图。
   const cam = camera(view.lon, view.lat, frame)
-  const flat = flatCamera(flatView.lon, flatLat, zoom, mapBounds)
-  const land = mode === "3d" ? landPaths(cam, prep) : mapPaths(flat, flatPrep)
+  const flat = useMemo(() => flatCamera(flatView.lon, flatLat, zoom, mapBounds), [flatView.lon, flatLat, zoom, mapBounds])
+  const projection = useMemo(() => mode === "3d"
+    ? globeGeographyProjection(view.lon, view.lat, frame)
+    : flatGeographyProjection(flat), [mode, view.lon, view.lat, frame, flat])
+  const geography = useMemo(() => geographyPaths(projection, activeCodes), [projection, activeCodes])
   const wires = mode === "3d" ? graticule(cam, profile, null) : []
   const flatPoints = mode === "2d" ? flatNodes(points, flat) : []
   // ★ 这里读 ref 是有意的，也是这套排布必须的：那两个字是**跨帧记忆**——
@@ -575,8 +563,10 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
             {mode === "3d" && <>
               <circle className="globe-ocean" cx={frame.cx} cy={frame.cy} r={frame.r} />
             </>}
-            {land.fill && <path className="globe-land" d={land.fill} />}
-            {land.stroke && <path className="globe-coast" d={land.stroke} />}
+            {geography.land && <path className="globe-land" d={geography.land} />}
+            {geography.highlights.map(({ code, d }) => <path key={code} className="globe-country" data-map-country={code} d={d} />)}
+            {geography.coast && <path className="globe-coast" d={geography.coast} />}
+            {geography.borders && <path className="globe-border" d={geography.borders} />}
             {wires.map((wire, i) => (
               <path
                 key={i}

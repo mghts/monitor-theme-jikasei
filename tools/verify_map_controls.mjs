@@ -9,6 +9,7 @@
 // MAP_CHECK_GROUP=appearance 验收简化界面、地点标签及放大的球体布局。
 // MAP_CHECK_GROUP=gestures 验收鼠标滚轮、双轴拖动、触屏滚动与固定画布。
 // MAP_CHECK_GROUP=colors 验收四套主题下的地图配色、陆海层次与流动线对比度。
+// MAP_CHECK_GROUP=countries 验收国界、高亮填充、地区/顶部分组与实时节点变化。
 // MAP_CHECK_GROUP=compact 验收缩短面板、地区分页、触屏/键盘和实时数据变化。
 // MAP_CHECK_GROUP=pagination 保持系统滚动条可见，验收按高度分页、无内部滚动与2D/3D共用画布。
 // 再设 MAP_LOCATION_NEIGHBORS_ONLY=1 可仅复验 Tokyo→Osaka→Tokyo 连续悬停。
@@ -38,9 +39,10 @@ const FLOW_ONLY = process.env.MAP_CHECK_GROUP === 'flow'
 const APPEARANCE_ONLY = process.env.MAP_CHECK_GROUP === 'appearance'
 const GESTURES_ONLY = process.env.MAP_CHECK_GROUP === 'gestures'
 const COLORS_ONLY = process.env.MAP_CHECK_GROUP === 'colors'
+const COUNTRIES_ONLY = process.env.MAP_CHECK_GROUP === 'countries'
 const COMPACT_ONLY = process.env.MAP_CHECK_GROUP === 'compact'
 const PAGINATION_ONLY = process.env.MAP_CHECK_GROUP === 'pagination'
-const TARGETED = INTERACTIONS_ONLY || LOCATIONS_ONLY || LOCATION_CONFIRMATION_ONLY || MOBILE_LAYOUT_ONLY || FLOW_ONLY || APPEARANCE_ONLY || GESTURES_ONLY || COLORS_ONLY || COMPACT_ONLY || PAGINATION_ONLY
+const TARGETED = INTERACTIONS_ONLY || LOCATIONS_ONLY || LOCATION_CONFIRMATION_ONLY || MOBILE_LAYOUT_ONLY || FLOW_ONLY || APPEARANCE_ONLY || GESTURES_ONLY || COLORS_ONLY || COUNTRIES_ONLY || COMPACT_ONLY || PAGINATION_ONLY
 const TOUCH_ONLY = INTERACTIONS_ONLY && process.env.MAP_INTERACTION_TOUCH_ONLY === '1'
 let servingDist = MOBILE_LAYOUT_ONLY ? BASELINE_DIST || DIST : TARGETED ? DIST : BASELINE_DIST || DIST
 const CHROME = process.env.CHROME_PATH || [
@@ -123,6 +125,12 @@ let gruvboxOn = false
 let chrome, chromeError, ws
 let commandId = 0
 const pending = new Map()
+function sendNodeSnapshot(socket, center) {
+  const payload = Buffer.from(JSON.stringify({ nodes, hub_node_id: center }))
+  const header = Buffer.from([0x81, 126, 0, 0])
+  header.writeUInt16BE(payload.length, 2)
+  socket.write(Buffer.concat([header, payload]))
+}
 const check = (name, ok, detail = '') => {
   results.push({ name, ok: !!ok, detail })
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? ' — ' + detail : ''}`)
@@ -152,11 +160,7 @@ server.on('upgrade', (req, socket) => {
   flowSocket = socket
   const accept = createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64')
   socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n')
-  // The seven-node migration fixture fits the 16-bit WebSocket text frame.
-  const payload = Buffer.from(JSON.stringify({ nodes, hub_node_id: streamHubNodeId }))
-  const header = Buffer.from([0x81, 126, 0, 0])
-  header.writeUInt16BE(payload.length, 2)
-  socket.write(Buffer.concat([header, payload]))
+  sendNodeSnapshot(socket, streamHubNodeId)
   socket.on('error', () => socket.destroy())
   socket.on('data', (frame) => { if ((frame[0] & 0x0f) === 8) socket.destroy() })
 })
@@ -1891,6 +1895,70 @@ async function paginationChecks() {
   gruvboxOn = false
 }
 
+async function countryChecks() {
+  const original = nodes
+  nodes = [
+    makeNode(61, '德国节点', 'DE', '常用'),
+    makeNode(62, '法国离线节点', 'FR', '常用', false),
+    makeNode(63, '新加坡节点', 'SG', '常用'),
+    makeNode(64, '已确认日本节点', 'US', '常用'),
+    makeNode(65, '未定位节点', '', '常用'),
+    makeNode(66, '巴西节点', 'BR', '其他'),
+  ]
+  locationSettings = { mapNodeLocations: '64|JP|Tokyo|139.6917|35.6895' }
+  streamHubNodeId = 61
+  const readCodes = () => evaluate(() => [...document.querySelectorAll('[data-map-country]')].map((path) => path.dataset.mapCountry).sort())
+  const groupTab = (name) => evaluate((value) => [...document.querySelectorAll('.group-tab')].find((button) => button.firstChild?.textContent.trim() === value)?.click(), name)
+  await preferences('2d', '0')
+  check('2D：高亮覆盖离线节点、小国和已更正的国家；未定位节点无额外高亮', JSON.stringify(await readCodes()) === JSON.stringify(['BR', 'DE', 'FR', 'JP', 'SG']))
+  const geometry = await evaluate(() => {
+    const svg = document.querySelector('[data-map-canvas]')
+    const { x, y, width: w, height: h } = svg.querySelector('[data-map-bounds]').getBBox()
+    const inside = (selector, lon, lat) => svg.querySelector(selector)?.isPointInFill(new DOMPoint(x + w * (lon + 180) / 360, y + h * (90 - lat) / 180))
+    const germany = '[data-map-country="DE"]'
+    const france = '[data-map-country="FR"]'
+    const border = svg.querySelector('.globe-border')
+    return {
+      borders: !!border?.getTotalLength() && getComputedStyle(border).stroke !== 'none',
+      germany: inside(germany, 10, 51) && !inside(germany, 2, 46) && !inside(germany, 19, 52),
+      france: inside(france, 2, 46) && !inside(france, 10, 51),
+      otherLand: inside('.globe-land', 19, 52) && !inside('.globe-land', -40, 0),
+      small: svg.querySelector('[data-map-country="SG"]').getBBox().width > 0,
+    }
+  })
+  check('2D：真实国界与独立国土填充，无节点的普通陆地及海域保持可辨', Object.values(geometry).every(Boolean), JSON.stringify(geometry))
+  await screenshot('countries-2d-desktop')
+  await groupTab('常用')
+  check('顶部分组切换移除组外高亮', JSON.stringify(await readCodes()) === JSON.stringify(['DE', 'FR', 'JP', 'SG']))
+  await evaluate(() => document.querySelector('[data-region-key="DE"]').click())
+  await waitFor(() => document.querySelectorAll('[data-slot="card"] h3').length === 1)
+  check('点击地区筛选列表，仍高亮顶部分组的其他国家', JSON.stringify(await readCodes()) === JSON.stringify(['DE', 'FR', 'JP', 'SG']))
+  nodes = [...nodes.filter((node) => node.id !== 61), makeNode(67, '西班牙节点', 'ES', '常用')]
+  sendNodeSnapshot(flowSocket, 62)
+  await waitFor(() => document.querySelector('[data-map-country="ES"]') && !document.querySelector('[data-map-country="DE"]'))
+  check('实时完整快照同步新增与移除的高亮，无须刷新', JSON.stringify(await readCodes()) === JSON.stringify(['ES', 'FR', 'JP', 'SG']))
+  await media(true)
+  await preferences('3d', '0')
+  check('3D：剔除背面高亮，正面仍绘制国界与已确认国家', await evaluate(() => {
+    const svg = document.querySelector('[data-map-canvas]')
+    const japan = svg.querySelector('[data-map-country="JP"]')
+    const { x, y, width, height } = japan.getBBox()
+    const { cameraCx, cameraCy, cameraR } = svg.dataset
+    return svg.querySelector('.globe-border')?.getTotalLength() > 0 && !svg.querySelector('[data-map-country="BR"]')
+      && width > 0 && height > 0 && Math.hypot(x + width / 2 - cameraCx, y + height / 2 - cameraCy) < Number(cameraR)
+  }))
+  await screenshot('countries-3d-desktop')
+  await viewport(390, 844)
+  await screenshot('countries-3d-mobile')
+  await mode('2d')
+  check('手机切回 2D 后恢复全球高亮', (await readCodes()).includes('BR') && !(await state()).overflow)
+  await screenshot('countries-2d-mobile')
+  nodes = original
+  streamHubNodeId = undefined
+  flowSocket?.destroy()
+  locationSettings = {}
+}
+
 async function colorChecks() {
   const sample = () => evaluate(async () => {
     const svg = document.querySelector('svg[data-map-canvas]')
@@ -1907,7 +1975,7 @@ async function colorChecks() {
     copy(svg, clone)
     const cloneModel = clone.querySelector('g[aria-hidden="true"]')
     for (const child of [...clone.children]) if (child.tagName !== 'defs' && child !== cloneModel) child.remove()
-    for (const path of cloneModel.querySelectorAll('.globe-coast,.globe-wire')) path.remove()
+    for (const path of cloneModel.querySelectorAll('.globe-coast,.globe-wire,.globe-border,.globe-country')) path.remove()
     const bounds = svg.viewBox.baseVal
     clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
     clone.setAttribute('width', bounds.width)
@@ -1916,7 +1984,8 @@ async function colorChecks() {
     canvas.width = Math.ceil(bounds.width * 3)
     canvas.height = Math.ceil(bounds.height * 3)
     const ctx = canvas.getContext('2d')
-    ctx.fillStyle = getComputedStyle(panel).backgroundColor
+    const cardSurface = panel.closest('[data-home-panel]') ?? panel
+    ctx.fillStyle = getComputedStyle(cardSurface).backgroundColor
     ctx.fillRect(0, 0, canvas.width, canvas.height)
     const card = [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3)
     const image = new Image()
@@ -1942,8 +2011,12 @@ async function colorChecks() {
       return [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3)
     }
     const paint = (selector, key = 'stroke') => rgb(getComputedStyle(svg.querySelector(selector))[key])
+    const country = svg.querySelector('.globe-country')
+    const border = svg.querySelector('.globe-border')
     return {
       land, sea, card, landFill: paint('.globe-land', 'fill'), coast: paint('.globe-coast'),
+      country: country ? paint('.globe-country', 'fill') : null,
+      border: border ? paint('.globe-border') : null,
       page: rgb(getComputedStyle(document.body).backgroundColor),
       themeColor: rgb(document.querySelector('meta[name="theme-color"]').content),
       track: paint('.globe-flow-route[data-active="true"] .globe-flow-track:not(.globe-flow-back)'),
@@ -1985,7 +2058,8 @@ async function colorChecks() {
           }
           const gap = dark ? brightness(land) - brightness(sea) : brightness(sea) - brightness(land)
           check(tag + '：真实填充陆海分明', colors.land.length > 20 && colors.sea.length > 20 && gap >= 18, 'land=' + land.map(Math.round) + ', sea=' + sea.map(Math.round) + ', gap=' + gap.toFixed(1))
-          const backgrounds = [land, sea, colors.card]
+          check(tag + '：国界与高亮颜色区别于普通陆地', colors.country && colors.border && contrast(colors.country, colors.landFill) >= 1.3 && contrast(colors.border, colors.landFill) >= 1.4)
+          const backgrounds = [land, sea, colors.card, ...(colors.country ? [colors.country] : [])]
           const track = Math.min(...backgrounds.map((bg) => contrast(over(colors.track, colors.trackOpacity, bg), bg)))
           const pulse = Math.min(...backgrounds.map((bg) => contrast(colors.pulse, bg)))
           const center = Math.min(...backgrounds.map((bg) => contrast(colors.center, bg)))
@@ -2006,7 +2080,7 @@ async function colorChecks() {
         if (!before) {
           const key = [palette, dark ? 'dark' : 'light'].join('/')
           const globe = captures.get(key + '/3d'), flat = captures.get(key + '/2d')
-          check(key + '：两种地图共用陆地、岸线与流动线色值', ['landFill', 'coast', 'track', 'pulse', 'center'].every((name) => JSON.stringify(globe[name]) === JSON.stringify(flat[name])))
+          check(key + '：两种地图共用底图、高亮与流动线色值', ['landFill', 'coast', 'country', 'border', 'track', 'pulse', 'center'].every((name) => JSON.stringify(globe[name]) === JSON.stringify(flat[name])))
           check(key + '：3D 中部陆地与 2D 的明度差不超过 8', Math.abs(brightness(mean(globe.land)) - brightness(mean(flat.land))) <= 8)
         }
       }
@@ -2082,6 +2156,7 @@ try {
   if (APPEARANCE_ONLY) await appearanceChecks()
   if (GESTURES_ONLY) await gestureChecks()
   if (COLORS_ONLY) await colorChecks()
+  if (COUNTRIES_ONLY) await countryChecks()
   if (COMPACT_ONLY) await compactRegionChecks()
   if (PAGINATION_ONLY) await paginationChecks()
   if (LOCATION_CONFIRMATION_ONLY) await locationConfirmationChecks()
@@ -2281,7 +2356,7 @@ try {
   await aggregateMarkerChecks()
   await flowChecks()
   }
-  if (!MOBILE_LAYOUT_ONLY && !FLOW_ONLY && !APPEARANCE_ONLY && !GESTURES_ONLY && !COLORS_ONLY && !COMPACT_ONLY && !PAGINATION_ONLY && !LOCATION_CONFIRMATION_ONLY) {
+  if (!MOBILE_LAYOUT_ONLY && !FLOW_ONLY && !APPEARANCE_ONLY && !GESTURES_ONLY && !COLORS_ONLY && !COUNTRIES_ONLY && !COMPACT_ONLY && !PAGINATION_ONLY && !LOCATION_CONFIRMATION_ONLY) {
     if (!LOCATIONS_ONLY) await nodeInteractionChecks()
     if (!TOUCH_ONLY) await smallLocationChecks()
   }

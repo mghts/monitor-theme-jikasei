@@ -36,6 +36,8 @@
 ## 必须保留的行为与口径
 
 - 地图默认为旋转的 3D，暂停恢复不能跳跃。界面不显示扫掠经线、投影底注和其横线。
+  2D/3D 共用离线国界、岸线与国家填充数据。高亮按当前顶部分组节点解析后的国家码计算，
+  离线节点计入；地区筛选、搜索与系统条目不缩小高亮范围。国界数据须覆盖 249 个 ISO 两字母代码。
   同地点合并为一个信标，悬停展示全部成员，点击多成员信标先选择节点；信标与命中区随缩放变化。
   3D 每个地点一组代码与城市名标签及引线，信标旁不显示台数；2D 不显示两侧引线。
   流向可自动跟随实时或 REST 节点快照的 `hub_node_id`、手动指定节点或关闭。旧配置保留手动设置，
@@ -114,6 +116,7 @@
 - 地图配色改动运行 `MAP_CHECK_GROUP=colors node tools/verify_map_controls.mjs`，覆盖四套主题的
   真实填充、2D/3D 色值一致性、线路与光点对比度及桌面/手机截图；可用 `MAP_BASELINE_DIST` 指向旧构建作明度对比。
   流动线相关改动还需运行 `MAP_CHECK_GROUP=flow node tools/verify_map_controls.mjs`。
+- 国界和国家高亮改动运行 `MAP_CHECK_GROUP=countries node tools/verify_map_controls.mjs`。
 - 地图高度或地区分页改动运行 `MAP_CHECK_GROUP=compact node tools/verify_map_controls.mjs`，
   配合 `MAP_BASELINE_DIST` 对比旧面板高度；同时运行 `MAP_CHECK_GROUP=appearance` 检查缩放与标签防裁。
 - 地图鼠标与触摸交互改动运行 `MAP_CHECK_GROUP=gestures node tools/verify_map_controls.mjs`。

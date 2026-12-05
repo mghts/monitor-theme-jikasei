@@ -1,8 +1,9 @@
 import assert from "node:assert/strict"
 import { flatCamera, flatNodes, MAP_BOUNDS, MAP_VIEW, mapGraticule, mapHitAreas, mapLabelCamera, mapPaths, mapViewport, prepareMapRings } from "./map.ts"
 import { flowMapBounds, globeFlowPaths, globeFlowPoint, globeFlowView, mapFlowPaths, prepareGlobeFlows } from "./map-flow.ts"
+import { flatGeographyProjection, geographyPaths, globeGeographyProjection } from "./map-geography.ts"
 import { camera as globeCamera, zoomView, type GlobeNode } from "./globe.ts"
-import { COARSE_WORLD_OUTLINES, WORLD_OUTLINES, type Ring } from "./world.ts"
+import { COARSE_WORLD_OUTLINES, COUNTRY_LL, WORLD_OUTLINES, type Ring } from "./world.ts"
 
 type Point = [number, number]
 const paths = (path: string): Point[][] => path.split("M").slice(1).map((part) => {
@@ -68,6 +69,33 @@ assert.equal(flatCamera(0, 0, 150).at(0, 80)!.visible, false)
 assert.equal(flatCamera(0, 0, 50).at(180, 90)!.visible, true)
 assert.deepEqual(flatCamera(170, 30).at(-190, 30), { x: 230, y: 115, visible: true })
 close(flatCamera(170, 0).at(-170, 0)!.x, 230 + 420 / 18)
+
+const fullGeography = flatGeographyProjection(camera)
+const allCodes = Object.keys(COUNTRY_LL)
+const countries = geographyPaths(fullGeography, new Set(allCodes))
+assert.equal(allCodes.length, 249)
+assert.deepEqual(countries.highlights.map(({ code }) => code), allCodes, "所有国家码均有可投影面积")
+assert.ok(countries.borders && !countries.borders.includes("Z"), "使用开放的国界线，无须描绘人工封口")
+const russia = paths(countries.highlights.find(({ code }) => code === "RU")!.d)
+const leftRussia = fullGeography([-175, 66])!
+const rightRussia = fullGeography([150, 67])!
+assert.ok(inside(russia, ...leftRussia) && inside(russia, ...rightRussia), "俄罗斯国土在日期线两侧正常绘出")
+assert.ok(!inside(russia, ...fullGeography([-40, 65])!), "跨日期线的国家没有填到格陵兰一侧")
+
+const geographyCamera = flatCamera(175, 27, 150)
+const flatGeography = flatGeographyProjection(geographyCamera)
+const moved = geographyCamera.at(-175, 43)!
+const [movedX, movedY] = flatGeography([-175, 43])!
+close(movedX, moved.x, "平移缩放后底图与信标经度对齐")
+close(movedY, moved.y, "平移缩放后底图与信标纬度对齐")
+const globeFrame = zoomView(100)
+const globeGeography = globeGeographyProjection(137, 35, globeFrame)
+const pin = globeCamera(137, 35, globeFrame).at(139.69, 35.68)!
+const [globeX, globeY] = globeGeography([139.69, 35.68])!
+close(globeX, pin.x, "旋转后底图与信标经度对齐")
+close(globeY, pin.y, "旋转后底图与信标纬度对齐")
+const visibleCountries = geographyPaths(globeGeography, new Set(["JP", "BR", "ZZ"]))
+assert.deepEqual(visibleCountries.highlights.map(({ code }) => code), ["JP"], "背面和未知国家无填充")
 
 // 组件的中央边框给标签留空间；缩放只改变内部投影，viewport 与中心保持不变。
 const bounds = { x: 100, y: 40, w: 260, h: 130 }

@@ -51,12 +51,14 @@
   --globe-ocean: #f1f1f1;
   --globe-land: #bdbdbd;
   --globe-coast: #8d8d8d;
+  --globe-border: #7a8182;
+  --globe-country: #78a3ac;
   --globe-outline: #a3a3a3;
   --globe-grid: #cfcfcf;
   --globe-rim: rgb(0 0 0 / 12%);
-  --globe-flow: #3d5352;
-  --globe-flow-pulse: #234743;
-  --globe-flow-center: #785722;
+  --globe-flow: #28403e;
+  --globe-flow-pulse: #173634;
+  --globe-flow-center: #624313;
   --globe-pin-online: #26794f;
   --globe-pin-offline: #b94e4f;
   --globe-pin-detail: #fff0ec;
@@ -121,12 +123,14 @@
   --globe-ocean: #1e201f;
   --globe-land: #38362f;
   --globe-coast: #6d685d;
+  --globe-border: #717970;
+  --globe-country: #376169;
   --globe-outline: #716b5e;
   --globe-grid: #343833;
   --globe-rim: rgba(8, 9, 8, 0.22);
-  --globe-flow: #8aa09a;
-  --globe-flow-pulse: #bdcbb8;
-  --globe-flow-center: #c3a270;
+  --globe-flow: #b3c9bf;
+  --globe-flow-pulse: #d2ddce;
+  --globe-flow-center: #d1ae7c;
   --globe-pin-online: #7dd49e;
   --globe-pin-offline: #e98b84;
   --globe-pin-detail: #fff0ec;
@@ -149,9 +153,11 @@
   --chart-9: #b16286;
   --ok: #79740e;
   --warn: #b57614;
-  --globe-flow: #3c5238;
-  --globe-flow-pulse: #2d4935;
-  --globe-flow-center: #76551f;
+  --globe-border: #7f836f;
+  --globe-country: #9ba979;
+  --globe-flow: #2b4028;
+  --globe-flow-pulse: #223a29;
+  --globe-flow-center: #654518;
   --globe-pin-online: #79740e;
   --globe-pin-offline: #9d0006;
   --globe-pin-detail: #fbf1c7;
@@ -191,12 +197,14 @@
   --globe-ocean: #222522;
   --globe-land: #423d32;
   --globe-coast: #7a6d55;
+  --globe-border: #797e66;
+  --globe-country: #576447;
   --globe-outline: #7a6d55;
   --globe-grid: #3c4037;
   --globe-rim: rgba(12, 14, 12, 0.24);
-  --globe-flow: #9da987;
-  --globe-flow-pulse: #c8ca9e;
-  --globe-flow-center: #c6a56a;
+  --globe-flow: #bfcba7;
+  --globe-flow-pulse: #e4e4ba;
+  --globe-flow-center: #dbb782;
   --globe-pin-online: #b8bb26;
   --globe-pin-offline: #fb4934;
   --globe-pin-detail: #fbf1c7;
@@ -569,7 +577,9 @@
 
 .globe-ocean { fill: var(--globe-ocean); }
 .globe-land { fill: var(--globe-land); stroke: none; stroke-linejoin: round; stroke-linecap: round; }
+.globe-country { fill: var(--globe-country); stroke: var(--globe-country); stroke-width: 0.9; stroke-linejoin: round; vector-effect: non-scaling-stroke; pointer-events: none; }
 .globe-coast { fill: none; stroke: var(--globe-coast); stroke-width: 0.55; }
+.globe-border { fill: none; stroke: var(--globe-border); stroke-width: 0.55; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; pointer-events: none; }
 .globe-disk { fill: url(#globe-shade); stroke: var(--globe-outline); stroke-width: 0.85; }
 .globe-wire { fill: none; stroke: var(--globe-grid); }
 .globe-stem { fill: none; stroke: var(--muted-foreground); stroke-width: 0.75; stroke-opacity: 0.65; }

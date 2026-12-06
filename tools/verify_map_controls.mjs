@@ -1324,11 +1324,23 @@ async function flowChecks() {
     }
     const visible = (path) => sample(path).some((p) => contains(frame, p))
     const labels = [...svg.querySelectorAll('.globe-label,.globe-stem')]
-    const boxes = [...svg.querySelectorAll('.globe-label')].map((label) => label.getBBox())
+    const text = [...svg.querySelectorAll('.globe-label')]
+    const trackBoxes = paths.map((path) => path.getBBox())
+    // 光点沿同一条轨迹，按 2px 描边另留半个线宽。
+    const pulseRadius = 1 / svg.getScreenCTM().a
+    const leftEdge = Math.min(...trackBoxes.map(({ x }) => x)) - pulseRadius
+    const rightEdge = Math.max(...trackBoxes.map(({ x, width }) => x + width)) + pulseRadius
+    const labelGap = text.length && paths.length ? Math.min(...text.map((label) => {
+      const { x, width } = label.getBBox()
+      const halfStroke = parseFloat(getComputedStyle(label).strokeWidth) / 2
+      const gap = label.getAttribute('text-anchor') === 'end' ? leftEdge - x - width : x - rightEdge
+      return gap - halfStroke
+    })) : null
     return {
       inFront: !!layer && labels.length > 0 && !layer.hasAttribute('mask') && !layer.hasAttribute('clip-path')
         && labels.every((label) => label.compareDocumentPosition(layer) & Node.DOCUMENT_POSITION_FOLLOWING),
-      crossings: paths.flatMap(sample).filter((p) => contains(frame, p) && boxes.some((box) => contains(box, p))).length,
+      labelGap,
+      anchors: text.map((label) => label.getAttribute('x')),
       raised: paths.some((path) => Array.from({ length: 21 }, (_, i) => path.getPointAtLength(path.getTotalLength() * i / 20)).some((p) => Math.hypot(p.x - cx, p.y - cy) > r + 1)),
       inside: paths.every((path) => {
         if (!path.getAttribute('d')) return true
@@ -1366,7 +1378,8 @@ async function flowChecks() {
         await waitFor((value) => document.querySelector('.globe-controls output')?.textContent === `${value}%`, zoom)
         const spatial = await spatialGeometry()
         const map = await state()
-        check(`空间弧/${width}/${dark ? '暗' : '亮'}/${zoom}%：线路和光点绘制在文字与引线上方`, spatial.inFront)
+        check(`空间弧/${width}/${dark ? '暗' : '亮'}/${zoom}%：左右文字与线路、光点有实际间距`,
+          spatial.inFront && spatial.labelGap >= 8, `最小间距 ${spatial.labelGap?.toFixed(2)}px`)
         check(`空间弧/${width}/${dark ? '暗' : '亮'}/${zoom}%：所有正面标签保留单行全名和固定字形`,
           map.nameLabels === map.pins.length && map.memberLabels.every(({ fontSize, lengthAdjusted }) => fontSize === 12 && !lengthAdjusted)
           && map.memberLabels.some(({ id, text, end, singleLine }) => id === 201 && singleLine
@@ -1475,7 +1488,7 @@ async function flowChecks() {
     }
   }
 
-  // 这个视角下抬高的空间弧实际穿过右列，验证线路叠在文字上方。
+  // 这个视角下抬高的空间弧曾穿过右列，移动视角后文字列仍留在弧线外。
   nodes = [
     makeNode(81, 'Center', 'JP', ''), makeNode(82, 'Source', 'AU', ''),
     makeNode(83, 'Label carries text', 'NZ', ''), makeNode(84, 'Left region', 'SG', ''),
@@ -1485,10 +1498,16 @@ async function flowChecks() {
   flowCenterId = '81'
   await viewport(1440, 1000)
   await preferences('3d', '0')
-  const crossing = await spatialGeometry()
-  check('空间弧实际穿过标签，叠在文字上方且保持可见', crossing.crossings > 0
-    && crossing.inFront && crossing.visibleRoutes === 3, JSON.stringify(crossing))
+  const clearance = await spatialGeometry()
+  check('原先相交的右列与空间弧之间留白，三条线路保持可见',
+    clearance.labelGap >= 8 && clearance.visibleRoutes === 3, `最小间距 ${clearance.labelGap?.toFixed(2)}px`)
   await screenshot('flow-3d-label-clearance')
+  await mouseDrag(47, 0)
+  const rotated = await spatialGeometry()
+  const columns = new Set(clearance.anchors)
+  check('旋转后两列横向位置稳定，文字仍在流动线外', rotated.data !== clearance.data
+    && rotated.anchors.length > 0 && rotated.anchors.every((x) => columns.has(x)) && rotated.labelGap >= 8,
+  `最小间距 ${rotated.labelGap?.toFixed(2)}px`)
   locationSettings = previousSettings
   flowCenterId = undefined
   nodes = ordinaryNodes

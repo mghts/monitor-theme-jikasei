@@ -174,9 +174,11 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
   const frame = useMemo(() => {
     const { w, h, bounds } = viewport
     const cx = w / 2, cy = h / 2
-    const horizontal = Math.max(1, (cx - LABEL_EDGE_INSET - shortLabelWidth) * 100 / GLOBE_ZOOM.max)
+    const horizontalRoom = cx - LABEL_EDGE_INSET - shortLabelWidth
+    const horizontal = Math.max(1, horizontalRoom * 100 / GLOBE_ZOOM.max)
     const vertical = (cy - edgeInset) / flowExtent
-    const horizontalLimit = Math.max(1, cx - LABEL_EDGE_INSET - labelWidth)
+    // 极限倍率下，也给最外层弧线及两侧国家代码留出画布空间。
+    const horizontalLimit = Math.max(1, Math.min(cx - LABEL_EDGE_INSET - labelWidth, horizontalRoom / flowExtent))
     const limit = narrow ? Math.min(horizontalLimit, cy - MAP_INSET) : horizontalLimit
     const r = mode === "2d" ? bounds.w / 2 : Math.min(Math.min(horizontal, vertical) * zoom / 100, limit)
     return { w, h, cx, cy, r }
@@ -421,7 +423,7 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
     },
   }
   // eslint-disable-next-line react/refs -- 圆心附近沿用上次的左右分配，避免旋转抖动。
-  const globePlaced = mode === "3d" ? layoutLabels(visibleGlobe, points, labelSides.current) : []
+  const globePlaced = mode === "3d" ? layoutLabels(visibleGlobe, points, labelSides.current, frame.r * flowExtent) : []
   const placed = mode === "3d" ? globePlaced : flatPoints.filter((point) => point.visible)
   const labels = globePlaced.flatMap((point) => point.labels)
   const globeCenter = mode === "3d" && flowPoint ? globeFlowPoint(cam, flowPoint.ll) : null
@@ -512,7 +514,7 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
                 ))}
               </g>
             )}
-            {/* 流动线和光点绘制在装饰文字与引线上方，信标仍位于最上层。 */}
+            {/* 流动线和光点在引线上方绘制，两侧文字位于空间弧的范围外。 */}
             {flowPaths.length > 0 && (
               <g aria-hidden="true" clipPath={flowBounds ? `url(#${flowClipId})` : undefined}>
                 {flowPaths.map((path, index) => (

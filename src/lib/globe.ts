@@ -914,8 +914,9 @@ export type Placed = GlobeNode & {
  *   ④ 每列按 y 排序并等距铺开，整列居中于信标的平均高度。
  *
  * `sides` 是跨帧记忆（信标键 → 左/右），由调用方持有（React 里放 ref）。
+ * `contentRadius` 包含球体和空间弧在线路自转时的最大范围。
  */
-export function layoutLabels(cam: Pick<Camera, "view" | "at">, points: GlobeNode[], sides: Map<string, "L" | "R">): Placed[] {
+export function layoutLabels(cam: Pick<Camera, "view" | "at">, points: GlobeNode[], sides: Map<string, "L" | "R">, contentRadius = cam.view.r): Placed[] {
   const { cx, h } = cam.view
   const visible: { point: GlobeNode; px: number; py: number; labels: PlacedLabel[] }[] = []
   for (const point of points) {
@@ -976,7 +977,7 @@ export function layoutLabels(cam: Pick<Camera, "view" | "at">, points: GlobeNode
       y += lineGap
     }
   }
-  const offset = cam.view.r + sideOffset
+  const offset = contentRadius + sideOffset
   stack(left, cx - offset, true)
   stack(right, cx + offset, false)
   return visible.map(({ point, px, py, labels }) => {

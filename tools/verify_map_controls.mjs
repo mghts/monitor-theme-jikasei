@@ -337,7 +337,7 @@ function inspect() {
     paths, caption: caption?.textContent, pins,
     memberLabels: [...svg.querySelectorAll('text.globe-label')].map((el) => ({
       id: Number(el.dataset.labelNode), key: el.dataset.pinKey, end: el.getAttribute('text-anchor') === 'end',
-      text: el.textContent, singleLine: el.querySelectorAll('tspan').length <= 1, ...rect(el),
+      text: el.textContent, singleLine: el.querySelectorAll('tspan').length <= 1, anchor: Number(el.getAttribute('x')), ...rect(el),
     })),
     memberStems: [...svg.querySelectorAll('path.globe-stem')].map((el) => {
       const d = el.getAttribute('d') || '', origin = d.match(/^M\s*(-?[\d.]+)[,\s]+(-?[\d.]+)/)
@@ -346,7 +346,6 @@ function inspect() {
     cameraLongitude: svg.hasAttribute('data-camera-longitude') ? Number(svg.dataset.cameraLongitude) : null,
     cameraLatitude: svg.hasAttribute('data-camera-latitude') ? Number(svg.dataset.cameraLatitude) : null,
     cameraView: { w: svg.viewBox.baseVal.width, h: svg.viewBox.baseVal.height, cx: Number(svg.dataset.cameraCx), cy: Number(svg.dataset.cameraCy), r: Number(svg.dataset.cameraR) },
-    globePlotWidth: svg.querySelector('[data-globe-plot]')?.getBBox().width ?? null,
     nameLabels: svg.querySelectorAll('.globe-label').length, countLabels: svg.querySelectorAll('.globe-count').length,
     stems: svg.querySelectorAll('.globe-stem').length, links: svg.querySelectorAll('.globe-link').length,
     selected: !!svg.querySelector('.globe-selected'), markersAboveSelection: !svg.querySelector('.globe-selected') || [...svg.querySelectorAll('.globe-pin')].every((marker) => !!(svg.querySelector('.globe-selected').compareDocumentPosition(marker) & Node.DOCUMENT_POSITION_FOLLOWING)),
@@ -1300,32 +1299,36 @@ async function flowChecks() {
   await waitFor(() => !!document.querySelector('[data-map-flow-center]'))
   const globe = await snapshot()
   check('3D 空间弧包含全部地点且不显示箭头', globe.clean && globe.routes.length === 3 && globe.routes.filter((route) => route.active).length === 2 && globe.routes.every((route) => !route.arrow))
-  check('3D 流向保留光点的前后裁切，无文字造成的断口', await evaluate(() => {
+  check('3D 保留光点的前后裁切，整组路线沿用标签间距遮罩', await evaluate(() => {
     const routes = document.querySelector('.globe-flow-route')?.parentElement
+    const mask = document.querySelector('[data-map-flow-label-mask]')
     const pulses = [...(routes?.querySelectorAll('.globe-flow-pulse:not(.globe-flow-pulse-back)') ?? [])]
-    return routes && !routes.hasAttribute('mask') && !document.querySelector('[data-map-flow-label-mask]')
+    return !!mask && routes?.getAttribute('mask') === `url(#${mask.id})` && !routes.hasAttribute('clip-path')
       && pulses.length === 2 && pulses.every((pulse) => pulse.parentElement.querySelector(`mask[id="${pulse.getAttribute('mask')?.slice(5, -1)}"]`))
   }))
   const spatialGeometry = () => evaluate(() => {
     const svg = document.querySelector('svg[data-map-canvas]')
-    const plot = svg.querySelector('[data-globe-plot]')
-    const frame = plot.getBBox()
-    const flowRadius = plot.r.baseVal.value
+    const frame = svg.viewBox.baseVal
+    const mask = svg.querySelector('[data-map-flow-label-mask]')
+    const shields = [...(mask?.querySelectorAll('rect[fill="black"]') ?? [])].map((rect) => rect.getBBox())
     const cx = Number(svg.dataset.cameraCx), cy = Number(svg.dataset.cameraCy), r = Number(svg.dataset.cameraR)
     const paths = [...svg.querySelectorAll('.globe-flow-track')].filter((path) => path.getAttribute('d'))
-    const matrix = svg.getScreenCTM()
-    const topLeft = new DOMPoint(frame.x, frame.y).matrixTransform(matrix)
-    const bottomRight = new DOMPoint(frame.x + frame.width, frame.y + frame.height).matrixTransform(matrix)
-    const visible = (path) => Array.from({ length: 21 }, (_, i) => path.getPointAtLength(path.getTotalLength() * i / 20).matrixTransform(matrix))
-      .some(({ x, y }) => x > topLeft.x && x < bottomRight.x && y > topLeft.y && y < bottomRight.y)
+    const contains = (box, { x, y }) => x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height
+    const sample = (path) => {
+      const length = path.getTotalLength()
+      const steps = Math.max(1, Math.ceil(length))
+      return Array.from({ length: steps + 1 }, (_, i) => path.getPointAtLength(length * i / steps))
+    }
+    const visible = (path) => sample(path).some((p) => contains(frame, p) && !shields.some((shield) => contains(shield, p)))
     const labels = [...svg.querySelectorAll('text.globe-label')]
+    const boxes = labels.map((label) => label.getBBox())
     return {
-      separated: labels.length > 0 && labels.every((label) => {
-        const box = label.getBBox(), margin = parseFloat(getComputedStyle(label).strokeWidth) / 2
-        const dx = Math.max(0, box.x - margin - cx, cx - box.x - box.width - margin)
-        const dy = Math.max(0, box.y - margin - cy, cy - box.y - box.height - margin)
-        return Math.hypot(dx, dy) >= flowRadius - 0.25
-      }) && svg.querySelector('.globe-flow-route')?.parentElement.getAttribute('clip-path') === `url(#${plot.parentElement.id})`,
+      separated: !!mask && boxes.length > 0 && boxes.length === shields.length && boxes.every((box, i) => {
+        const shield = shields[i]
+        return Math.min(box.x - shield.x, box.y - shield.y,
+          shield.x + shield.width - box.x - box.width, shield.y + shield.height - box.y - box.height) >= 8
+      }) && svg.querySelector('.globe-flow-route')?.parentElement.getAttribute('mask') === `url(#${mask.id})`,
+      crossings: paths.flatMap(sample).filter((p) => boxes.some((box) => contains(box, p))).length,
       textFits: labels.every((label) => {
         const box = label.getBBox(), margin = parseFloat(getComputedStyle(label).strokeWidth) / 2
         return box.x - margin >= 0 && box.x + box.width + margin <= svg.viewBox.baseVal.width
@@ -1368,7 +1371,7 @@ async function flowChecks() {
         await waitFor((value) => document.querySelector('.globe-controls output')?.textContent === `${value}%`, zoom)
         const spatial = await spatialGeometry()
         const map = await state()
-        check(`空间弧/${width}/${dark ? '暗' : '亮'}/${zoom}%：标签与流向绘图区分离`, spatial.separated)
+        check(`空间弧/${width}/${dark ? '暗' : '亮'}/${zoom}%：流向线和光点避开文字描边`, spatial.separated)
         check(`空间弧/${width}/${dark ? '暗' : '亮'}/${zoom}%：所有正面标签完整显示，法兰克福全名占一行`, spatial.textFits
           && map.nameLabels === map.pins.length
           && map.memberLabels.some(({ id, text, end, singleLine }) => id === 201 && singleLine
@@ -1477,6 +1480,21 @@ async function flowChecks() {
     }
   }
 
+  // 这个视角下抬高的空间弧实际穿过右列，验证遮罩作用在相交处。
+  nodes = [
+    makeNode(81, 'Center', 'JP', ''), makeNode(82, 'Source', 'AU', ''),
+    makeNode(83, 'Label carries text', 'NZ', ''), makeNode(84, 'Left region', 'SG', ''),
+  ]
+  const previousSettings = locationSettings
+  locationSettings = { mapNodeLocations: '81|JP|Center|166|50\n82|AU|Source|166|-50\n83|NZ|Label carries text|152|2\n84|SG|Left region|40|0' }
+  flowCenterId = '81'
+  await viewport(1440, 1000)
+  await preferences('3d', '0')
+  const crossing = await spatialGeometry()
+  check('空间弧与标签相交时局部让开，保留两列标签与可见线路', crossing.crossings > 0
+    && crossing.separated && crossing.visibleRoutes === 3 && crossing.textFits, JSON.stringify(crossing))
+  await screenshot('flow-3d-label-clearance')
+  locationSettings = previousSettings
   flowCenterId = undefined
   nodes = ordinaryNodes
   await preferences(null, null)
@@ -1515,6 +1533,8 @@ async function appearanceChecks() {
             check(`${tag}：所有正面标签完整显示，地点全名占一行，国家码位于球体一侧`, snapshot.nameLabels === snapshot.pins.length
               && snapshot.memberLabels.some(({ id, text, end, singleLine }) => id === 3 && singleLine
                 && text.replace(/\s/gu, '') === (end ? 'FrankfurtamMain·DE' : 'DE·FrankfurtamMain')))
+            check(`${tag}：标签横坐标固定成两列`, [true, false].every((end) =>
+              new Set(snapshot.memberLabels.filter((label) => label.end === end).map((label) => label.anchor)).size === 1))
             const visibleEdges = await evaluate((narrow) => {
               const ocean = document.querySelector('.globe-ocean')
               const { x, y, width, height } = ocean.getBBox()

@@ -31,7 +31,6 @@ export const GLOBE_LABEL = {
   sideOffset: 8,
   lineGap: 16,
   verticalInset: 12,
-  verticalClearance: 10,
 } as const
 
 export function globeLabelHeight(labelCount: number): number {
@@ -888,7 +887,7 @@ export type PlacedLabel = {
   ly: number
   end: boolean
   label: string
-  /** 仅当整行超过画布宽度时收紧字距与字形。 */
+  /** 仅当整行超过列宽时收紧字距与字形。 */
   textLength?: number
   left: string
   right: string
@@ -909,53 +908,6 @@ export type Placed = GlobeNode & {
   width: number
 }
 
-/** 单行标签可使用球缘两端的空位。较长的标签先挑位置，短行可更靠近所属信标。 */
-function placeLabelsOutsideGlobe(items: PlacedLabel[], view: GlobeView, flowRadius: number, inset: number, measure?: LabelMeasure): Set<PlacedLabel> {
-  const { w, h, cx, cy } = view
-  const { sideOffset, verticalInset, lineGap, strokeWidth } = GLOBE_LABEL
-  const rows = Math.floor((h - 2 * verticalInset) / lineGap) + 1
-  const slots = Array.from({ length: rows }, (_, i) => {
-    const y = rows > 1 ? verticalInset + i * (h - 2 * verticalInset) / (rows - 1) : cy
-    // 按包含文字上下边缘的整行计算圆形绘图区的最外侧。
-    const distance = Math.max(0, Math.abs(y - cy) - GLOBE_LABEL.verticalClearance)
-    const reach = Math.sqrt(Math.max(0, flowRadius ** 2 - distance ** 2))
-    return { y, left: cx - reach - sideOffset, right: cx + reach + sideOffset, clear: distance >= flowRadius - 1e-6, used: { left: false, right: false } }
-  })
-  const place = (label: PlacedLabel, end: boolean) => {
-    const side = end ? "left" : "right"
-    const text = label[side]
-    const fullWidth = end === label.end ? label.width : inkWidthWith(measure, text)
-    const width = Math.min(fullWidth, w - 2 * inset)
-    let nearest: typeof slots[number] | undefined
-    let anchor = 0
-    let wholeRow = false
-    for (const slot of slots) {
-      if (slot.used[side]) continue
-      const x = slot[side]
-      const fits = width <= (end ? x - inset : w - inset - x) + 1e-6
-      const canSpan = slot.clear && !slot.used.left && !slot.used.right
-      if (!fits && !canSpan) continue
-      if (nearest && Math.abs(slot.y - label.py) >= Math.abs(nearest.y - label.py)) continue
-      nearest = slot
-      wholeRow = !fits
-      anchor = fits ? x : end ? Math.max(x, inset + width) : Math.min(x, w - inset - width)
-    }
-    if (!nearest) return false
-    nearest.used[side] = true
-    if (wholeRow) nearest.used.left = nearest.used.right = true
-    label.lx = anchor
-    label.ly = nearest.y
-    label.end = end
-    label.label = text
-    label.width = fullWidth
-    if (width < fullWidth) label.textLength = width - strokeWidth
-    return true
-  }
-  // 一侧可用行数不足时，另一侧仍可通过引线关联到同一信标。
-  const ordered = [...items].sort((a, b) => b.width - a.width || a.index - b.index)
-  return new Set(ordered.filter((label) => place(label, label.end) || place(label, !label.end)))
-}
-
 /**
  * 标签排布：每个地点使用单行的国家代码与完整地点名。
  *
@@ -963,13 +915,13 @@ function placeLabelsOutsideGlobe(items: PlacedLabel[], view: GlobeView, flowRadi
  *   ① 投影，投影不到的（在背面）直接不要；
  *   ② 左右分流：以圆心为界，中心附近 ±18 的按上一帧的选择留在原侧（否则在这个角度上会左右闪烁）；
  *   ③ 两侧数量差超过 2 就把**离中心最近**的那几个挪到对面（地理位置仍然主导）；
- *   ④ 为标签寻找最靠近信标、且能放下整行文字的位置。
+ *   ④ 每列按 y 排序并等距铺开，整列居中于信标的平均高度。
  *
  * `sides` 是跨帧记忆（信标键 → 左/右），由调用方持有（React 里放 ref）。
  *
- * 组件可提供包含流动线的圆形绘图区，文字只落在圆外。
+ * `maxWidth` 是固定列到画布边缘的可用宽度。太长的标签收紧字距和字形，保留整行。
  */
-export function layoutLabels(cam: Pick<Camera, "view" | "at">, points: GlobeNode[], sides: Map<string, "L" | "R">, maxWidth = Infinity, cx: number = cam.view.cx, measure?: LabelMeasure, orbit?: { flowRadius: number; inset: number }): Placed[] {
+export function layoutLabels(cam: Pick<Camera, "view" | "at">, points: GlobeNode[], sides: Map<string, "L" | "R">, maxWidth = Infinity, cx: number = cam.view.cx, measure?: LabelMeasure): Placed[] {
   const visible: { point: GlobeNode; px: number; py: number; labels: PlacedLabel[] }[] = []
   for (const point of points) {
     const p = cam.at(point.ll[0], point.ll[1])
@@ -1004,40 +956,40 @@ export function layoutLabels(cam: Pick<Camera, "view" | "at">, points: GlobeNode
   }
   rebalance(right, left)
   rebalance(left, right)
-  for (const [list, end] of [[left, true], [right, false]] as const) {
+  const { verticalInset: top, lineGap, strokeWidth, sideOffset } = GLOBE_LABEL
+  const bottom = cam.view.h - top
+  const capacity = Math.max(1, Math.floor((bottom - top) / lineGap) + 1)
+  const shown = new Set<PlacedLabel>()
+  const stack = (list: PlacedLabel[], x: number, end: boolean) => {
+    if (!list.length) return
+    list.sort((a, b) => a.py - b.py || a.index - b.index)
     for (const label of list) {
       label.end = end
       label.label = end ? label.left : label.right
-      label.width = inkWidthWith(measure, label.label)
+      sides.set(label.key, end ? "L" : "R")
     }
-  }
-  const top = GLOBE_LABEL.verticalInset
-  const bottom = cam.view.h - top
-  const stack = (list: PlacedLabel[], x: number) => {
-    if (!list.length) return
-    list.sort((a, b) => a.py - b.py || a.index - b.index)
-    const steps = list.length - 1
-    const gap = Math.min(GLOBE_LABEL.lineGap, Math.max(0, bottom - top) / Math.max(1, steps))
+    // 紧凑画布放不下整列时，保留中段和全部信标。
+    const start = Math.max(0, Math.floor((list.length - capacity) / 2))
+    const rows = list.slice(start, start + capacity)
     const mean = list.reduce((sum, item) => sum + item.py, 0) / list.length
-    const height = steps * gap
+    const height = (rows.length - 1) * lineGap
     let y = Math.max(top, Math.min(mean - height / 2, bottom - height))
-    for (const item of list) {
+    for (const item of rows) {
       item.lx = x
       item.ly = y
-      y += gap
+      const width = inkWidthWith(measure, item.label)
+      item.width = Math.min(width, maxWidth)
+      if (width > maxWidth) item.textLength = Math.max(1, maxWidth - strokeWidth)
+      shown.add(item)
+      y += lineGap
     }
   }
-  const shown = orbit ? placeLabelsOutsideGlobe(items, cam.view, orbit.flowRadius, orbit.inset, measure) : null
-  if (!orbit) {
-    const offset = cam.view.r + GLOBE_LABEL.sideOffset
-    stack(left, cx - offset)
-    stack(right, cx + offset)
-  }
+  const offset = cam.view.r + sideOffset
+  stack(left, cx - offset, true)
+  stack(right, cx + offset, false)
   return visible.map(({ point, px, py, labels }) => {
     const { lx, ly, end, label, left, right, width } = labels[0]
-    const fits = shown ? shown.has(labels[0]) : width <= maxWidth
-    sides.set(point.key, end ? "L" : "R")
-    return { ...point, px, py, labels: fits ? labels : [], lx, ly, end, label, left, right, width }
+    return { ...point, px, py, labels: shown.has(labels[0]) ? labels : [], lx, ly, end, label, left, right, width }
   })
 }
 

@@ -565,9 +565,11 @@ ok(tight.endsWith("…") && tight.length < "JP · Example Tokyo Datacenter Gen 2
 ok(inkWidth(tight) <= 120, `截完必须真的放得下（${inkWidth(tight).toFixed(1)} ≤ 120）`)
 ok(inkWidth("abcd") > 4 * 12 * 0.6 + 3, "无 Canvas 时，按放大后的等宽字和描边保守估宽")
 
-// 同一份节点、给定很小的余量：省略放不下的整组标签，节点实际位置保持不变。
-const tightlaid = layoutLabels(cam, placed, new Map(), 100)
-ok(tightlaid.flatMap((p) => p.labels).every((label) => label.width <= 100), "窄余量下每个完整地名都在余量之内")
+// 窄列保留全文和原有排列，只水平收紧超宽的字形。
+const tightlaid = layoutLabels(cam, placed, new Map(), 50)
+const tightLabels = tightlaid.flatMap((p) => p.labels)
+eq(tightLabels.map(({ lx, ly, label }) => [lx, ly, label]), laidLabels.map(({ lx, ly, label }) => [lx, ly, label]), "缩窄列宽后保留原先的两列和完整名称")
+ok(tightLabels.every((label) => label.width <= 50) && tightLabels.some((label) => label.textLength === 47), "长标签仅水平收紧，且给描边留空间")
 eq(tightlaid.map((p) => [p.px, p.py]), laidRef.map((p) => [p.px, p.py]), "标签宽度不影响节点的地图位置")
 
 // 单侧空掉也不能崩：只有一台机器时它独自成摞。

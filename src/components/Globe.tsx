@@ -49,6 +49,18 @@ function saveMapPreference(key: string, value: string) {
   }
 }
 
+function wrapLabelColumns(labels: { key: string; left: string; right: string }[], width: number, measure?: (text: string) => number) {
+  return new Map(labels.map(({ key, left, right }) => [key, {
+    left: wrapMapLabel(left, width, measure),
+    right: wrapMapLabel(right, width, measure),
+  }]))
+}
+
+function labelColumnsHeight(columns: ReturnType<typeof wrapLabelColumns>): number {
+  const tallerLabels = Array.from(columns.values(), ({ left, right }) => left.length >= right.length ? left : right)
+  return globeLabelStackHeight(tallerLabels)
+}
+
 export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onRegion, onOpen, onWarm }: {
   /** 顶部分组中的节点，用于地图画布和侧栏。 */
   nodes: Node[]
@@ -148,30 +160,49 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
   const [box, setBox] = useState<{ w: number; h: number } | null>(null)
   const flowExtent = useMemo(() => globeFlowExtent(globeFlows), [globeFlows])
   const width = box?.w ?? VIEW.w
+  // 流向可用略高于 2:1 的画布，避免为抬高的弧线撑出大段空白。
+  const flowHeight = globeFlows.length ? Math.min(width * 9 / 16 + 2 * MAP_INSET, 330) : 0
+  const baseHeight = Math.max(width / 2 + MAP_INSET, narrow ? 0 : 260, flowHeight)
   const measureLabel = useMemo(() => {
     const context = document.createElement("canvas").getContext("2d")
     if (!context) return undefined
     context.font = `${GLOBE_LABEL.fontSize}px ${LABEL_FONT}`
     return (text: string) => context.measureText(text).width
   }, [])
-  const { labelWidth, labelLines, labelHeight } = useMemo(() => {
-    const labels = points.map(({ key, region }) => ({ key, left: mapLabelText(region, "L"), right: mapLabelText(region, "R") }))
-    const longest = labels.reduce((max, { left, right }) => Math.max(max, inkWidthWith(measureLabel, left), inkWidthWith(measureLabel, right)), 0)
+  const labelText = useMemo(() => points.map(({ key, region }) => ({ key, left: mapLabelText(region, "L"), right: mapLabelText(region, "R") })), [points])
+  const { labelWidth, minLabelWidth, minLabelLines, labelHeight } = useMemo(() => {
+    const longest = labelText.reduce((max, { left, right }) => Math.max(max, inkWidthWith(measureLabel, left), inkWidthWith(measureLabel, right)), 0)
     const labelWidth = Math.min(longest, Math.max(1, width / 4 - GLOBE_LABEL.sideOffset - MAP_INSET))
-    const labelLines = new Map(labels.map(({ key, left, right }) => [key, {
-      left: wrapMapLabel(left, labelWidth, measureLabel),
-      right: wrapMapLabel(right, labelWidth, measureLabel),
-    }]))
-    // 给两种排列中行数较多的一种留出高度，旋转换边时画布不跳动。
-    const longestStacks = Array.from(labelLines.values(), ({ left, right }) => left.length >= right.length ? left : right)
-    return { labelWidth, labelLines, labelHeight: globeLabelStackHeight(longestStacks) }
-  }, [points, width, measureLabel])
+    // 放大时至少保留一列可换行的宽度，避免文字随锚点移到画布外。
+    let minLabelWidth = Math.min(labelWidth, inkWidthWith(measureLabel, "WWWWWWW"))
+    let minLabelLines = wrapLabelColumns(labelText, minLabelWidth, measureLabel)
+    if (narrow) return { labelWidth, minLabelWidth, minLabelLines, labelHeight: labelColumnsHeight(minLabelLines) }
+
+    const defaultLines = minLabelWidth === labelWidth ? minLabelLines : wrapLabelColumns(labelText, labelWidth, measureLabel)
+    const labelHeight = labelColumnsHeight(defaultLines)
+    const heightBudget = Math.ceil(Math.max(baseHeight, labelHeight))
+    if (labelColumnsHeight(minLabelLines) > heightBudget) {
+      // 桌面只把文字列缩到现有高度能容纳的宽度，缩放无需撑高地图或改变地区分页。
+      let tooNarrow = minLabelWidth
+      minLabelWidth = labelWidth
+      minLabelLines = defaultLines
+      while (minLabelWidth - tooNarrow > 1) {
+        const candidate = (minLabelWidth + tooNarrow) / 2
+        const lines = wrapLabelColumns(labelText, candidate, measureLabel)
+        if (labelColumnsHeight(lines) > heightBudget) tooNarrow = candidate
+        else {
+          minLabelWidth = candidate
+          minLabelLines = lines
+        }
+      }
+    }
+    return { labelWidth, minLabelWidth, minLabelLines, labelHeight }
+  }, [labelText, width, measureLabel, narrow, baseHeight])
   const labelInset = labelWidth ? labelWidth + GLOBE_LABEL.sideOffset + MAP_INSET : 0
-  // 流向可用略高于 2:1 的画布，避免为抬高的弧线撑出大段空白。
-  const flowHeight = globeFlows.length ? Math.min(width * 9 / 16 + 2 * MAP_INSET, 330) : 0
+  const minLabelInset = labelWidth ? minLabelWidth + GLOBE_LABEL.sideOffset + MAP_INSET : 0
   // 窄屏共用紧凑画布，防止多行标签为两种地图撑出大段留白。
   const labelSpace = narrow ? Math.min(labelHeight, width * 5 / 8 + 2 * MAP_INSET) : labelHeight
-  const sharedHeight = Math.ceil(Math.max(width / 2 + MAP_INSET, narrow ? 0 : 260, flowHeight, labelSpace))
+  const sharedHeight = Math.ceil(Math.max(baseHeight, labelSpace))
   const viewport = useMemo(() => mapViewport(width, box?.h ?? sharedHeight), [width, box?.h, sharedHeight])
   const frame = useMemo(() => {
     const { w, h, bounds } = viewport
@@ -180,12 +211,17 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
     // 手机默认视角留一点向上缩放的空间，放大后球体仍完整显示。
     const verticalRadius = (cy - MAP_INSET) / (narrow ? 1.1 : 1)
     const globeRadius = Math.min(cx - labelInset - MAP_INSET, verticalRadius) / flowExtent
-    const limit = (narrow ? Math.min(cx, cy) : cx) - MAP_INSET
+    const horizontalLimit = (cx - minLabelInset - MAP_INSET) / flowExtent
+    const limit = narrow ? Math.min(horizontalLimit, cy - MAP_INSET) : horizontalLimit
     const r = mode === "2d" ? bounds.w / 2 : Math.min(globeRadius * zoom / 100, limit)
     return { w, h, cx, cy, r }
-  }, [mode, viewport, labelInset, flowExtent, narrow, zoom])
-  // 给球体与外侧弧线腾出宽度。文字随绘图区外移，超出画布的部分由 SVG 裁切。
-  const flowInset = Math.min(labelInset, Math.max(0, frame.cx - frame.r * flowExtent - MAP_INSET))
+  }, [mode, viewport, labelInset, minLabelInset, flowExtent, narrow, zoom])
+  // 两列标签从球体及流向的外缘向外排，按缩放后剩下的实际宽度换行。
+  const flowInset = labelWidth ? Math.max(minLabelInset, frame.cx - frame.r * flowExtent - MAP_INSET) : 0
+  const availableLabelWidth = Math.max(minLabelWidth, flowInset - GLOBE_LABEL.sideOffset - MAP_INSET)
+  const labelLines = useMemo(() => availableLabelWidth === minLabelWidth
+    ? minLabelLines : wrapLabelColumns(labelText, availableLabelWidth, measureLabel),
+  [availableLabelWidth, minLabelWidth, minLabelLines, labelText, measureLabel])
   const mapBounds = viewport.bounds
   const reduced = useReducedMotion()
   const pageVisible = useSyncExternalStore(subscribeVisibility, () => !document.hidden)
@@ -427,7 +463,7 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
   }
   // eslint-disable-next-line react/refs -- 圆心附近沿用上次的左右分配，避免旋转抖动。
   const globePlaced = mode === "3d" ? layoutLabels(visibleGlobe, points, labelSides.current,
-    labelWidth, frame.cx, measureLabel, { offset: frame.cx - flowInset + GLOBE_LABEL.sideOffset, lines: labelLines, fitHeight: narrow }) : []
+    availableLabelWidth, frame.cx, measureLabel, { offset: frame.cx - flowInset + GLOBE_LABEL.sideOffset, lines: labelLines, fitHeight: narrow }) : []
   const placed = mode === "3d" ? globePlaced : flatPoints.filter((point) => point.visible)
   const labels = globePlaced.flatMap((point) => point.labels)
   const globeCenter = mode === "3d" && flowPoint ? globeFlowPoint(cam, flowPoint.ll) : null
@@ -506,7 +542,7 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
             {mode === "3d" && <circle className="globe-disk" cx={frame.cx} cy={frame.cy} r={frame.r} />}
             </g>
             {labels.map((label) => <path key={label.key} aria-hidden="true" className="globe-stem" data-label-node={label.id} data-pin-key={label.key}
-              d={`M ${label.px} ${label.py} L ${label.lx + (label.end ? 4 : -4)} ${label.ly}`} />)}
+              d={`M ${label.px} ${label.py} L ${label.lx + (label.end ? 4 : -4)} ${label.ly + (label.end ? 1 : -1) * (label.lines.length - 1) * GLOBE_LABEL.lineGap / 2}`} />)}
             {flowPaths.length > 0 && (
               <g aria-hidden="true" clipPath={`url(#${flowClipId})`}>
                 {flowPaths.map((path, index) => (

@@ -880,7 +880,10 @@ export function wrapMapLabel(text: string, maxWidth: number, measure?: LabelMeas
   if (inkWidthWith(measure, text) <= maxWidth) return [text]
   const lines: string[] = []
   let line = ""
-  for (const word of text.trim().split(/\s+/u)) {
+  // 国家代码与相邻分隔符同行，避免多行标签中的分隔符单独成行。
+  const grouped = text.trim().replace(/^([A-Z]{2}) · | · ([A-Z]{2})$/u, (_, prefix, suffix) =>
+    prefix ? `${prefix}\u00a0· ` : ` ·\u00a0${suffix}`)
+  for (const word of grouped.split(/[^\S\u00a0]+/u)) {
     const combined = line ? `${line} ${word}` : word
     if (inkWidthWith(measure, combined) <= maxWidth) {
       line = combined

@@ -1323,6 +1323,11 @@ async function flowChecks() {
         const box = label.getBBox(), margin = parseFloat(getComputedStyle(label).strokeWidth) / 2
         return box.x + box.width + margin < frame.x || box.x - margin > frame.x + frame.width
       }) && svg.querySelector('.globe-flow-route')?.parentElement.getAttribute('clip-path') === `url(#${plot.parentElement.id})`,
+      textFits: labels.every((label) => {
+        const box = label.getBBox(), margin = parseFloat(getComputedStyle(label).strokeWidth) / 2
+        return box.x - margin >= 0 && box.x + box.width + margin <= svg.viewBox.baseVal.width
+          && box.y - margin >= 0 && box.y + box.height + margin <= svg.viewBox.baseVal.height
+      }),
       raised: paths.some((path) => Array.from({ length: 21 }, (_, i) => path.getPointAtLength(path.getTotalLength() * i / 20)).some((p) => Math.hypot(p.x - cx, p.y - cy) > r + 1)),
       inside: paths.every((path) => {
         if (!path.getAttribute('d')) return true
@@ -1347,8 +1352,8 @@ async function flowChecks() {
   await waitFor((before) => [...document.querySelectorAll('.globe-flow-track')].map((path) => path.getAttribute('d')).join('|') !== before, frozenGeometry)
   check('自转重投影空间弧时保留所有线路', (await snapshot()).routes.length === 3)
   await motion(false)
-  for (const width of [1440, 320]) {
-    await viewport(width, width === 320 ? 720 : 1000)
+  for (const width of [1440, 390, 320]) {
+    await viewport(width, width === 320 ? 720 : width === 390 ? 844 : 1000)
     for (const dark of [false, true]) {
       await media(dark)
       for (const zoom of [50, 100, 150]) {
@@ -1359,7 +1364,10 @@ async function flowChecks() {
         }, zoom)
         await waitFor((value) => document.querySelector('.globe-controls output')?.textContent === `${value}%`, zoom)
         const spatial = await spatialGeometry()
+        const map = await state()
         check(`空间弧/${width}/${dark ? '暗' : '亮'}/${zoom}%：标签与流向绘图区分离`, spatial.separated)
+        check(`空间弧/${width}/${dark ? '暗' : '亮'}/${zoom}%：法兰克福全名与国家码均在画布内`, spatial.textFits
+          && map.memberLabels.some(({ id, text, end }) => id === 201 && text.replace(/\s/gu, '') === (end ? 'FrankfurtamMain·DE' : 'DE·FrankfurtamMain')))
         check(`空间弧/${width}/${dark ? '暗' : '亮'}/${zoom}%：背面中心线路按画布裁切并保持可见`, (await snapshot()).routes.length === 3
           && (zoom > 100 ? spatial.visibleRoutes > 0 : spatial.inside && spatial.visibleRoutes === 3) && !(await state()).overflow)
       }
@@ -1491,16 +1499,16 @@ async function appearanceChecks() {
           await sleep(250) // 等待缩放触发的 ResizeObserver 和标签留白重新计算。
           const tag = `简化地图/${selectedMode}/${width}/${dark ? '暗' : '亮'}/${percent}%`
           const snapshot = await state(tag)
-          layoutChecks(tag, snapshot, percent > 100)
+          layoutChecks(tag, snapshot)
           check(`${tag}：卡片、画布、地区侧栏及工具栏位置和尺寸固定`, layout(snapshot) === before)
           check(`${tag}：移除流向说明、独立暂停、扫掠和底注`, await evaluate(() => !document.querySelector('.globe-flow-legend,[data-map-control="flow"],.globe-sweep,.globe-base,.globe-caption')))
           if (selectedMode === '3d') {
             const narrow = width <= 720
-            const limit = (narrow ? Math.min(snapshot.cameraView.cx, snapshot.cameraView.cy) : snapshot.cameraView.cx) - MAP_INSET
-            const radius = Math.min(normal.cameraView.r * percent / 100, limit)
-            check(`${tag}：球体随倍率放大并遵守画布边界`, Math.abs(snapshot.cameraView.r - radius) < 0.01)
-            const diameter = Math.min(normal.globePlotWidth - 2 * MAP_INSET, (normal.host.h - 2 * MAP_INSET) / (narrow ? 1.1 : 1))
-            check(`${tag}：默认球体填满两列文字间的可用空间`, Math.abs(normal.projection.w - diameter) < 0.1 && Math.abs(normal.projection.h - diameter) < 0.1)
+            check(`${tag}：球体随倍率放大并为侧面文字留出空间`, percent <= 100
+              ? Math.abs(snapshot.cameraView.r - normal.cameraView.r * percent / 100) < 0.01
+              : snapshot.cameraView.r > normal.cameraView.r && snapshot.cameraView.r <= normal.cameraView.r * percent / 100 + 0.01)
+            check(`${tag}：地点全名随缩放保留，国家码位于球体一侧`, snapshot.memberLabels.some(({ id, text, end }) =>
+              id === 3 && text.replace(/\s/gu, '') === (end ? 'FrankfurtamMain·DE' : 'DE·FrankfurtamMain')))
             const visibleEdges = await evaluate((narrow) => {
               const ocean = document.querySelector('.globe-ocean')
               const { x, y, width, height } = ocean.getBBox()
@@ -2125,11 +2133,11 @@ async function colorChecks() {
   servingDist = DIST
 }
 
-function layoutChecks(tag, snapshot, allowClippedLabels = false) {
+function layoutChecks(tag, snapshot) {
   check(`${tag}：实际绘出陆地与定位点`, snapshot.paths?.some((p) => p.kind === 'globe-land' && p.d.length > 100) && snapshot.pins.length > 0)
   check(`${tag}：路径与命中坐标有限`, snapshot.paths.every((p) => !/NaN|Infinity/.test(p.d)) && snapshot.pins.every((p) => Number.isFinite(Number(p.x)) && Number.isFinite(Number(p.y))))
   check(`${tag}：控件与页面不横向溢出`, !snapshot.overflow && snapshot.controls.filter((r) => r.visible).every((r) => r.x >= -1 && r.right <= snapshot.svg.x + snapshot.svg.w + 40 && r.h >= 20))
-  if (!allowClippedLabels) check(`${tag}：标签未被画布裁切且未压底注`, snapshot.clipped.length === 0 && snapshot.captionOverlap.length === 0, [...snapshot.clipped, ...snapshot.captionOverlap].slice(0, 4).join(' | '))
+  check(`${tag}：标签未被画布裁切且未压底注`, snapshot.clipped.length === 0 && snapshot.captionOverlap.length === 0, [...snapshot.clipped, ...snapshot.captionOverlap].slice(0, 4).join(' | '))
   check(`${tag}：标签互不重叠`, snapshot.overlaps.length === 0, JSON.stringify(snapshot.overlaps.slice(0, 3)))
   renderingChecks(tag, snapshot)
   dockChecks(tag, snapshot)

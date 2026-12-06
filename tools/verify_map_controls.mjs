@@ -337,7 +337,7 @@ function inspect() {
     paths, caption: caption?.textContent, pins,
     memberLabels: [...svg.querySelectorAll('text.globe-label')].map((el) => ({
       id: Number(el.dataset.labelNode), key: el.dataset.pinKey, end: el.getAttribute('text-anchor') === 'end',
-      text: [...el.querySelectorAll('tspan')].map((line) => line.textContent).join(' '), ...rect(el),
+      text: el.textContent, singleLine: el.querySelectorAll('tspan').length <= 1, ...rect(el),
     })),
     memberStems: [...svg.querySelectorAll('path.globe-stem')].map((el) => {
       const d = el.getAttribute('d') || '', origin = d.match(/^M\s*(-?[\d.]+)[,\s]+(-?[\d.]+)/)
@@ -613,7 +613,7 @@ function renderingChecks(tag, snapshot) {
       && (snapshot.viewportWidth <= 720 ? snapshot.nameLabels <= snapshot.pins.length : snapshot.nameLabels === snapshot.pins.length)
       && snapshot.memberLabels.every((label) => snapshot.pins.some((pin) => {
         const code = pin.region.slice(0, 2), text = label.text.replace(/\s/gu, '')
-        return label.key === pin.key && (label.end ? text.endsWith(`·${code}`) : text.startsWith(`${code}·`))
+        return label.key === pin.key && label.singleLine && (label.end ? text.endsWith(`·${code}`) : text.startsWith(`${code}·`))
           && snapshot.memberStems.some((stem) => stem.key === pin.key && Math.abs(stem.x - pin.x) <= 0.15 && Math.abs(stem.y - pin.y) <= 0.15)
       }))))
   check(`${tag}：节点圈、命中区域与名称状态说明保留`, snapshot.pins.length > 0 && snapshot.pins.every((p) => p.hit && p.ring && p.title && p.count > 0), `pins=${snapshot.pins.length}`)
@@ -1310,6 +1310,7 @@ async function flowChecks() {
     const svg = document.querySelector('svg[data-map-canvas]')
     const plot = svg.querySelector('[data-globe-plot]')
     const frame = plot.getBBox()
+    const flowRadius = plot.r.baseVal.value
     const cx = Number(svg.dataset.cameraCx), cy = Number(svg.dataset.cameraCy), r = Number(svg.dataset.cameraR)
     const paths = [...svg.querySelectorAll('.globe-flow-track')].filter((path) => path.getAttribute('d'))
     const matrix = svg.getScreenCTM()
@@ -1321,7 +1322,9 @@ async function flowChecks() {
     return {
       separated: labels.length > 0 && labels.every((label) => {
         const box = label.getBBox(), margin = parseFloat(getComputedStyle(label).strokeWidth) / 2
-        return box.x + box.width + margin < frame.x || box.x - margin > frame.x + frame.width
+        const dx = Math.max(0, box.x - margin - cx, cx - box.x - box.width - margin)
+        const dy = Math.max(0, box.y - margin - cy, cy - box.y - box.height - margin)
+        return Math.hypot(dx, dy) >= flowRadius - 0.25
       }) && svg.querySelector('.globe-flow-route')?.parentElement.getAttribute('clip-path') === `url(#${plot.parentElement.id})`,
       textFits: labels.every((label) => {
         const box = label.getBBox(), margin = parseFloat(getComputedStyle(label).strokeWidth) / 2
@@ -1366,8 +1369,10 @@ async function flowChecks() {
         const spatial = await spatialGeometry()
         const map = await state()
         check(`空间弧/${width}/${dark ? '暗' : '亮'}/${zoom}%：标签与流向绘图区分离`, spatial.separated)
-        check(`空间弧/${width}/${dark ? '暗' : '亮'}/${zoom}%：法兰克福全名与国家码均在画布内`, spatial.textFits
-          && map.memberLabels.some(({ id, text, end }) => id === 201 && text.replace(/\s/gu, '') === (end ? 'FrankfurtamMain·DE' : 'DE·FrankfurtamMain')))
+        check(`空间弧/${width}/${dark ? '暗' : '亮'}/${zoom}%：所有正面标签完整显示，法兰克福全名占一行`, spatial.textFits
+          && map.nameLabels === map.pins.length
+          && map.memberLabels.some(({ id, text, end, singleLine }) => id === 201 && singleLine
+            && text.replace(/\s/gu, '') === (end ? 'FrankfurtamMain·DE' : 'DE·FrankfurtamMain')))
         check(`空间弧/${width}/${dark ? '暗' : '亮'}/${zoom}%：背面中心线路按画布裁切并保持可见`, (await snapshot()).routes.length === 3
           && (zoom > 100 ? spatial.visibleRoutes > 0 : spatial.inside && spatial.visibleRoutes === 3) && !(await state()).overflow)
       }
@@ -1456,7 +1461,7 @@ async function flowChecks() {
       const flow = await snapshot()
       check(`${tag}：筛选定位到实际节点，保留完整名称`, JSON.stringify(location.cards) === JSON.stringify(['Andalusia-01, ES (JCloud)']) && location.pins.some((pin) => pin.id === 31) && !location.overflow)
       if (selectedMode === '3d') {
-        check(`${tag}：多行标签保留国家代码和行政区全名`, location.memberLabels.some((label) =>
+        check(`${tag}：单行标签保留国家代码和行政区全名`, location.memberLabels.some((label) => label.singleLine &&
           label.id === 31 && label.text.replace(/\s/gu, '') === (label.end ? 'Andalusia·ES' : 'ES·Andalusia')))
       }
       check(`${tag}：地区筛选不缩减地图线路且没有箭头`, flow.routes.length === 2 && flow.routes.every((route) => !route.arrow))
@@ -1507,8 +1512,9 @@ async function appearanceChecks() {
             check(`${tag}：球体随倍率放大并为侧面文字留出空间`, percent <= 100
               ? Math.abs(snapshot.cameraView.r - normal.cameraView.r * percent / 100) < 0.01
               : snapshot.cameraView.r > normal.cameraView.r && snapshot.cameraView.r <= normal.cameraView.r * percent / 100 + 0.01)
-            check(`${tag}：地点全名随缩放保留，国家码位于球体一侧`, snapshot.memberLabels.some(({ id, text, end }) =>
-              id === 3 && text.replace(/\s/gu, '') === (end ? 'FrankfurtamMain·DE' : 'DE·FrankfurtamMain')))
+            check(`${tag}：所有正面标签完整显示，地点全名占一行，国家码位于球体一侧`, snapshot.nameLabels === snapshot.pins.length
+              && snapshot.memberLabels.some(({ id, text, end, singleLine }) => id === 3 && singleLine
+                && text.replace(/\s/gu, '') === (end ? 'FrankfurtamMain·DE' : 'DE·FrankfurtamMain')))
             const visibleEdges = await evaluate((narrow) => {
               const ocean = document.querySelector('.globe-ocean')
               const { x, y, width, height } = ocean.getBBox()

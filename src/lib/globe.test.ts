@@ -6,7 +6,7 @@
 // 所以测试里把上游那两行公式**原样**再写一遍，逐点比对。
 import {
   camera, cityHint, clampLat, curvePath, globeCaption, globeNodes, globeProfile, graticule, groupedRegionRows, inkWidth, landPaths, mergeRegion,
-  layoutLabels, links, mapLabelText, paginateRegionRows, prepareRings, regionOf, regionRows, regionView, sweepLonAt, sweepOpacity, trimLabel, VIEW, wrapLon, wrapMapLabel, zoomView,
+  layoutLabels, links, mapLabelText, paginateRegionRows, prepareRings, regionOf, regionRows, regionView, sweepLonAt, sweepOpacity, trimLabel, VIEW, wrapLon, zoomView,
 } from "./globe.ts"
 import { CITY_HINTS, COARSE_WORLD_OUTLINES, COUNTRY_LL, COUNTRY_NAMES, WORLD_OUTLINES } from "./world.ts"
 import { confirmedLocations } from "./map-locations.ts"
@@ -485,10 +485,6 @@ eq(laid.map((point) => point.label), placed.map((point) => mapLabelText(point.re
 eq(mapLabelText(regionOf(node(6, "Frankfurt", "DE"))!), "DE · Frankfurt am Main", "显示国家码和城市全名")
 eq(mapLabelText(regionOf(node(6, "Frankfurt", "DE"))!, "L"), "Frankfurt am Main · DE", "左侧标签在地球一端显示国家码")
 eq(mapLabelText(regionOf(node(8, "Unknown", "JP"))!), "JP · Japan", "只有国家级信息时显示国家全名")
-const narrowName = "ES · Málaga del Norte"
-const wrapped = wrapMapLabel(narrowName, 48)
-eq(wrapped.join("").replace(/\s/gu, ""), narrowName.replace(/\s/gu, ""), "窄列换行保留完整名称和附标")
-ok(wrapped.length > 1 && wrapped.every((line) => inkWidth(line) <= 48), "换行后的城市全名不超出列宽")
 eq(laid.map((p) => p.memberLabels), placed.map((p) => p.memberLabels), "球面投影完整保留成员标签源数据")
 for (const point of laid) {
   eq(point.labels.map((label) => label.key), [point.key], "地点标签使用稳定信标键")
@@ -569,11 +565,10 @@ ok(tight.endsWith("…") && tight.length < "JP · Example Tokyo Datacenter Gen 2
 ok(inkWidth(tight) <= 120, `截完必须真的放得下（${inkWidth(tight).toFixed(1)} ≤ 120）`)
 ok(inkWidth("abcd") > 4 * 12 * 0.6 + 3, "无 Canvas 时，按放大后的等宽字和描边保守估宽")
 
-// 同一份节点、给定很小的余量：完整地点换行，节点实际位置保持不变。
+// 同一份节点、给定很小的余量：省略放不下的整组标签，节点实际位置保持不变。
 const tightlaid = layoutLabels(cam, placed, new Map(), 100)
-ok(tightlaid.flatMap((p) => p.labels).every((p) => p.lines.every((line) => inkWidth(line) <= 100)), "窄余量下每行宽度都在余量之内")
-ok(tightlaid.every(({ labels: [label] }) => label.end ? label.lines.at(-1)?.endsWith(label.code) : label.lines[0].startsWith(label.code)), "换行后国家码仍在靠近球体的一端")
-eq(tightlaid.map((p) => [p.px, p.py]), laidRef.map((p) => [p.px, p.py]), "换行不影响节点的地图位置")
+ok(tightlaid.flatMap((p) => p.labels).every((label) => label.width <= 100), "窄余量下每个完整地名都在余量之内")
+eq(tightlaid.map((p) => [p.px, p.py]), laidRef.map((p) => [p.px, p.py]), "标签宽度不影响节点的地图位置")
 
 // 单侧空掉也不能崩：只有一台机器时它独自成摞。
 const solo = layoutLabels(cam, placed.slice(0, 1), new Map())

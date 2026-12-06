@@ -887,11 +887,8 @@ export type PlacedLabel = {
   ly: number
   end: boolean
   label: string
-  /** 仅当整行超过列宽时收紧字距与字形。 */
-  textLength?: number
   left: string
   right: string
-  width: number
 }
 
 export type Placed = GlobeNode & {
@@ -905,7 +902,6 @@ export type Placed = GlobeNode & {
   label: string
   left: string
   right: string
-  width: number
 }
 
 /**
@@ -918,10 +914,9 @@ export type Placed = GlobeNode & {
  *   ④ 每列按 y 排序并等距铺开，整列居中于信标的平均高度。
  *
  * `sides` 是跨帧记忆（信标键 → 左/右），由调用方持有（React 里放 ref）。
- *
- * `maxWidth` 是固定列到画布边缘的可用宽度。太长的标签收紧字距和字形，保留整行。
  */
-export function layoutLabels(cam: Pick<Camera, "view" | "at">, points: GlobeNode[], sides: Map<string, "L" | "R">, maxWidth = Infinity, cx: number = cam.view.cx, measure?: LabelMeasure): Placed[] {
+export function layoutLabels(cam: Pick<Camera, "view" | "at">, points: GlobeNode[], sides: Map<string, "L" | "R">): Placed[] {
+  const { cx, h } = cam.view
   const visible: { point: GlobeNode; px: number; py: number; labels: PlacedLabel[] }[] = []
   for (const point of points) {
     const p = cam.at(point.ll[0], point.ll[1])
@@ -930,7 +925,7 @@ export function layoutLabels(cam: Pick<Camera, "view" | "at">, points: GlobeNode
     const labels: PlacedLabel[] = [{
       id: point.id, name: point.region.label, code: point.code, index: point.index,
       key: point.key, px: p.x, py: p.y, lx: 0, ly: 0, end: false, label: right,
-      width: 0, left: mapLabelText(point.region, "L"), right,
+      left: mapLabelText(point.region, "L"), right,
     }]
     visible.push({ point, px: p.x, py: p.y, labels })
   }
@@ -956,8 +951,8 @@ export function layoutLabels(cam: Pick<Camera, "view" | "at">, points: GlobeNode
   }
   rebalance(right, left)
   rebalance(left, right)
-  const { verticalInset: top, lineGap, strokeWidth, sideOffset } = GLOBE_LABEL
-  const bottom = cam.view.h - top
+  const { verticalInset: top, lineGap, sideOffset } = GLOBE_LABEL
+  const bottom = h - top
   const capacity = Math.max(1, Math.floor((bottom - top) / lineGap) + 1)
   const shown = new Set<PlacedLabel>()
   const stack = (list: PlacedLabel[], x: number, end: boolean) => {
@@ -977,9 +972,6 @@ export function layoutLabels(cam: Pick<Camera, "view" | "at">, points: GlobeNode
     for (const item of rows) {
       item.lx = x
       item.ly = y
-      const width = inkWidthWith(measure, item.label)
-      item.width = Math.min(width, maxWidth)
-      if (width > maxWidth) item.textLength = Math.max(1, maxWidth - strokeWidth)
       shown.add(item)
       y += lineGap
     }
@@ -988,8 +980,8 @@ export function layoutLabels(cam: Pick<Camera, "view" | "at">, points: GlobeNode
   stack(left, cx - offset, true)
   stack(right, cx + offset, false)
   return visible.map(({ point, px, py, labels }) => {
-    const { lx, ly, end, label, left, right, width } = labels[0]
-    return { ...point, px, py, labels: shown.has(labels[0]) ? labels : [], lx, ly, end, label, left, right, width }
+    const { lx, ly, end, label, left, right } = labels[0]
+    return { ...point, px, py, labels: shown.has(labels[0]) ? labels : [], lx, ly, end, label, left, right }
   })
 }
 

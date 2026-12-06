@@ -245,8 +245,11 @@ function inspect() {
   const rect = (el) => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height, right: r.right, bottom: r.bottom } }
   const svgBox = rect(svg)
   const paths = [...svg.querySelectorAll('path.globe-land,path.globe-coast,path.globe-wire,path.globe-sweep')].map((el) => ({ kind: el.getAttribute('class'), d: el.getAttribute('d') || '' }))
-  const labels = [...svg.querySelectorAll('text.globe-label,text.globe-count')].map((el) => ({ text: el.textContent, ...rect(el) })).filter((el) => el.w > 0)
-  const clipped = labels.filter((r) => r.x < svgBox.x - 1 || r.right > svgBox.right + 1 || r.y < svgBox.y - 1 || r.bottom > svgBox.bottom + 1).map((r) => r.text)
+  const labelBoxes = [...svg.querySelectorAll('text.globe-label,text.globe-count')].map((el) => ({ text: el.textContent, ...rect(el) })).filter((el) => el.w > 0)
+  const horizontalClipped = labelBoxes.filter((r) => r.x < svgBox.x - 1 || r.right > svgBox.right + 1).map((r) => r.text)
+  const lostLabels = labelBoxes.filter((r) => r.right <= svgBox.x || r.x >= svgBox.right || r.y < svgBox.y - 1 || r.bottom > svgBox.bottom + 1).map((r) => r.text)
+  const labels = labelBoxes.map((r) => ({ ...r, x: Math.max(r.x, svgBox.x), right: Math.min(r.right, svgBox.right) }))
+  const atlasClipsLabels = getComputedStyle(svg.parentElement).overflowX === 'hidden'
   const overlaps = []
   for (let i = 0; i < labels.length; i++) for (let j = i + 1; j < labels.length; j++) {
     const a = labels[i], b = labels[j]
@@ -337,7 +340,8 @@ function inspect() {
     paths, caption: caption?.textContent, pins,
     memberLabels: [...svg.querySelectorAll('text.globe-label')].map((el) => ({
       id: Number(el.dataset.labelNode), key: el.dataset.pinKey, end: el.getAttribute('text-anchor') === 'end',
-      text: el.textContent, singleLine: el.querySelectorAll('tspan').length <= 1, anchor: Number(el.getAttribute('x')), ...rect(el),
+      text: el.textContent, singleLine: el.querySelectorAll('tspan').length <= 1, anchor: Number(el.getAttribute('x')),
+      fontSize: parseFloat(getComputedStyle(el).fontSize), lengthAdjusted: el.hasAttribute('textLength') || el.hasAttribute('lengthAdjust'), ...rect(el),
     })),
     memberStems: [...svg.querySelectorAll('path.globe-stem')].map((el) => {
       const d = el.getAttribute('d') || '', origin = d.match(/^M\s*(-?[\d.]+)[,\s]+(-?[\d.]+)/)
@@ -355,7 +359,7 @@ function inspect() {
     cards: [...document.querySelectorAll('[data-slot="card"] h3')].map((el) => el.textContent.trim()),
     dark: document.documentElement.classList.contains('dark'), overflow: document.documentElement.scrollWidth > innerWidth + 1,
     colors: { land: getComputedStyle(svg.querySelector('.globe-land')).fill, coast: getComputedStyle(svg.querySelector('.globe-coast')).stroke },
-    clipped, overlaps, captionOverlap: caption ? labels.filter((r) => r.bottom > rect(caption).y + 1).map((r) => r.text) : [],
+    horizontalClipped, lostLabels, atlasClipsLabels, overlaps, captionOverlap: caption ? labels.filter((r) => r.bottom > rect(caption).y + 1).map((r) => r.text) : [],
     labels: labels.length, controls, controlObscures, projection: projectionBox,
     bodyTop, bodyBottom, captionBox: caption ? rect(caption) : null,
     viewportWidth: innerWidth, svg: svgBox, viewBox: svg.getAttribute('viewBox'), resizeObserverErrors: window.__mapResizeErrors || [], host: rect(panel.querySelector('.globe-atlas')),
@@ -1299,18 +1303,17 @@ async function flowChecks() {
   await waitFor(() => !!document.querySelector('[data-map-flow-center]'))
   const globe = await snapshot()
   check('3D 空间弧包含全部地点且不显示箭头', globe.clean && globe.routes.length === 3 && globe.routes.filter((route) => route.active).length === 2 && globe.routes.every((route) => !route.arrow))
-  check('3D 保留光点的前后裁切，整组路线沿用标签间距遮罩', await evaluate(() => {
+  check('3D 保留光点的前后裁切，整组路线不受标签遮罩影响', await evaluate(() => {
     const routes = document.querySelector('.globe-flow-route')?.parentElement
-    const mask = document.querySelector('[data-map-flow-label-mask]')
     const pulses = [...(routes?.querySelectorAll('.globe-flow-pulse:not(.globe-flow-pulse-back)') ?? [])]
-    return !!mask && routes?.getAttribute('mask') === `url(#${mask.id})` && !routes.hasAttribute('clip-path')
+    return routes && !routes.hasAttribute('mask') && !routes.hasAttribute('clip-path')
       && pulses.length === 2 && pulses.every((pulse) => pulse.parentElement.querySelector(`mask[id="${pulse.getAttribute('mask')?.slice(5, -1)}"]`))
   }))
   const spatialGeometry = () => evaluate(() => {
     const svg = document.querySelector('svg[data-map-canvas]')
     const frame = svg.viewBox.baseVal
-    const mask = svg.querySelector('[data-map-flow-label-mask]')
-    const shields = [...(mask?.querySelectorAll('rect[fill="black"]') ?? [])].map((rect) => rect.getBBox())
+    const routes = [...svg.querySelectorAll('.globe-flow-route')]
+    const layer = routes[0]?.parentElement
     const cx = Number(svg.dataset.cameraCx), cy = Number(svg.dataset.cameraCy), r = Number(svg.dataset.cameraR)
     const paths = [...svg.querySelectorAll('.globe-flow-track')].filter((path) => path.getAttribute('d'))
     const contains = (box, { x, y }) => x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height
@@ -1319,21 +1322,13 @@ async function flowChecks() {
       const steps = Math.max(1, Math.ceil(length))
       return Array.from({ length: steps + 1 }, (_, i) => path.getPointAtLength(length * i / steps))
     }
-    const visible = (path) => sample(path).some((p) => contains(frame, p) && !shields.some((shield) => contains(shield, p)))
-    const labels = [...svg.querySelectorAll('text.globe-label')]
-    const boxes = labels.map((label) => label.getBBox())
+    const visible = (path) => sample(path).some((p) => contains(frame, p))
+    const labels = [...svg.querySelectorAll('.globe-label,.globe-stem')]
+    const boxes = [...svg.querySelectorAll('.globe-label')].map((label) => label.getBBox())
     return {
-      separated: !!mask && boxes.length > 0 && boxes.length === shields.length && boxes.every((box, i) => {
-        const shield = shields[i]
-        return Math.min(box.x - shield.x, box.y - shield.y,
-          shield.x + shield.width - box.x - box.width, shield.y + shield.height - box.y - box.height) >= 8
-      }) && svg.querySelector('.globe-flow-route')?.parentElement.getAttribute('mask') === `url(#${mask.id})`,
-      crossings: paths.flatMap(sample).filter((p) => boxes.some((box) => contains(box, p))).length,
-      textFits: labels.every((label) => {
-        const box = label.getBBox(), margin = parseFloat(getComputedStyle(label).strokeWidth) / 2
-        return box.x - margin >= 0 && box.x + box.width + margin <= svg.viewBox.baseVal.width
-          && box.y - margin >= 0 && box.y + box.height + margin <= svg.viewBox.baseVal.height
-      }),
+      inFront: !!layer && labels.length > 0 && !layer.hasAttribute('mask') && !layer.hasAttribute('clip-path')
+        && labels.every((label) => label.compareDocumentPosition(layer) & Node.DOCUMENT_POSITION_FOLLOWING),
+      crossings: paths.flatMap(sample).filter((p) => contains(frame, p) && boxes.some((box) => contains(box, p))).length,
       raised: paths.some((path) => Array.from({ length: 21 }, (_, i) => path.getPointAtLength(path.getTotalLength() * i / 20)).some((p) => Math.hypot(p.x - cx, p.y - cy) > r + 1)),
       inside: paths.every((path) => {
         if (!path.getAttribute('d')) return true
@@ -1341,7 +1336,7 @@ async function flowChecks() {
         return box.x >= frame.x + 2 && box.x + box.width <= frame.x + frame.width - 2
           && box.y >= frame.y + 2 && box.y + box.height <= frame.y + frame.height - 2
       }),
-      visibleRoutes: [...svg.querySelectorAll('.globe-flow-route')].filter((route) => paths.some((path) => route.contains(path) && visible(path))).length,
+      visibleRoutes: routes.filter((route) => paths.some((path) => route.contains(path) && visible(path))).length,
       data: paths.map((path) => path.getAttribute('d')).join('|'),
     }
   })
@@ -1371,9 +1366,9 @@ async function flowChecks() {
         await waitFor((value) => document.querySelector('.globe-controls output')?.textContent === `${value}%`, zoom)
         const spatial = await spatialGeometry()
         const map = await state()
-        check(`空间弧/${width}/${dark ? '暗' : '亮'}/${zoom}%：流向线和光点避开文字描边`, spatial.separated)
-        check(`空间弧/${width}/${dark ? '暗' : '亮'}/${zoom}%：所有正面标签完整显示，法兰克福全名占一行`, spatial.textFits
-          && map.nameLabels === map.pins.length
+        check(`空间弧/${width}/${dark ? '暗' : '亮'}/${zoom}%：线路和光点绘制在文字与引线上方`, spatial.inFront)
+        check(`空间弧/${width}/${dark ? '暗' : '亮'}/${zoom}%：所有正面标签保留单行全名和固定字形`,
+          map.nameLabels === map.pins.length && map.memberLabels.every(({ fontSize, lengthAdjusted }) => fontSize === 12 && !lengthAdjusted)
           && map.memberLabels.some(({ id, text, end, singleLine }) => id === 201 && singleLine
             && text.replace(/\s/gu, '') === (end ? 'FrankfurtamMain·DE' : 'DE·FrankfurtamMain')))
         check(`空间弧/${width}/${dark ? '暗' : '亮'}/${zoom}%：背面中心线路按画布裁切并保持可见`, (await snapshot()).routes.length === 3
@@ -1480,7 +1475,7 @@ async function flowChecks() {
     }
   }
 
-  // 这个视角下抬高的空间弧实际穿过右列，验证遮罩作用在相交处。
+  // 这个视角下抬高的空间弧实际穿过右列，验证线路叠在文字上方。
   nodes = [
     makeNode(81, 'Center', 'JP', ''), makeNode(82, 'Source', 'AU', ''),
     makeNode(83, 'Label carries text', 'NZ', ''), makeNode(84, 'Left region', 'SG', ''),
@@ -1491,8 +1486,8 @@ async function flowChecks() {
   await viewport(1440, 1000)
   await preferences('3d', '0')
   const crossing = await spatialGeometry()
-  check('空间弧与标签相交时局部让开，保留两列标签与可见线路', crossing.crossings > 0
-    && crossing.separated && crossing.visibleRoutes === 3 && crossing.textFits, JSON.stringify(crossing))
+  check('空间弧实际穿过标签，叠在文字上方且保持可见', crossing.crossings > 0
+    && crossing.inFront && crossing.visibleRoutes === 3, JSON.stringify(crossing))
   await screenshot('flow-3d-label-clearance')
   locationSettings = previousSettings
   flowCenterId = undefined
@@ -1530,9 +1525,35 @@ async function appearanceChecks() {
             check(`${tag}：球体随倍率放大并为侧面文字留出空间`, percent <= 100
               ? Math.abs(snapshot.cameraView.r - normal.cameraView.r * percent / 100) < 0.01
               : snapshot.cameraView.r > normal.cameraView.r && snapshot.cameraView.r <= normal.cameraView.r * percent / 100 + 0.01)
-            check(`${tag}：所有正面标签完整显示，地点全名占一行，国家码位于球体一侧`, snapshot.nameLabels === snapshot.pins.length
+            check(`${tag}：所有正面标签保留单行全名，国家码位于球体一侧`, snapshot.nameLabels === snapshot.pins.length
               && snapshot.memberLabels.some(({ id, text, end, singleLine }) => id === 3 && singleLine
                 && text.replace(/\s/gu, '') === (end ? 'FrankfurtamMain·DE' : 'DE·FrankfurtamMain')))
+            check(`${tag}：所有标签字号和字宽保持固定`, snapshot.memberLabels.every((label) => {
+              const initial = normal.memberLabels.find((item) => item.key === label.key && item.end === label.end)
+              return label.fontSize === 12 && !label.lengthAdjusted && (!initial || Math.abs(initial.w - label.w) < 0.05)
+            }))
+            if (width === 320 && percent === 150) {
+              const clippedAtEdge = await evaluate(() => {
+                const svg = document.querySelector('svg[data-map-canvas]')
+                const view = svg.getBoundingClientRect()
+                return [...svg.querySelectorAll('text.globe-label')].some((label) => {
+                  const box = label.getBoundingClientRect()
+                  const left = box.left < view.left - 3
+                  if (!left && box.right <= view.right + 3) return false
+                  const y = box.y + box.height / 2
+                  const edge = left ? view.left : view.right
+                  const dx = left ? 2 : -2
+                  label.style.pointerEvents = 'bounding-box'
+                  try {
+                    return document.elementsFromPoint(edge + dx, y).includes(label)
+                      && !document.elementsFromPoint(edge - dx, y).includes(label)
+                  } finally {
+                    label.style.removeProperty('pointer-events')
+                  }
+                })
+              })
+              check(`${tag}：超宽文字在画布边缘实际被裁切`, clippedAtEdge)
+            }
             check(`${tag}：标签横坐标固定成两列`, [true, false].every((end) =>
               new Set(snapshot.memberLabels.filter((label) => label.end === end).map((label) => label.anchor)).size === 1))
             const visibleEdges = await evaluate((narrow) => {
@@ -2141,7 +2162,8 @@ async function colorChecks() {
           await viewport(320, 844)
           await sleep(250)
           const small = await state('colors-mobile-' + tag)
-          check(tag + '：手机无裁切、溢出或新增装饰', !small.overflow && small.clipped.length === 0 && await evaluate(() => !document.querySelector('.globe-flow-arrow,.globe-caption,.globe-sweep')))
+          check(tag + '：手机标签保留可见部分且无页面溢出或新增装饰', !small.overflow && small.lostLabels.length === 0
+            && await evaluate(() => !document.querySelector('.globe-flow-arrow,.globe-caption,.globe-sweep')))
           await screenshot('colors-mobile-' + tag.replaceAll('/', '-'))
           await viewport(1440, 1000)
         }
@@ -2163,7 +2185,8 @@ function layoutChecks(tag, snapshot) {
   check(`${tag}：实际绘出陆地与定位点`, snapshot.paths?.some((p) => p.kind === 'globe-land' && p.d.length > 100) && snapshot.pins.length > 0)
   check(`${tag}：路径与命中坐标有限`, snapshot.paths.every((p) => !/NaN|Infinity/.test(p.d)) && snapshot.pins.every((p) => Number.isFinite(Number(p.x)) && Number.isFinite(Number(p.y))))
   check(`${tag}：控件与页面不横向溢出`, !snapshot.overflow && snapshot.controls.filter((r) => r.visible).every((r) => r.x >= -1 && r.right <= snapshot.svg.x + snapshot.svg.w + 40 && r.h >= 20))
-  check(`${tag}：标签未被画布裁切且未压底注`, snapshot.clipped.length === 0 && snapshot.captionOverlap.length === 0, [...snapshot.clipped, ...snapshot.captionOverlap].slice(0, 4).join(' | '))
+  check(`${tag}：标签未纵向裁切或压底注，横向超限由画布裁切`, snapshot.lostLabels.length === 0 && snapshot.captionOverlap.length === 0
+    && (snapshot.horizontalClipped.length === 0 || snapshot.atlasClipsLabels), [...snapshot.lostLabels, ...snapshot.captionOverlap].slice(0, 4).join(' | '))
   check(`${tag}：标签互不重叠`, snapshot.overlaps.length === 0, JSON.stringify(snapshot.overlaps.slice(0, 3)))
   renderingChecks(tag, snapshot)
   dockChecks(tag, snapshot)

@@ -489,7 +489,7 @@ eq(laid.map((p) => p.memberLabels), placed.map((p) => p.memberLabels), "球面�
 for (const point of laid) {
   eq(point.labels.map((label) => label.key), [point.key], "地点标签使用稳定信标键")
   ok(point.labels.every((label) => label.px === point.px && label.py === point.py), "同信标成员共用同一个真实地理落点")
-  eq([point.lx, point.ly, point.end, point.label, point.left, point.right, point.width], [point.labels[0].lx, point.labels[0].ly, point.labels[0].end, point.labels[0].label, point.labels[0].left, point.labels[0].right, point.labels[0].width], "兼容布局字段准确取第一成员，不覆盖信标字段")
+  eq([point.lx, point.ly, point.end, point.label, point.left, point.right], [point.labels[0].lx, point.labels[0].ly, point.labels[0].end, point.labels[0].label, point.labels[0].left, point.labels[0].right], "兼容布局字段准确取第一成员，不覆盖信标字段")
 }
 ok(laidLabels.every((p) => Math.abs(p.lx - VIEW.cx) > VIEW.r), "所有成员标签都在圆盘之外")
 ok(laidLabels.every((p) => p.ly >= 12 && p.ly <= VIEW.h - 12), "地点标签不出画布上下边")
@@ -504,7 +504,6 @@ eq(sides.size, 5, "每个地点的左右侧独立记忆")
 const left = laidLabels.find((p) => p.end)
 const right = laidLabels.find((p) => !p.end)
 ok(Boolean(left?.label && right?.label), "左右两侧都保留地点全名")
-const laidRef = laid
 
 // 缩放保持地理位置、可见节点和逆投影；标签留在圆盘外，岸线仍正确裁在新半径上。
 eq(zoomView(100), VIEW, "默认缩放保持原构图")
@@ -564,13 +563,6 @@ const tight = trimLabel("JP · Example Tokyo Datacenter Gen 2", 120)
 ok(tight.endsWith("…") && tight.length < "JP · Example Tokyo Datacenter Gen 2".length, `超长的要截：${tight}`)
 ok(inkWidth(tight) <= 120, `截完必须真的放得下（${inkWidth(tight).toFixed(1)} ≤ 120）`)
 ok(inkWidth("abcd") > 4 * 12 * 0.6 + 3, "无 Canvas 时，按放大后的等宽字和描边保守估宽")
-
-// 窄列保留全文和原有排列，只水平收紧超宽的字形。
-const tightlaid = layoutLabels(cam, placed, new Map(), 50)
-const tightLabels = tightlaid.flatMap((p) => p.labels)
-eq(tightLabels.map(({ lx, ly, label }) => [lx, ly, label]), laidLabels.map(({ lx, ly, label }) => [lx, ly, label]), "缩窄列宽后保留原先的两列和完整名称")
-ok(tightLabels.every((label) => label.width <= 50) && tightLabels.some((label) => label.textLength === 47), "长标签仅水平收紧，且给描边留空间")
-eq(tightlaid.map((p) => [p.px, p.py]), laidRef.map((p) => [p.px, p.py]), "标签宽度不影响节点的地图位置")
 
 // 单侧空掉也不能崩：只有一台机器时它独自成摞。
 const solo = layoutLabels(cam, placed.slice(0, 1), new Map())

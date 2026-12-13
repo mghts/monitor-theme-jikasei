@@ -610,10 +610,10 @@ function mobileWhitespaceChecks(tag, previous, snapshot) {
 }
 function renderingChecks(tag, snapshot) {
   check(`${tag}：没有节点间装饰性路径`, snapshot.links === 0, `globe-link=${snapshot.links}`)
-  check(`${tag}：画布与模式对应的地点标签和引线一致`, snapshot.countLabels === 0 && (snapshot.mode === '2d'
+  check(`${tag}：画布与模式对应的地点标签和引线一致`, snapshot.countLabels === 0 && (snapshot.mode === '2d' || snapshot.viewportWidth <= 720
     ? snapshot.nameLabels === 0 && snapshot.stems === 0
     : snapshot.nameLabels === snapshot.stems && snapshot.nameLabels > 0
-      && (snapshot.viewportWidth <= 720 ? snapshot.nameLabels <= snapshot.pins.length : snapshot.nameLabels === snapshot.pins.length)
+      && snapshot.nameLabels === snapshot.pins.length
       && snapshot.memberLabels.every((label) => snapshot.pins.some((pin) => {
         const code = pin.region.slice(0, 2), text = label.text.replace(/\s/gu, '')
         return label.key === pin.key && label.singleLine && (label.end ? text.endsWith(`·${code}`) : text.startsWith(`${code}·`))
@@ -1378,12 +1378,17 @@ async function flowChecks() {
         await waitFor((value) => document.querySelector('.globe-controls output')?.textContent === `${value}%`, zoom)
         const spatial = await spatialGeometry()
         const map = await state()
-        check(`空间弧/${width}/${dark ? '暗' : '亮'}/${zoom}%：左右文字与线路、光点有实际间距`,
-          spatial.inFront && spatial.labelGap >= 8, `最小间距 ${spatial.labelGap?.toFixed(2)}px`)
-        check(`空间弧/${width}/${dark ? '暗' : '亮'}/${zoom}%：所有正面标签保留单行全名和固定字形`,
-          map.nameLabels === map.pins.length && map.memberLabels.every(({ fontSize, lengthAdjusted }) => fontSize === 12 && !lengthAdjusted)
-          && map.memberLabels.some(({ id, text, end, singleLine }) => id === 201 && singleLine
-            && text.replace(/\s/gu, '') === (end ? 'FrankfurtamMain·DE' : 'DE·FrankfurtamMain')))
+        if (width <= 720) {
+          check(`空间弧/${width}/${dark ? '暗' : '亮'}/${zoom}%：保留信标且无两侧文字和引线`,
+            map.pins.length > 0 && map.nameLabels === 0 && map.stems === 0)
+        } else {
+          check(`空间弧/${width}/${dark ? '暗' : '亮'}/${zoom}%：左右文字与线路、光点有实际间距`,
+            spatial.inFront && spatial.labelGap >= 8, `最小间距 ${spatial.labelGap?.toFixed(2)}px`)
+          check(`空间弧/${width}/${dark ? '暗' : '亮'}/${zoom}%：所有正面标签保留单行全名和固定字形`,
+            map.nameLabels === map.pins.length && map.memberLabels.every(({ fontSize, lengthAdjusted }) => fontSize === 12 && !lengthAdjusted)
+            && map.memberLabels.some(({ id, text, end, singleLine }) => id === 201 && singleLine
+              && text.replace(/\s/gu, '') === (end ? 'FrankfurtamMain·DE' : 'DE·FrankfurtamMain')))
+        }
         check(`空间弧/${width}/${dark ? '暗' : '亮'}/${zoom}%：背面中心线路按画布裁切并保持可见`, (await snapshot()).routes.length === 3
           && (zoom > 100 ? spatial.visibleRoutes > 0 : spatial.inside && spatial.visibleRoutes === 3) && !(await state()).overflow)
       }
@@ -1471,7 +1476,9 @@ async function flowChecks() {
       const location = await state(tag)
       const flow = await snapshot()
       check(`${tag}：筛选定位到实际节点，保留完整名称`, JSON.stringify(location.cards) === JSON.stringify(['Andalusia-01, ES (JCloud)']) && location.pins.some((pin) => pin.id === 31) && !location.overflow)
-      if (selectedMode === '3d') {
+      if (width <= 720) {
+        check(`${tag}：筛选后仍无两侧文字和引线`, location.nameLabels === 0 && location.stems === 0)
+      } else if (selectedMode === '3d') {
         check(`${tag}：单行标签保留国家代码和行政区全名`, location.memberLabels.some((label) => label.singleLine &&
           label.id === 31 && label.text.replace(/\s/gu, '') === (label.end ? 'Andalusia·ES' : 'ES·Andalusia')))
       }
@@ -1517,7 +1524,7 @@ async function flowChecks() {
 async function appearanceChecks() {
   const layout = ({ panel, host, side, toolbar }) => JSON.stringify([panel, host, side, toolbar])
   await preferences('3d', '0')
-  for (const width of [1440, 768, 390, 320]) {
+  for (const width of [1440, 768, 721, 720, 390, 320]) {
     await viewport(width, width <= 390 ? 844 : 1000)
     for (const selectedMode of ['3d', '2d']) {
       await mode(selectedMode)
@@ -1541,17 +1548,21 @@ async function appearanceChecks() {
           check(`${tag}：移除流向说明、独立暂停、扫掠和底注`, await evaluate(() => !document.querySelector('.globe-flow-legend,[data-map-control="flow"],.globe-sweep,.globe-base,.globe-caption')))
           if (selectedMode === '3d') {
             const narrow = width <= 720
-            check(`${tag}：球体随倍率放大并为侧面文字留出空间`, percent <= 100
+            check(`${tag}：球体随倍率放大且不超过缩放上限`, percent <= 100
               ? Math.abs(snapshot.cameraView.r - normal.cameraView.r * percent / 100) < 0.01
               : snapshot.cameraView.r > normal.cameraView.r && snapshot.cameraView.r <= normal.cameraView.r * percent / 100 + 0.01)
-            check(`${tag}：所有正面标签保留单行全名，国家码位于球体一侧`, snapshot.nameLabels === snapshot.pins.length
-              && snapshot.memberLabels.some(({ id, text, end, singleLine }) => id === 3 && singleLine
-                && text.replace(/\s/gu, '') === (end ? 'FrankfurtamMain·DE' : 'DE·FrankfurtamMain')))
-            check(`${tag}：所有标签字号和字宽保持固定`, snapshot.memberLabels.every((label) => {
-              const initial = normal.memberLabels.find((item) => item.key === label.key && item.end === label.end)
-              return label.fontSize === 12 && !label.lengthAdjusted && (!initial || Math.abs(initial.w - label.w) < 0.05)
-            }))
-            if (width === 320 && percent === 150) {
+            if (!narrow) {
+              check(`${tag}：所有正面标签保留单行全名，国家码位于球体一侧`, snapshot.nameLabels === snapshot.pins.length
+                && snapshot.memberLabels.some(({ id, text, end, singleLine }) => id === 3 && singleLine
+                  && text.replace(/\s/gu, '') === (end ? 'FrankfurtamMain·DE' : 'DE·FrankfurtamMain')))
+              check(`${tag}：所有标签字号和字宽保持固定`, snapshot.memberLabels.every((label) => {
+                const initial = normal.memberLabels.find((item) => item.key === label.key && item.end === label.end)
+                return label.fontSize === 12 && !label.lengthAdjusted && (!initial || Math.abs(initial.w - label.w) < 0.05)
+              }))
+              check(`${tag}：标签横坐标固定成两列`, [true, false].every((end) =>
+                new Set(snapshot.memberLabels.filter((label) => label.end === end).map((label) => label.anchor)).size === 1))
+            }
+            if (snapshot.horizontalClipped.length > 0 && percent === 150) {
               const clippedAtEdge = await evaluate(() => {
                 const svg = document.querySelector('svg[data-map-canvas]')
                 const view = svg.getBoundingClientRect()
@@ -1573,8 +1584,6 @@ async function appearanceChecks() {
               })
               check(`${tag}：超宽文字在画布边缘实际被裁切`, clippedAtEdge)
             }
-            check(`${tag}：标签横坐标固定成两列`, [true, false].every((end) =>
-              new Set(snapshot.memberLabels.filter((label) => label.end === end).map((label) => label.anchor)).size === 1))
             const visibleEdges = await evaluate((narrow) => {
               const ocean = document.querySelector('.globe-ocean')
               const { x, y, width, height } = ocean.getBBox()
@@ -1619,7 +1628,7 @@ async function denseMobileMapChecks() {
     const globe = await state(`${tag}/3D`)
     layoutChecks(`${tag}/3D`, globe)
     check(`${tag}：长标签未把 3D 画布撑高，仍保留全部地点信标`, globe.host.h <= globe.host.w * 0.66
-      && globe.pins.length === places.length && globe.nameLabels > 0 && globe.nameLabels < places.length,
+      && globe.pins.length === places.length && globe.nameLabels === 0 && globe.stems === 0,
     `画布 ${globe.host.w}×${globe.host.h}，信标 ${globe.pins.length}，标签 ${globe.nameLabels}`)
     await mode('2d')
     const flat = await state(`${tag}/2D`)
@@ -2181,7 +2190,7 @@ async function colorChecks() {
           await viewport(320, 844)
           await sleep(250)
           const small = await state('colors-mobile-' + tag)
-          check(tag + '：手机标签保留可见部分且无页面溢出或新增装饰', !small.overflow && small.lostLabels.length === 0
+          check(tag + '：手机无地图标签、引线、页面溢出或新增装饰', !small.overflow && small.nameLabels === 0 && small.stems === 0
             && await evaluate(() => !document.querySelector('.globe-flow-arrow,.globe-caption,.globe-sweep')))
           await screenshot('colors-mobile-' + tag.replaceAll('/', '-'))
           await viewport(1440, 1000)

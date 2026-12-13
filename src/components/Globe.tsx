@@ -425,7 +425,7 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
   // eslint-disable-next-line react/refs -- 圆心附近沿用上次的左右分配，避免旋转抖动。
   const globePlaced = mode === "3d" ? layoutLabels(visibleGlobe, points, labelSides.current, frame.r * flowExtent) : []
   const placed = mode === "3d" ? globePlaced : flatPoints.filter((point) => point.visible)
-  const labels = globePlaced.flatMap((point) => point.labels)
+  const labels = narrow ? [] : globePlaced.flatMap((point) => point.labels)
   const globeCenter = mode === "3d" && flowPoint ? globeFlowPoint(cam, flowPoint.ll) : null
   const flatFlowCenter = flowPoint && flatPoints.find((point) => point.key === flowPoint.key)
   const flowCenter = globeCenter

@@ -8,7 +8,7 @@ import { CompactList } from "@/components/CompactList"
 import { DetailLoader, warmNodeDetail } from "@/components/DetailLoader"
 import { Globe } from "@/components/Globe"
 import { SearchBox, SearchRow } from "@/components/SearchBox"
-import { NodeOverview } from "@/components/Summary"
+import { NodeOverview, OverviewReset } from "@/components/Summary"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { api, groupView, useNodes, type Node } from "@/lib/api"
@@ -21,7 +21,7 @@ import { searchNodes } from "@/lib/search"
 import { hasGroupTabs, hasSummary, isBudgetLayout, LatencyStyleContext, useCardStyle, useGlobeVisible, useLocalFarm, useThemeConfig } from "@/lib/theme-config"
 import { isBeijingNight, readThemePreference, resolveDark, type ThemeMode } from "@/lib/site-settings"
 import type { LatencyStyle, RemarkPlacement } from "@/lib/site-settings"
-import { filterBySpecification, type SpecificationFilter } from "@/lib/summary"
+import { filterByOverview, filterBySpecification, type OverviewFilter, type SpecificationFilter } from "@/lib/summary"
 import { useBillingRates } from "@/lib/use-exchange-rates"
 import { FarmIcon } from "@/components/FarmIcon"
 
@@ -261,6 +261,16 @@ export default function App() {
   // 地图和系统信息的筛选在进详情页再返回时保留。
   const [mapFilter, setMapFilter] = useState<{ region: string | null; group: string | null } | null>(null)
   const [specification, setSpecification] = useState<SpecificationFilter | null>(null)
+  const [overviewFilter, setOverviewFilter] = useState<OverviewFilter | null>(null)
+  const filterResult = useRef<HTMLDivElement>(null)
+  const pickOverview = (filter: OverviewFilter | null) => {
+    setOverviewFilter(filter)
+    if (filter) requestAnimationFrame(() => {
+      const result = filterResult.current
+      result?.querySelector("button")?.focus({ preventScroll: true })
+      result?.scrollIntoView({ block: "start" })
+    })
+  }
   // 访客自己的两个偏好（都只存在他自己浏览器里，见 @/lib/theme-config）：
   // 地球看不看，以及列表用哪种卡片形态 —— 后者没选过时跟着站长的设置走。
   // ★ 站长那档是「节点地球」的**闸门**：他关掉时 `globeOn` 一律是 false，顶栏那枚开关也一起
@@ -319,6 +329,7 @@ export default function App() {
     setGroup(null)
     setMapFilter(null)
     setSpecification(null)
+    setOverviewFilter(null)
     setQuery("")
     setNodeSort((sort) => ({ ...sort, readings: undefined }))
     void loadMe()
@@ -386,8 +397,12 @@ export default function App() {
   const overviewOn = hasSummary(config.listTop)
   if (!overviewOn && specification !== null) setSpecification(null)
   const activeSpecification = overviewOn ? specification : null
-  const shown = activeSpecification ? filterBySpecification(found.shown, activeSpecification) : found.shown
+  const specified = activeSpecification ? filterBySpecification(found.shown, activeSpecification) : found.shown
   const finance = isBudgetLayout(config.listTop)
+  if (overviewFilter && (!overviewOn || (!finance && (overviewFilter.kind === "expired" || overviewFilter.kind === "next")))) {
+    setOverviewFilter(null)
+  }
+  const shown = overviewFilter ? filterByOverview(specified, overviewFilter) : specified
   const billingRates = useBillingRates(shown, config.exchangeRates, configReady && !!(me?.public_page || me?.authed) && open === null && (finance || nodeSort.mode === "monthly"))
   if (!nodeSort.readings && nodes?.length && isResourceSort(nodeSort.mode)) {
     // 刷新页面后，用首批节点重建已保存的资源排序。
@@ -580,16 +595,22 @@ export default function App() {
             {(overviewOn || globeOn) && (
               <div className="overflow-hidden rounded-xl border bg-card text-card-foreground" data-home-panel="">
                 {overviewOn && <NodeOverview nodes={shown} specificationNodes={found.shown} specification={activeSpecification}
-                  onSpecification={setSpecification} finance={finance} searching={found.active || activeSpecification !== null} billingRates={billingRates} />}
+                  onSpecification={setSpecification} finance={finance} filter={overviewFilter} onFilter={pickOverview}
+                  searching={found.active || activeSpecification !== null || overviewFilter !== null} billingRates={billingRates} />}
                 {globeOn && (
                   <Globe nodes={view.shown} locations={locations} flowCenterId={flowCenterId} region={regions.current} regionGroup={regions.group}
                     onRegion={(region, group) => setMapFilter(region === null && group === null ? null : { region, group })} onOpen={go} onWarm={warmDetail} />
                 )}
               </div>
             )}
-            {found.active && found.shown.length === 0 ? (
+            {overviewFilter ? (
+              <div ref={filterResult} data-overview-result="" className="flex scroll-mt-32 items-center gap-3 text-sm">
+                <OverviewReset filter={overviewFilter} count={shown.length} onClear={() => setOverviewFilter(null)} />
+                {shown.length === 0 && <span role="status" className="text-muted-foreground">当前范围内没有匹配的节点</span>}
+              </div>
+            ) : found.active && found.shown.length === 0 ? (
               <p className="text-sm text-muted-foreground" role="status">没有匹配「{found.query.trim()}」的节点</p>
-            ) : activeSpecification && shown.length === 0 ? (
+            ) : activeSpecification && specified.length === 0 ? (
               <p className="text-sm text-muted-foreground" role="status">没有匹配「{activeSpecification.label}」的节点</p>
             ) : globeOn && regions.shown.length === 0 && view.shown.length > 0 ? (
               <p className="text-sm text-muted-foreground" role="status">该地区暂无节点</p>

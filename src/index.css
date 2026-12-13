@@ -271,6 +271,20 @@
   line-height: 1.5rem;
 }
 .summary-heading { margin-block-end: var(--home-panel-title-gap); }
+.summary-quick {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  vertical-align: top;
+  cursor: pointer;
+}
+.summary-quick:hover { color: var(--foreground); text-decoration: underline; text-underline-offset: 3px; }
+/* 扩大到整个读数格，已过期一行单独命中，避免误选下一台。 */
+.summary-quick::after { content: ""; position: absolute; inset: 0; border-radius: 4px; }
+.summary-quick:focus-visible { outline: none; }
+.summary-quick:focus-visible::after { outline: 2px solid var(--ring); outline-offset: 2px; }
+.summary-quick[data-quick-filter="expired"] { position: relative; display: flex; width: 100%; }
+.summary-quick[data-quick-filter="expired"]::after { inset-block: -3px -8px; }
 .summary-metrics {
   display: grid;
   min-width: 0;

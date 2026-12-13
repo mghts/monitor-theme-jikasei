@@ -31,6 +31,24 @@ export function expirationsOf(nodes: Node[]): Expirations {
   return result
 }
 
+export type OverviewFilter =
+  | { kind: "offline" | "expired" }
+  | { kind: "busiest" | "next"; id: number }
+
+export const overviewLabels = {
+  offline: "离线节点", expired: "已过期", busiest: "最忙节点", next: "最近到期",
+} as const
+
+// 状态随快照更新；点名的节点锁定当时的 ID，避免同名或 CPU 排名变化时跳到另一台。
+export function filterByOverview(nodes: Node[], filter: OverviewFilter): Node[] {
+  switch (filter.kind) {
+    case "offline": return nodes.filter((node) => !node.online)
+    case "expired": return nodes.filter((node) => (expiryDaysOf(node) ?? 0) < 0)
+    case "busiest":
+    case "next": return nodes.filter((node) => node.id === filter.id)
+  }
+}
+
 /**
  * 列表页顶上那行概览卡片要用的合计值。
  *
@@ -59,7 +77,7 @@ export type Fleet = {
    * CPU 占用最高的在线节点，用于「最忙节点」。没有一台报了指标时为 null，
    * 卡片那时显示「—」而不是 0%，0% 会被读成「有一台，而且它闲着」。
    */
-  busiest: { name: string; cpu: number } | null
+  busiest: { id: number; name: string; cpu: number } | null
 }
 
 export function summarize(nodes: Node[]): Fleet {
@@ -88,7 +106,9 @@ export function summarize(nodes: Node[]): Fleet {
     fleet.netRx += m.net_rx
     fleet.netTx += m.net_tx
     // 严格大于：并列时留着先出现的那台（列表顺序由站长排，顺序就是他的偏好）。
-    if (!fleet.busiest || m.cpu > fleet.busiest.cpu) fleet.busiest = { name: node.name, cpu: m.cpu }
+    if (Number.isFinite(m.cpu) && (!fleet.busiest || m.cpu > fleet.busiest.cpu)) {
+      fleet.busiest = { id: node.id, name: node.name, cpu: m.cpu }
+    }
   }
   return fleet
 }

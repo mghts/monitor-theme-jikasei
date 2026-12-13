@@ -1,7 +1,7 @@
 // 概览卡片的合计口径：全站加总、掉线的机器不贡献速率、最忙的那台按 CPU 占用选。
 // 跑法同另外两个：`npm test`（Node 自己剥类型，不需要 runner）。
 // 没有任何东西 import 它，所以不进 bundle。
-import { expirationsOf, filterBySpecification, nodeStatistics, summarize, type Fleet, type SpecificationFilter } from "./summary.ts"
+import { expirationsOf, filterByOverview, filterBySpecification, nodeStatistics, summarize, type Fleet, type SpecificationFilter } from "./summary.ts"
 import type { Node } from "./api.ts"
 
 let failed = 0
@@ -53,14 +53,14 @@ eq([fleet.total, fleet.online], [3, 2], "总数 / 在线数")
 eq([fleet.dayRx, fleet.dayTx], [GB, GB / 2], "今日流量只加 day_rx/day_tx")
 eq([fleet.totalRx, fleet.totalTx], [3 * TB, 5 * TB], "累计流量含掉线机器")
 eq([fleet.netRx, fleet.netTx], [512 * 1024, 128 * 1024], "速率只算在线且有指标的节点")
-eq(fleet.busiest, { name: "节点1", cpu: 12.5 }, "最忙节点：掉线的 99% 不参选")
+eq(fleet.busiest, { id: 1, name: "节点1", cpu: 12.5 }, "最忙节点：掉线的 99% 不参选")
 
 // 并列时留先出现的那台（列表顺序是站长的偏好，不在主题里替他重排）。
 const tied = summarize([
   node(1, { online: true, metrics: metrics({ cpu: 30 }) }),
   node(2, { online: true, metrics: metrics({ cpu: 30 }) }),
 ])
-eq(tied.busiest, { name: "节点1", cpu: 30 }, "最忙节点并列时取先出现的")
+eq(tied.busiest, { id: 1, name: "节点1", cpu: 30 }, "最忙节点并列时取先出现的")
 
 // 在线但都没上报指标：没有最忙可说，卡片显示「—」而不是 0%。
 const silent = summarize([node(1, { online: true, metrics: null })])
@@ -98,6 +98,22 @@ future.setDate(future.getDate() + 5)
 const date = `${future.getFullYear()}-${String(future.getMonth() + 1).padStart(2, "0")}-${String(future.getDate()).padStart(2, "0")}`
 eq(expirationsOf([node(9, { expires_at: date })]).next?.days, 5, "旧Hub缺expires_in时兼容日期字段")
 eq(expirationsOf([node(9, { expires_at: date, expires_in: 3 })]).next?.days, 3, "Hub天数优先于访客计算日期")
+
+const duplicates = [
+  node(11, { name: "同名", online: true, metrics: metrics({ cpu: NaN }) }),
+  node(12, { name: "同名", online: true, metrics: metrics({ cpu: 0 }) }),
+  node(13, { name: "同名" }),
+]
+eq(summarize(duplicates).busiest?.id, 12, "最忙节点跳过非法 CPU，0% 有效")
+const pinned = { kind: "busiest", id: 12 } as const
+eq(filterByOverview([node(11, { online: true, metrics: metrics({ cpu: 100 }) }), ...duplicates.slice(1)], pinned)
+  .map((n) => n.id), [12], "同名且排名变动时仍定位点击的节点")
+eq(filterByOverview(duplicates, { kind: "offline" }).map((n) => n.id), [13], "离线只按在线状态筛选")
+eq(filterByOverview([node(13, { online: true })], { kind: "offline" }), [], "恢复在线后从离线结果移除")
+eq(filterByOverview(expirations, { kind: "next", id: 4 }).map((n) => n.id), [4], "同日到期只定位读数指向的节点")
+eq(filterByOverview([...expirations, node(8, { expires_in: -1, billing_cycle: "once" }), node(9, { expires_in: 0 })],
+  { kind: "expired" }).map((n) => n.id), [1], "过期筛选排除买断、今天到期和无日期")
+eq(filterByOverview(expirations, pinned), [], "目标不在当前范围内不显示其他节点")
 
 const specificationNodes = [
   node(1, { online: true, cpu_cores: 2, os: "Debian GNU/Linux 12 (bookworm)", arch: " AMD64 ", virt: "kvm",

@@ -236,8 +236,8 @@ const server = createServer((req, res) => {
     if (path === '/api/nodes') return json(VARIANTS[variant])
     if (path.endsWith('/config')) return json(config)
     if (path === '/api/version') return json({ version: '1.4.0' })
-    // 延迟请求（详细 / 延迟形态才会发）：空数据，主题那边整块不渲染。
-    if (/^\/api\/nodes\/\d+\/metrics/.test(path)) return json({ ping: [], probes: {}, loss: {} })
+    // 从筛选结果进入详情时，资源和延迟都返回有效的空序列。
+    if (/^\/api\/nodes\/\d+\/metrics/.test(path)) return json({ metrics: [], ping: [], probes: {}, loss: {} })
     return json({})
   }
   const file = path === '/' ? '/index.html' : path
@@ -587,6 +587,95 @@ function checkMetricLayout(where, dom, columns) {
       row.every((cell, i) => i ? centered(row[i - 1], cell) : cell.divider === null))
     check(`${where}：同排读数的竖线位于间距正中，换行后行首无竖线`, betweenCells)
   }
+}
+
+const order = () => evalJS(`[...document.querySelectorAll('[data-slot=card][role=button] h3, [data-card-style=compact] tr[role=button] td:first-child .truncate')].map((el) => el.textContent.trim().replace('Node ', '')).join(',')`)
+const press = async (key, code, virtualKey) => {
+  const event = { key, code, windowsVirtualKeyCode: virtualKey }
+  // 原生按钮还需要 Enter 的字符事件，只有 rawKeyDown 会漏掉浏览器默认的点击。
+  await send('Input.dispatchKeyEvent', { ...event, type: 'keyDown', ...(key === 'Enter' ? { text: '\r', unmodifiedText: '\r' } : {}) })
+  await send('Input.dispatchKeyEvent', { ...event, type: 'keyUp' })
+  await sleep(160)
+}
+const click = async (selector, text, touch = false) => {
+  const point = await evalJS(`(() => {
+    const el = [...document.querySelectorAll(${JSON.stringify(selector)})].find((item) => ${JSON.stringify(text ?? null)} === null || item.textContent.trim() === ${JSON.stringify(text ?? null)})
+    if (!el) return null
+    el.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    const r = el.getBoundingClientRect()
+    const x = r.left + r.width / 2, y = r.top + r.height / 2
+    const hit = document.elementFromPoint(x, y)
+    return { x, y, coveredBy: el.contains(hit) ? null : hit?.outerHTML.slice(0, 220) ?? '视口之外' }
+  })()`)
+  if (!point) throw new Error(`找不到验收目标 ${selector} ${text ?? ''}`)
+  const { x, y, coveredBy } = point
+  if (coveredBy) throw new Error(`验收目标 ${selector} 被遮挡：${coveredBy}`)
+  if (touch) {
+    await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y, id: 1, radiusX: 2, radiusY: 2, force: 1 }] })
+    await sleep(80)
+    await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  } else {
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y })
+    await send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, x, y })
+    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, x, y })
+  }
+  await sleep(touch ? 320 : 160)
+}
+
+/* 概览快捷筛选：鼠标、键盘、触屏与空结果。 */
+if (!CUSTOM_ONLY && !SORT_ONLY) try {
+  const quick = (kind) => `[data-quick-filter="${kind}"]`
+  const reset = '[data-overview-result] button'
+  const summaryConfig = { listTop: 'bothBudget', themeMode: 'light', cardStyle: 'detailed' }
+  await render(summaryConfig, 'quick-desktop', 'overview')
+  await capture('quick-desktop', '.summary-top')
+  await click('[data-summary-metric="最忙节点"]')
+  const busy = JSON.parse(await evalJS(PROBE))
+  check('概览快捷筛选：点击 CPU 读数定位最忙节点，预算和统计同步，地图范围不变',
+    busy.nodeNames.join() === OVERVIEW.nodes[10].name && block(busy, '月度预算').text.includes('113.00')
+    && busy.mapSidebar.total === 12 && await evalJS(`document.activeElement.matches('${reset}')`))
+  await evalJS('scrollTo(0, 0)')
+  await capture('quick-desktop-busiest', 'main')
+  await press('Enter', 'Enter', 13)
+  check('概览快捷筛选：键盘清除后恢复全部节点', JSON.parse(await evalJS(PROBE)).nodeCards === 12)
+  await evalJS(`document.querySelector('${quick('offline')}').focus()`)
+  await press('Enter', 'Enter', 13)
+  check('概览快捷筛选：键盘选中离线节点', await order() === '备用节点')
+  const empty = await clickGroup('亚太')
+  check('概览快捷筛选：交集为空仍能清除', empty.dom.nodeCards === 0 && empty.dom.body.includes('当前范围内没有匹配的节点'))
+  await click(reset)
+  check('概览快捷筛选：清除时保留分组', JSON.parse(await evalJS(PROBE)).nodeCards === 5)
+  await evalJS('scrollTo(0, 0)')
+  await click(quick('next'))
+  check('概览快捷筛选：最近到期定位当前分组对应节点', await order() === OVERVIEW.nodes[0].name)
+  await evalJS('scrollTo(0, 0)')
+  await click('.summary-heading button')
+  check('概览快捷筛选：概览标题可清除，全部在线时无离线入口',
+    !await evalJS(`document.querySelector('${quick('offline')}') !== null`) && JSON.parse(await evalJS(PROBE)).nodeCards === 5)
+  for (const cardStyle of ['classic', 'plain', 'latency', 'compact']) {
+    await render({ listTop: 'both', globeOn: false, cardStyle }, `quick-${cardStyle}`)
+    const basic = await evalJS(`!document.querySelector('${quick('next')}')`)
+    await click(quick('busiest'))
+    check(`概览快捷筛选：基础版 ${cardStyle} 可定位，隐藏到期入口`, basic && await order() === 'B')
+  }
+  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true })
+  await send('Emulation.setTouchEmulationEnabled', { enabled: true })
+  await render(summaryConfig, 'quick-mobile', 'overview')
+  await capture('quick-mobile', '.summary-top')
+  await click(quick('next'), null, true)
+  check('概览快捷筛选：手机点按最近到期，清除按钮和目标卡片可见',
+    await order() === OVERVIEW.nodes[0].name && await evalJS(`document.querySelector('${reset}').getBoundingClientRect().top >
+      document.querySelector('header').getBoundingClientRect().bottom && document.querySelector('[data-slot=card] h3').getBoundingClientRect().bottom < innerHeight`))
+  await capture('quick-mobile-next')
+  await click(reset, null, true)
+  await render(summaryConfig, 'quick-expired', 'expiry')
+  await click(quick('expired'), null, true)
+  check('概览快捷筛选：手机点按已过期不误选最近到期', await order() === EXPIRY_NODES[0].name)
+} catch (error) {
+  check('概览快捷筛选执行完整', false, String(error.stack ?? error))
+} finally {
+  await send('Emulation.setTouchEmulationEnabled', { enabled: false })
+  await send('Emulation.setDeviceMetricsOverride', WIDE)
 }
 
 if (!CUSTOM_ONLY && !SORT_ONLY) {
@@ -1272,37 +1361,8 @@ if (!SORT_ONLY) {
 
 /* 16) 列表排序：各条件、实时数据、筛选、持久化及触屏菜单。 */
 if (!CUSTOM_ONLY) try {
-  const order = () => evalJS(`[...document.querySelectorAll('[data-slot=card][role=button] h3, [data-card-style=compact] tr[role=button] td:first-child .truncate')].map((el) => el.textContent.trim().replace('Node ', '')).join(',')`)
   const label = () => evalJS(`document.querySelector('[data-node-sort]')?.getAttribute('aria-label')`)
   const openMenu = () => evalJS(`document.querySelector('[data-node-sort]')?.getAttribute('aria-expanded') === 'true'`)
-  const press = async (key, code, virtualKey) => {
-    for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode: virtualKey })
-    await sleep(160)
-  }
-  const click = async (selector, text, touch = false) => {
-    const point = await evalJS(`(() => {
-      const el = [...document.querySelectorAll(${JSON.stringify(selector)})].find((item) => ${JSON.stringify(text ?? null)} === null || item.textContent.trim() === ${JSON.stringify(text ?? null)})
-      if (!el) return null
-      el.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-      const r = el.getBoundingClientRect()
-      const x = r.left + r.width / 2, y = r.top + r.height / 2
-      const hit = document.elementFromPoint(x, y)
-      return { x, y, coveredBy: el.contains(hit) ? null : hit?.outerHTML.slice(0, 220) ?? '视口之外' }
-    })()`)
-    if (!point) throw new Error(`找不到排序验收目标 ${selector} ${text ?? ''}`)
-    const { x, y, coveredBy } = point
-    if (coveredBy) throw new Error(`排序验收目标 ${selector} 被遮挡：${coveredBy}`)
-    if (touch) {
-      await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y, id: 1, radiusX: 2, radiusY: 2, force: 1 }] })
-      await sleep(80)
-      await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
-    } else {
-      await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y })
-      await send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, x, y })
-      await send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, x, y })
-    }
-    await sleep(touch ? 320 : 160)
-  }
   const pick = async (text) => {
     if (!await openMenu()) await click('[data-node-sort]')
     await click('[role=menuitemradio]', text)

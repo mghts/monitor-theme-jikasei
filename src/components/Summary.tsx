@@ -1,26 +1,59 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react"
-import { ArrowDown, ArrowUp } from "lucide-react"
+import { ArrowDown, ArrowDownRight, ArrowUp, X } from "lucide-react"
 
 import type { Node } from "@/lib/api"
 import { bytes, rate } from "@/lib/format"
 import { budgetOf, cny, fxNote } from "@/lib/money"
 import type { useBillingRates, useExchangeRates } from "@/lib/use-exchange-rates"
-import { expirationsOf, nodeStatistics, summarize, type Fleet, type SpecificationFilter } from "@/lib/summary"
+import { expirationsOf, nodeStatistics, overviewLabels, summarize, type Fleet, type OverviewFilter, type SpecificationFilter } from "@/lib/summary"
 import { speedSeriesOf } from "@/lib/speed-history"
 
-function Block({ title, hint, fx, transfer, children }: {
+type PickOverview = (filter: OverviewFilter) => void
+
+function QuickAction({ filter, onPick, children, hint }: {
+  filter: OverviewFilter
+  onPick: PickOverview
+  children: ReactNode
+  hint: string
+}) {
+  return (
+    <button type="button" className="summary-quick" data-quick-filter={filter.kind}
+      aria-label={hint} title={hint} onClick={() => onPick(filter)}>
+      {children}<ArrowDownRight aria-hidden="true" className="size-3" />
+    </button>
+  )
+}
+
+export function OverviewReset({ filter, count, onClear }: {
+  filter: OverviewFilter
+  count: number
+  onClear: () => void
+}) {
+  return (
+    <button type="button" className="tap tap-8 inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-secondary px-2 py-1 text-xs font-medium text-secondary-foreground hover:bg-accent focus-visible:outline-2"
+      aria-label={`清除概览筛选，${overviewLabels[filter.kind]} ${count} 台`} onClick={onClear}>
+      {overviewLabels[filter.kind]} · {count} 台<X aria-hidden="true" className="size-3.5" />
+    </button>
+  )
+}
+
+function Block({ title, hint, fx, transfer, action, children }: {
   title: string
   /** 悬停提示：统计口径与完整节点名称。 */
   hint?: string
   fx?: ReturnType<typeof useExchangeRates>
   transfer?: boolean
+  action?: { filter: OverviewFilter; onPick: PickOverview; name: string }
   children: ReactNode
 }) {
   return (
     <div className="flex min-w-0 flex-col" data-summary-metric={title} data-network={transfer ? "" : undefined} title={hint}
       data-exchange-rate-status={fx ? "" : undefined} data-fx-origin={fx?.origin}
       data-fx-failed={fx ? String(fx.failed) : undefined} data-fx-loading={fx ? String(fx.loading) : undefined}>
-      <div className="truncate text-xs text-muted-foreground">{title}</div>
+      <div className="truncate text-xs text-muted-foreground">
+        {action ? <QuickAction filter={action.filter} onPick={action.onPick}
+          hint={`筛选${title} · ${action.name}。${hint ?? ""}`}>{title}</QuickAction> : title}
+      </div>
       {children}
     </div>
   )
@@ -143,7 +176,7 @@ function Sparkline({ series }: { series: { rx: number; tx: number }[] }) {
   )
 }
 
-function NodesBlock({ fleet, searching = false }: { fleet: Fleet; searching?: boolean }) {
+function NodesBlock({ fleet, searching = false, onPick }: { fleet: Fleet; searching?: boolean; onPick?: PickOverview }) {
   const offline = fleet.total - fleet.online
   return (
     <Block title="节点">
@@ -151,15 +184,18 @@ function NodesBlock({ fleet, searching = false }: { fleet: Fleet; searching?: bo
         {fleet.online} <span className="text-base font-normal text-muted-foreground">/ {fleet.total}</span>
       </Big>
       <Foot>
-        {fleet.total === 0 ? (searching ? "没有匹配的节点" : "还没有节点") : offline === 0 ? "全部在线" : `${offline} 台离线`}
+        {fleet.total === 0 ? (searching ? "没有匹配的节点" : "还没有节点") : offline === 0 ? "全部在线"
+          : onPick ? <QuickAction filter={{ kind: "offline" }} onPick={onPick} hint={`只看离线节点，共 ${offline} 台`}>{offline} 台离线</QuickAction>
+          : `${offline} 台离线`}
       </Foot>
     </Block>
   )
 }
 
-function BusiestBlock({ fleet }: { fleet: Fleet }) {
+function BusiestBlock({ fleet, onPick }: { fleet: Fleet; onPick?: PickOverview }) {
   return (
-    <Block title="最忙节点" hint="在线节点中 CPU 使用率最高">
+    <Block title="最忙节点" hint="在线节点中 CPU 使用率最高"
+      action={fleet.busiest && onPick ? { filter: { kind: "busiest", id: fleet.busiest.id }, name: fleet.busiest.name, onPick } : undefined}>
       <Big minSize={15} tone={fleet.busiest ? "cpu" : undefined}>
         {fleet.busiest ? <><span className="summary-cpu-prefix">CPU </span>{fleet.busiest.cpu.toFixed(1)}%</> : "—"}
       </Big>
@@ -173,16 +209,19 @@ function BusiestBlock({ fleet }: { fleet: Fleet }) {
 const specificationHeadings = { arch: "架构", virt: "虚拟化", os: "操作系统", cpu: "CPU" } as const
 const specificationFields = Object.keys(specificationHeadings) as SpecificationFilter["field"][]
 
-export function NodeOverview({ nodes, specificationNodes, specification, onSpecification, finance, searching, billingRates }: {
+export function NodeOverview({ nodes, specificationNodes, specification, onSpecification, filter, onFilter, finance, searching, billingRates }: {
   nodes: Node[]
   specificationNodes: Node[]
   specification: SpecificationFilter | null
   onSpecification: (filter: SpecificationFilter | null) => void
+  filter: OverviewFilter | null
+  onFilter: (filter: OverviewFilter | null) => void
   finance: boolean
   searching: boolean
   billingRates: ReturnType<typeof useBillingRates>
 }) {
   const fleet = summarize(nodes)
+  const onPick = filter ? undefined : onFilter
   const { resources, specifications } = nodeStatistics(nodes, specificationNodes)
   const { custom, needsFx, fx, rates } = billingRates
   const budget = budgetOf(nodes, rates)
@@ -206,7 +245,12 @@ export function NodeOverview({ nodes, specificationNodes, specification, onSpeci
   return (
     <section className="summary-cards" aria-labelledby="summary-overview-title" data-summary-overview="">
       <div className="summary-top">
-        <h2 id="summary-overview-title" className="summary-heading">节点概览</h2>
+        {filter ? (
+          <div className="summary-heading flex items-center gap-3">
+            <h2 id="summary-overview-title">节点概览</h2>
+            <OverviewReset filter={filter} count={nodes.length} onClear={() => onFilter(null)} />
+          </div>
+        ) : <h2 id="summary-overview-title" className="summary-heading">节点概览</h2>}
         <div className="summary-metrics" data-finance={finance ? "" : undefined}>
           {finance && (
             <>
@@ -214,19 +258,23 @@ export function NodeOverview({ nodes, specificationNodes, specification, onSpeci
                 <Big tone={budget.monthly === null ? undefined : "budget"}>{budget.monthly === null ? "—" : `≈${cny(budget.monthly)}`}</Big>
                 <Foot>{budget.monthlyCount ? `${monthlyCoverage} 台计费` : budget.skipped.length ? "缺少汇率" : "未记录价格"}</Foot>
               </Block>
-              <Block title="最近到期" hint={`7 天内到期 ${expiry.withinWeek} 台（含今天及第 7 天），已过期 ${expiry.expired} 台。无到期日和一次性买断的节点不计入。`}>
+              <Block title="最近到期" hint={`7 天内到期 ${expiry.withinWeek} 台（含今天及第 7 天），已过期 ${expiry.expired} 台。无到期日和一次性买断的节点不计入。`}
+                action={next && onPick ? { filter: { kind: "next", id: next.id }, name: next.name, onPick } : undefined}>
                 <Big tone={next ? next.days < 3 ? "expiry-urgent" : next.days < 7 ? "expiry-warn" : undefined : undefined}>
                   {next ? next.days === 0 ? "今天到期" : `${next.days} 天` : "—"}
                 </Big>
                 <Foot>
                   <div className="truncate" title={next?.name}>{next ? next.name : "无待到期节点"}</div>
-                  {expiry.expired > 0 && <div data-readout="expiry-urgent">已过期 {expiry.expired} 台</div>}
+                  {expiry.expired > 0 && <div data-readout="expiry-urgent">
+                    {onPick ? <QuickAction filter={{ kind: "expired" }} onPick={onPick} hint={`只看已过期节点，共 ${expiry.expired} 台`}>已过期 {expiry.expired} 台</QuickAction>
+                      : `已过期 ${expiry.expired} 台`}
+                  </div>}
                 </Foot>
               </Block>
             </>
           )}
-          <NodesBlock fleet={fleet} searching={searching} />
-          <BusiestBlock fleet={fleet} />
+          <NodesBlock fleet={fleet} searching={searching} onPick={onPick} />
+          <BusiestBlock fleet={fleet} onPick={onPick} />
           <Block title="今日流量" transfer>
             <div className="summary-network-readings">
               <Val icon={ArrowDown} tone="rx"><Unit>{bytes(fleet.dayRx)}</Unit></Val>

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import type { Node } from "./api.ts"
-import { recordNodeSpeeds, speedSeriesOf } from "./speed-history.ts"
+import { clearNodeSpeeds, recordNodeSpeeds, speedSeriesOf } from "./speed-history.ts"
 
 const node = (id: number, rx: number, online = true) => ({
   id, online, metrics: { net_rx: rx, net_tx: rx * 2 },
@@ -19,4 +19,6 @@ for (let i = 0; i < 65; i++) recordNodeSpeeds([node(1, i)])
 assert.equal(speedSeriesOf([{ id: 1 }]).length, 60, "历史有界")
 assert.deepEqual(speedSeriesOf([{ id: 1 }])[0], { rx: 5, tx: 10 })
 assert.deepEqual(speedSeriesOf([{ id: 1 }]).at(-1), { rx: 64, tx: 128 })
+clearNodeSpeeds()
+assert.deepEqual(speedSeriesOf([{ id: 1 }]), [], "权限失效后不沿用历史速度")
 console.log("筛选后的速度历史：全部通过")

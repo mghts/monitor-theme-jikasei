@@ -291,6 +291,8 @@ try {
   check('默认延迟折线同时保留超时、单线路缺测及整个省略桶的断点', detailMatches(baseline, false, false), JSON.stringify(baseline.paths.map((p) => ({ key: p.key, moves: (p.d.match(/M/g) || []).length }))))
   const xs = [...baseline.paths[0].d.matchAll(/[ML]([\d.-]+),[\d.-]+/g)].map((m) => Number(m[1]))
   check('非等距采样按时间比例绘制', xs.length > 5 && new Set(xs.slice(1, 6).map((x, i) => Math.round((x - xs[i]) * 10))).size > 1)
+  const missingTip = await hoverAt(4)
+  check('单线缺桶保留线路并区分缺测与超时', missingTip.includes('联通夹具缺测') && missingTip.includes('电信夹具44 ms'), missingTip)
   const lossTip = await hoverAt(6)
   const partialLossTip = await hoverAt(10)
   check('原始 tooltip 保留无响应、100% 丢包及部分丢包', lossTip.includes('电信夹具无响应丢 100%') && lossTip.includes('联通夹具') && lossTip.includes('丢 25%') && partialLossTip.includes('电信夹具41 ms丢 25%'), JSON.stringify({ lossTip, partialLossTip }))

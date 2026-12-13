@@ -33,11 +33,12 @@ export function useExchangeRates(enabled: boolean) {
 /** 概览与列表共用同一份报价和人工覆盖值。 */
 export function useBillingRates(nodes: Node[], overrides: string, enabled: boolean) {
   const custom = useMemo(() => parseRateOverrides(overrides), [overrides])
-  const needsFx = enabled && nodes.some((node) => {
+  // 配置读取失败时仍可能使用离线报价，悬停说明必须保留实际来源与日期。
+  const needsFx = nodes.some((node) => {
     const code = recurringCurrency(node)
     return code !== null && code !== "CNY" && !Object.hasOwn(custom.rates, code)
   })
-  const fx = useExchangeRates(needsFx)
+  const fx = useExchangeRates(enabled && needsFx)
   const rates = useMemo(() => ({ ...fx.snapshot.rates, ...custom.rates, CNY: 1 }), [fx.snapshot.rates, custom.rates])
   return { custom, needsFx, fx, rates }
 }

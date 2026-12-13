@@ -14,32 +14,10 @@ import { hasDetailRemarks, remarkChips } from "@/lib/notes"
 import { latencyLineOptions, latencyStyleFromOptions, remarksOnCards, type RemarkPlacement } from "@/lib/site-settings"
 import { useLatencyStyle } from "@/lib/theme-config"
 import { rangesFor } from "@/lib/ranges"
-import { timeRangeIndices, withHistorySlot } from "@/lib/history"
+import { parseHistory, timeRangeIndices, withHistorySlot, type HistoryData } from "@/lib/history"
 import { countAxisTop, resourceHistory, type MetricPoint } from "@/lib/resource-history"
 
 type Point = MetricPoint
-// `latency` is the bucket's median round trip, null when every probe in it timed
-// out. `band` is the range its answers spanned, absent when they spanned nothing.
-// `loss` is the percentage that timed out, absent when none did.
-type PingPoint = {
-  task_id: number
-  ts: number
-  latency: number | null
-  band?: [number, number]
-  loss?: number
-}
-/** Probe names by id, sent alongside the samples they label. */
-type Probes = Record<string, string>
-/**
- * Proportion of the whole window each probe lost, by id, absent for probes that
- * lost nothing. Sent because it cannot be derived here: every bucket's `loss` is
- * already a percentage of that bucket, so the sample counts it was divided by are
- * unavailable. Averaging them would weight a bucket holding one sample equally
- * with one holding twelve, and the window's first and last buckets are partial
- * regardless of what the probe does.
- */
-type Loss = Record<string, number>
-
 // 时间范围那排按钮由 hub 的保留天数生成（见 @/lib/ranges）：hub 1.3.2 起 `hours` 的上限就是
 // 保留天数本身（登录与匿名相同），1.15.x 那排写死的 1/6/24 小时 + 7 天只对老 hub 成立。
 // 两个页签共用同一组窗口——延迟页签原先停在上面的 24 小时，理由是「一周宽的桶会把抖动与丢包
@@ -175,7 +153,7 @@ export function NodeDetail({ node, ipv4A, embedded = false, onOpenDetail, histor
   // Probes switched off. Hiding a slow one is what makes the fast ones readable,
   // as the axis rescales to what remains.
   const [hiddenProbes, setHiddenProbes] = useState<number[]>([])
-  const [data, setData] = useState<{ metrics: Point[]; ping: PingPoint[]; probes: Probes; loss?: Loss; step?: number } | null>(null)
+  const [data, setData] = useState<HistoryData | null>(null)
   // Retained rather than folded into an empty result: a refused request and an
   // empty window are different answers, and the hub has reason to refuse this one
   // -- it caps how many history windows it builds concurrently, since each holds
@@ -224,7 +202,7 @@ export function NodeDetail({ node, ipv4A, embedded = false, onOpenDetail, histor
       const request = new AbortController()
       controller = request
       withHistorySlot(
-        () => api<{ metrics: Point[]; ping: PingPoint[]; probes: Probes; loss?: Loss; step?: number }>(
+        () => api<unknown>(
           `/nodes/${node.id}/metrics?hours=${hours}&points=${points}&series=${series}`,
           { signal: request.signal },
         ),
@@ -232,15 +210,16 @@ export function NodeDetail({ node, ipv4A, embedded = false, onOpenDetail, histor
       )
         .then((next) => {
           if (!active || request.signal.aborted) return
+          const history = parseHistory(next, series)
           hadData = true
-          setData(next)
+          setData(history)
           setUpdatedAt(Date.now())
           setFailed("")
         })
         .catch((e: Error) => {
           if (!active || request.signal.aborted) return
           setFailed(e.message || "网络错误")
-          if (!hadData) setData({ metrics: [], ping: [], probes: {} })
+          if (!hadData) setData({ metrics: [], ping: [], probes: {}, loss: {} })
         })
         .finally(() => {
           busy = false
@@ -280,7 +259,7 @@ export function NodeDetail({ node, ipv4A, embedded = false, onOpenDetail, histor
           // Timeouts are retained: dropping them would draw a probe losing half
           // its packets as an unbroken line, and one that never answered not at
           // all.
-          const points = (data?.ping ?? []).filter((p) => p.task_id === id)
+          const points = (data?.ping ?? []).filter((p) => p.task_id === id).sort((a, b) => a.ts - b.ts)
           // Taken from the hub rather than summed from the buckets above, each of
           // which is already a percentage of its own bucket, so averaging them
           // would report one lost round in thirteen as 50%. Left unrounded, since
@@ -311,14 +290,14 @@ export function NodeDetail({ node, ipv4A, embedded = false, onOpenDetail, histor
   // sitting at 0.4% draws as a line along the panel's floor. Memory and disk keep
   // their totals as tops, where fullness is the entire question.
   const tops = useMemo(() => {
-    const max = (pick: (m: Point) => number) =>
-      metricRows.reduce((hi, m) => Math.max(hi, pick(m)), 0)
+    const max = (pick: (m: Point) => number | null) =>
+      metricRows.reduce((hi, m) => Math.max(hi, pick(m) ?? 0), 0)
     return {
       // A floor of 4%, or a machine that never exceeds 0.4% would get an axis of
       // 0-0.4 and render every scheduler blip as a peak. Capped at 100.
       cpu: axisTop(max((m) => m.cpu), 4, 10, 100),
       // Base 1024, so the steps are round in the unit `axisBytes` prints.
-      rate: axisTop(max((m) => Math.max(m.net_rx, m.net_tx)), 1024, 1024),
+      rate: axisTop(max((m) => Math.max(m.net_rx ?? 0, m.net_tx ?? 0)), 1024, 1024),
       memory: max((m) => m.mem_used),
       disk: max((m) => m.disk_used),
       connections: countAxisTop(Math.max(peaks.tcp, peaks.udp)),

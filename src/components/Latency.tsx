@@ -3,24 +3,13 @@ import { useEffect, useMemo, useState } from "react"
 import { api, type Node } from "@/lib/api"
 import { linePath } from "@/lib/chart-path"
 import { clockFor } from "@/lib/format"
-import { latestPing, withHistorySlot, withTimeGaps } from "@/lib/history"
+import { latestPing, parseHistory, withHistorySlot, withTimeGaps, type HistoryData, type PingPoint } from "@/lib/history"
 import { latencyLineOptions } from "@/lib/site-settings"
 import { useLatencyStyle } from "@/lib/theme-config"
 
-/** `/api/nodes/{id}/metrics?series=ping` 返回里，本组件用到的几块（形状同详情页）。 */
-type PingPoint = {
-  task_id: number
-  ts: number
-  latency: number | null
-  band?: [number, number]
-  loss?: number
-}
-type Probes = Record<string, string>
-type Loss = Record<string, number>
-
 type Probe = { id: number; name: string; points: PingPoint[]; loss: number; step?: number }
 
-function normalize(d: { ping?: PingPoint[]; probes?: Probes; loss?: Loss; step?: number }): Probe[] {
+function normalize(d: HistoryData): Probe[] {
   const ping = d.ping ?? []
   const names = d.probes ?? {}
   const loss = d.loss ?? {}
@@ -69,14 +58,14 @@ function useNodePing(id: number) {
       const request = new AbortController()
       controller = request
       withHistorySlot(
-        () => api<{ ping?: PingPoint[]; probes?: Probes; loss?: Loss; step?: number }>(
+        () => api<unknown>(
           `/nodes/${id}/metrics?hours=1&points=40&series=ping`,
           { signal: request.signal },
         ),
         request.signal,
       )
         .then((d) => {
-          if (alive && !request.signal.aborted) { setProbes(normalize(d)); setFailed(""); setNow(Date.now()) }
+          if (alive && !request.signal.aborted) { setProbes(normalize(parseHistory(d, "ping"))); setFailed(""); setNow(Date.now()) }
         })
         .catch((e: Error) => {
           if (alive && !request.signal.aborted) setFailed(e.message || "网络错误")

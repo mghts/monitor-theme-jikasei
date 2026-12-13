@@ -278,7 +278,7 @@ try {
   console.log(`DETAIL dist=${DIST} evidence=${SHOTS}`)
   const initial=await open(`${BASE}/node/1`,7)
   if (!REAL && !UPSTREAM) {
-    check('架构显示物理机', await js('document.body.innerText.includes("x86_64 · 物理机")'))
+    check('架构显示物理机与进程数', await js('document.body.innerText.includes("x86_64 · Bare Metal · 75 processes")'))
   }
   const charts=initial
   const count=REAL||UPSTREAM?charts.length:7

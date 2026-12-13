@@ -282,14 +282,27 @@ export function createFxStore(options: FxStoreOptions = {}) {
         }
       }
       if (current !== generation || disposed) return
-      if (result) {
-        retryAtMs = 0
-        try { storage()?.setItem(FX_CACHE_KEY, JSON.stringify({ version: 1, snapshot: result })) } catch { /* 更新不依赖缓存可写。 */ }
-        notify({ snapshot: result, origin: "network", loading: false, failed: false })
-      } else {
-        retryAtMs = now() + retryMs
-        notify({ ...state, loading: false, failed: true })
+      // 请求期间其他标签页可能已写入新报价。只串行化最后的比较与写入，不锁网络。
+      const commit = () => {
+        if (current !== generation || disposed) return
+        let shared: FxSnapshot | null = null
+        try { shared = parseCache(storage()?.getItem(FX_CACHE_KEY), now()) } catch { /* 继续使用内存 */ }
+        if (shared && shared.date > (result ?? state.snapshot).date) {
+          retryAtMs = 0
+          notify({ snapshot: shared, origin: "cache", loading: false, failed: false })
+        } else if (result) {
+          retryAtMs = 0
+          try { storage()?.setItem(FX_CACHE_KEY, JSON.stringify({ version: 1, snapshot: result })) } catch { /* 更新不依赖缓存可写。 */ }
+          notify({ snapshot: result, origin: "network", loading: false, failed: false })
+        } else {
+          retryAtMs = now() + retryMs
+          notify({ ...state, loading: false, failed: true })
+        }
       }
+      let locks: LockManager | undefined
+      try { if (typeof window !== "undefined") locks = window.navigator.locks } catch { /* 受限环境可能禁止访问 Web Locks。 */ }
+      if (locks) await locks.request(FX_CACHE_KEY, commit).catch(commit)
+      else commit()
     }).finally(() => {
       if (current !== generation) return
       pending = undefined

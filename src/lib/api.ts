@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { recordNodeSpeeds } from "./speed-history.ts"
+import { clearNodeSpeeds, recordNodeSpeeds } from "./speed-history.ts"
 import { ApiError, requestJSON, startNodeTransport } from "./transport.ts"
 export { ApiError } from "./transport.ts"
 
@@ -74,6 +74,8 @@ export type Node = {
   month_tx: number
   /** This period's usage as the plan meters it (`traffic_mode`). Absent on older hubs. */
   month_used?: number
+  /** 本地标记，区分缺失的计费读数与真实的零流量。 */
+  missingUsage?: boolean
   month_start: string
   day_rx: number
   day_tx: number
@@ -175,6 +177,10 @@ export function safeNodes(nodes: unknown): Node[] {
       if (safe[key] != null && typeof safe[key] !== "string") safe[key] = ""
     }
     if (!/^[A-Za-z]{2}$/.test(safe.country)) safe.country = ""
+    delete safe.missingUsage
+    if (!number(node.month_used) &&
+        ((safe.traffic_mode !== "up" && !number(node.month_rx)) ||
+         (safe.traffic_mode !== "down" && !number(node.month_tx)))) safe.missingUsage = true
     for (const key of ["last_seen", "cpu_cores", "mem_total", "swap_total", "disk_total", "price", "traffic_limit",
       "traffic_reset_day", "total_rx", "total_tx", "month_rx", "month_tx", "day_rx", "day_tx"] as const) {
       if (!number(safe[key])) safe[key] = 0
@@ -198,16 +204,11 @@ export function safeNodes(nodes: unknown): Node[] {
  * Live node list. Uses the WebSocket the hub pushes every two seconds, falling
  * back to polling if it cannot be established.
  */
-export function useNodes() {
+export function useNodes(onUnauthorized: () => void) {
   const [snapshot, setSnapshot] = useState<{ nodes: Node[]; hubNodeId: number | null } | null>(null)
   const [error, setError] = useState<string | null>(null)
-  // Set when the hub answers 401: the status page has been closed to anonymous
-  // callers since this tab loaded. The hub also ends the stream, so this surfaces
-  // on the fallback fetch the reconnect starts; a close allows a client to
-  // re-query its state but cannot compel it.
-  const [closed, setClosed] = useState(false)
-
   useEffect(() => {
+    let denied = false
     const url = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/ws`
     const readNodes = (data: unknown) => {
       const frame = data as { nodes?: unknown; hub_node_id?: unknown } | null
@@ -228,14 +229,20 @@ export function useNodes() {
         sample(frame.nodes)
         setSnapshot(frame)
         setError(null)
-        setClosed(false)
+        denied = false
       },
       fail: (error) => {
-        setError(error instanceof Error ? error.message || "网络错误" : "网络错误")
-        if (error instanceof ApiError && error.status === 401) setClosed(true)
+        if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+          setSnapshot(null)
+          speedHistory.clear()
+          clearNodeSpeeds()
+          setError("访问权限已变更，正在等待重新授权")
+          if (!denied) onUnauthorized()
+          denied = true
+        } else setError(error instanceof Error ? error.message || "网络错误" : "网络错误")
       },
     })
-  }, [])
+  }, [onUnauthorized])
 
-  return { nodes: snapshot?.nodes ?? null, hubNodeId: snapshot?.hubNodeId ?? null, error, closed }
+  return { nodes: snapshot?.nodes ?? null, hubNodeId: snapshot?.hubNodeId ?? null, error }
 }

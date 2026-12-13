@@ -156,24 +156,30 @@ export function useLocalFarm(): string {
   return found ? "/chicken/" : ""
 }
 
+// 等待期间不展示可能被站长关闭的内容，保持节点列表与详情可用。
+const pendingConfig: ThemeConfig = { ...DEFAULTS, listTop: "none", globeOn: false, remarkPlacement: "none" }
+
 /**
  * 读回本站的设置。任何失败都回落默认值：后台没存过（Hub 回 `{}`）、旧 hub 没这个接口、
  * 反代拦了——都不该让公开页白屏或缺一块。收窄与迁移见 `normalizeConfig`。
  */
 export function useThemeConfig() {
   const [config, setConfig] = useState<ThemeConfig | null>(null)
+  const [failed, setFailed] = useState(false)
   useEffect(() => {
     let active = true
     api<Partial<ThemeConfig>>(`/themes/${SHORT}/config`)
       .then((saved) => {
         if (!active) return
+        if (!saved || typeof saved !== "object" || Array.isArray(saved)) throw new Error("主题设置格式错误")
         // 逐项收窄 + 旧值迁移都在 site-settings.ts（那里能单测）。
         setConfig(normalizeConfig(saved))
       })
       .catch(() => {
         // 公开页继续用默认配置。没有读到地点确认设置时，地图只显示国家级位置。
+        if (active) setFailed(true)
       })
     return () => { active = false }
   }, [])
-  return { config: config ?? DEFAULTS, ready: config !== null }
+  return { config: config ?? (failed ? DEFAULTS : pendingConfig), ready: config !== null }
 }

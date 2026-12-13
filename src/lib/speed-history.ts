@@ -6,6 +6,10 @@ type Speed = { rx: number; tx: number }
 const frames: Map<number, Speed>[] = []
 const KEEP = 60
 
+export function clearNodeSpeeds() {
+  frames.length = 0
+}
+
 export function recordNodeSpeeds(nodes: Pick<Node, "id" | "online" | "metrics">[]): void {
   frames.push(new Map(nodes.map((node) => [node.id, {
     rx: node.online && node.metrics ? node.metrics.net_rx : 0,

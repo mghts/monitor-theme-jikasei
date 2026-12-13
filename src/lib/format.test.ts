@@ -117,6 +117,8 @@ for (const max of [3_000, 300_000, 3_000_000, 300_000_000]) {
   }
   eq(daysUntil(at(10)), 10, "十天后")
   eq(daysUntil(at(-3)), -3, "已过期为负")
+  eq(daysUntil("2026-02-30"), null, "非法日历日期")
+  eq(daysUntil("2026-11-02", new Date(2026, 10, 1, 0, 30)), 1, "夏令时结束仍按日历计算")
   eq(daysUntil(null), null, "无到期日")
   eq(daysUntil("不是日期"), null, "无法解析的日期")
 }

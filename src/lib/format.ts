@@ -115,12 +115,13 @@ export function offlineSeconds(node: { last_seen: number; last_seen_ago?: number
   return Math.max(0, nowMs / 1000 - node.last_seen)
 }
 
-/** Whole days until a date, negative once it has passed. */
-export function daysUntil(date?: string | null): number | null {
-  if (!date) return null
-  const target = new Date(`${date}T00:00:00`).getTime()
-  if (Number.isNaN(target)) return null
-  return Math.ceil((target - Date.now()) / 86400000)
+/** 旧 Hub 按访客本地日历回退。只比较年月日，避免夏令时造成 23 / 25 小时的一天。 */
+export function daysUntil(date?: string | null, now = new Date()): number | null {
+  if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return null
+  const target = new Date(`${date}T00:00:00Z`)
+  if (!Number.isFinite(target.getTime()) || target.toISOString().slice(0, 10) !== date) return null
+  const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())
+  return (target.getTime() - today) / 86_400_000
 }
 
 /**

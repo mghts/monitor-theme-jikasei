@@ -71,12 +71,17 @@ const server = createServer((req, res) => {
   const url = new URL(req.url, base)
   if (url.pathname.startsWith('/api/')) {
     localRequests.push({ path: url.pathname, scenario, at: Date.now() })
+    if (scenario === 'config-failure' && url.pathname.endsWith('/config')) {
+      res.writeHead(503)
+      return res.end()
+    }
     const data = url.pathname === '/api/me' ? { authed: false, github: false, public_page: true, site_name: '每日汇率验收' }
       : url.pathname === '/api/nodes' ? { nodes }
         : url.pathname.endsWith('/config') ? { listTop, exchangeRates, cardStyle: 'plain', globeOn: false, themeMode: 'system' }
           : url.pathname === '/api/version' ? { version: '1.4.0' }
             : { metrics: [], ping: [], probes: {}, loss: {}, step: 60 }
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+    if (scenario === 'all-manual' && url.pathname.endsWith('/config')) return setTimeout(() => res.end(JSON.stringify(data)), 500)
     return res.end(JSON.stringify(data))
   }
   const path = resolve(DIST, '.' + url.pathname)
@@ -140,7 +145,7 @@ async function viewport(width = 1440, height = 1000, dark = false) {
 }
 async function navigate() {
   await send('Page.navigate', { url: base + '/?fx-case=' + encodeURIComponent(scenario) })
-  await waitFor((label, count) => new URL(location.href).searchParams.get('fx-case') === label && document.readyState === 'complete' && document.querySelectorAll('[data-slot="card"][role="button"]').length === count, scenario, nodes.length)
+  await waitFor((label, count) => new URL(location.href).searchParams.get('fx-case') === label && document.readyState === 'complete' && (label === 'config-failure' || !!document.querySelector('[data-card-style="plain"]')) && document.querySelectorAll('[data-slot="card"][role="button"]').length === count, scenario, nodes.length)
   await sleep(100)
 }
 function inspect(infoSelector, cacheKey) {
@@ -280,6 +285,16 @@ async function runChecks() {
   budgetChecks('所有外币已有手工价', allManual, 111, '3')
   check('全手工：允许显式补未知币价，标明自定义且不冒用自动日期', allManual.info?.title.includes('自定义汇率') && allManual.budgets.every((block) => block.hint.includes('1 XYZ = ¥2') && block.hint.includes('自定义') && !block.hint.includes(today)) && allManual.cache === null)
   await noRequestCheck('所有外币已有手工价', beforeAllManual)
+
+  scenario = 'config-failure'
+  await clearCache()
+  nodes = MIXED
+  const beforeFailure = requests.length
+  await navigate()
+  await waitBudget()
+  const fallback = await state('config-failure')
+  check('设置获取失败时保留内置报价日期和来源', fallback.info?.title.includes('内置报价') && fallback.info.title.includes('Currency API') && !fallback.info.title.includes('自定义汇率'), fallback.info?.title)
+  await noRequestCheck('设置获取失败', beforeFailure)
 
   scenario = 'backup-success'
   await clearCache()

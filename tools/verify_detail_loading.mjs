@@ -40,13 +40,22 @@ let fixture = 'normal', failures = 0
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, 'http://localhost').pathname
   const json = (data) => { res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(data)) }
+  if (fixture === 'revoked' && (path === '/api/nodes' || path === '/api/me')) {
+    res.writeHead(path === '/api/nodes' ? 401 : 503)
+    return res.end()
+  }
+  if (fixture === 'admin' && path === '/api/me') return json({ authed: true, public_page: false })
+  if (fixture === 'admin' && path === '/api/nodes') return json({ nodes: [{ ...nodes[0], name: '仅内部', remark: '内部备注', public: false }] })
+  if (fixture === 'bad-history' && path.includes('/metrics')) return json({ metrics: [null] })
+  if (fixture === 'switch-group' && path === '/api/nodes') return json({ nodes: nodes.map((n) => ({ ...n, group: n.country })) })
+  if (fixture === 'delayed-config' && path === '/api/nodes') return json({ nodes: nodes.map((n) => ({ ...n, public_remark: '隐藏标签' })) })
   if (path === '/api/me') return json({ authed: false, github: false, public_page: true, site_name: '加载验收', history_days: 7 })
   if (path === '/api/nodes') return json({ nodes })
   if (path.endsWith('/config')) {
     const current = fixture
     if (current === 'delayed-config') await sleep(2500)
-    return json({ listTop: 'none', cardStyle: current.startsWith('identity-') ? current.slice(9) : current === 'compact' ? 'compact' : 'classic',
-      globeOn: current === 'map-toggle', remarkPlacement: 'both' })
+    return json({ listTop: current === 'switch-group' ? 'groups' : 'none', cardStyle: current.startsWith('identity-') ? current.slice(9) : current === 'compact' ? 'compact' : 'classic',
+      globeOn: ['map-toggle', 'switch-group'].includes(current), remarkPlacement: current === 'delayed-config' ? 'none' : 'both' })
   }
   if (path.includes('/metrics')) return json(history)
   if (path.startsWith('/chicken/')) return json({})
@@ -166,10 +175,9 @@ try {
 
   fixture = 'delayed-config'
   await send('Page.navigate', { url: BASE + '/?case=delayed-config' })
-  await waitFor(`!!document.querySelector('[data-region-code="JP"]')`)
-  await click('[data-region-code="JP"]')
-  check('配置返回前选择 JP 生效', await cards() === 1)
-  check('站点配置关闭地图后立即恢复全部节点', await waitFor(`!document.querySelector('[data-map-mode]') && !document.querySelector('.globe-toggle') && document.querySelectorAll('[data-slot="card"][role="button"]').length===2`))
+  const pendingCards = await waitFor(`document.querySelectorAll('[data-card-style="detailed"] [data-slot="card"][role="button"]').length===2`)
+  check('配置返回前保留列表并隐藏地图、概览和备注', pendingCards && await js(`!document.querySelector('[data-home-panel], .globe-toggle') && !document.body.innerText.includes('隐藏标签')`))
+  check('站点配置就绪后切换卡片并保留全部节点', await waitFor(`!!document.querySelector('[data-card-style="classic"]') && !document.querySelector('.globe-toggle') && !document.body.innerText.includes('隐藏标签')`) && await cards() === 2)
   await shot('05-hidden-map-unfiltered')
 
   fixture = 'map-toggle'
@@ -207,6 +215,31 @@ try {
     })()`))
     if (cardStyle === 'detailed' || cardStyle === 'classic') await shot(`${fixture}-${width}`)
   }
+  fixture = 'switch-group'
+  await send('Page.navigate', { url: BASE + '/?case=switch-group' })
+  await waitFor(`!!document.querySelector('[data-region-group="JP"]') && document.querySelectorAll('.group-tab').length === 3`)
+  await click('[data-region-group="JP"]')
+  check('分组内的地区筛选生效', await cards() === 1)
+  await js(`document.querySelectorAll('.group-tab')[2].click()`)
+  check('切至其他分组后展示该组节点', await waitFor(`document.body.innerText.includes('Node US') && !document.body.innerText.includes('Node JP')`))
+  await click('.group-tab')
+  check('切回全部不复活失效的地区筛选', await cards() === 2 && await js(`!document.querySelector('[aria-label="清除地区筛选"]')`))
+
+  fixture = 'bad-history'
+  await send('Page.navigate', { url: BASE + '/node/1?case=bad-history' })
+  check('无有效历史样本时提供重试', await waitFor(`!!document.querySelector('main [role=alert] button') && document.body.innerText.includes('历史数据没有有效采样')`))
+  fixture = 'normal'
+  await click('main [role=alert] button')
+  check('重试成功后恢复图表', await waitFor(`!!document.querySelector('[data-chart]') && !document.querySelector('main [role=alert]')`))
+
+  fixture = 'admin'
+  await send('Page.navigate', { url: BASE + '/node/1?case=admin' })
+  check('登录后标题和详情显示内部数据', await waitFor(`document.title.includes('仅内部') && document.body.innerText.includes('内部备注')`))
+  fixture = 'revoked'
+  check('节点 401 且身份复查失败时撤下旧标题、详情和备注', await waitFor(`!!document.querySelector('[role=alert] + button') && !document.title.includes('仅内部') && !/仅内部|内部备注/.test(document.body.innerText) && !document.querySelector('main')`))
+  fixture = 'normal'
+  await click('[role=alert] + button')
+  check('重新验证后只显示新的公开数据', await waitFor(`document.title.includes('Node JP') && !!document.querySelector('[data-chart]') && !document.body.innerText.includes('内部备注')`))
   check('全部用例没有未捕获运行异常', errors.length === 0, errors.join('\n'))
 } catch (error) {
   check('验收执行完整', false, String(error))

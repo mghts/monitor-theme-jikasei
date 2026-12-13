@@ -1,3 +1,62 @@
+import type { MetricPoint } from "./resource-history.ts"
+
+export type PingPoint = {
+  task_id: number
+  ts: number
+  /** 整桶请求超时时为 null。 */
+  latency: number | null
+  band?: [number, number]
+  loss?: number
+}
+
+export type HistoryData = {
+  metrics: MetricPoint[]
+  ping: PingPoint[]
+  probes: Record<string, string>
+  /** Hub 按整段请求数计算的丢包率，不能用各桶的百分比求平均。 */
+  loss: Record<string, number>
+  step?: number
+}
+
+function reading(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null
+}
+
+/** 只接收所请求的序列。过滤坏行，整份不可用时走原有的失败与重试流程。 */
+export function parseHistory(raw: unknown, series: "metrics" | "ping"): HistoryData {
+  const data = raw as Partial<HistoryData> | null
+  const rows = data?.[series]
+  if (!data || !Array.isArray(rows)) throw new Error("历史数据格式错误")
+  const result: HistoryData = { metrics: [], ping: [], probes: {}, loss: {} }
+  if (reading(data.step)) result.step = data.step
+  for (const row of rows) {
+    if (!row || reading(row.ts) === null || row.ts > 8.64e12) continue
+    if (series === "metrics") {
+      const m = row as MetricPoint
+      result.metrics.push({
+        ts: m.ts, cpu: reading(m.cpu), mem_used: reading(m.mem_used), disk_used: reading(m.disk_used),
+        net_rx: reading(m.net_rx), net_tx: reading(m.net_tx),
+        swap_used: reading(m.swap_used), tcp: reading(m.tcp), udp: reading(m.udp), procs: reading(m.procs),
+      })
+    } else {
+      const { task_id, ts, latency, band, loss } = row as PingPoint
+      if (!Number.isSafeInteger(task_id) || task_id < 0 || (latency !== null && reading(latency) === null)) continue
+      const point: PingPoint = { task_id, ts, latency }
+      if (loss !== undefined && reading(loss) !== null && loss <= 100) point.loss = loss
+      if (latency !== null && Array.isArray(band) && band.length === 2 && reading(band[0]) !== null &&
+          reading(band[1]) !== null && band[0] <= band[1]) point.band = band
+      const name = data.probes?.[task_id]
+      const totalLoss = reading(data.loss?.[task_id])
+      if (typeof name === "string") result.probes[task_id] = name
+      if (totalLoss !== null && totalLoss <= 100) result.loss[task_id] = totalLoss
+      result.ping.push(point)
+    }
+  }
+  if (rows.length && !result[series].length) throw new Error("历史数据没有有效采样")
+  result.metrics.sort((a, b) => a.ts - b.ts)
+  return result
+}
+
 /** 最近点按真实时间查找；rows 必须按 ts 升序，ts 与 target 使用同一单位。 */
 export function nearestTimeIndex(rows: { ts: number }[], target: number): number {
   if (rows.length === 0) return -1

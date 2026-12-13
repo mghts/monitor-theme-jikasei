@@ -5,11 +5,11 @@ type ExtraMetric = typeof EXTRA_METRICS[number]
 
 export type MetricPoint = {
   ts: number
-  cpu: number
-  mem_used: number
-  disk_used: number
-  net_rx: number
-  net_tx: number
+  cpu: number | null
+  mem_used: number | null
+  disk_used: number | null
+  net_rx: number | null
+  net_tx: number | null
 } & Partial<Record<ExtraMetric, number | null>>
 
 /** 1.4.1 才返回这些历史字段；缺测不等于零，合法零值也表明 Hub 提供了该序列。 */

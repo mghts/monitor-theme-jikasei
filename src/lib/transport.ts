@@ -23,6 +23,11 @@ export async function requestJSON<T>(url: string, init?: RequestInit): Promise<T
   }, REQUEST_TIMEOUT_MS)
   try {
     const res = await fetch(url, { ...init, headers, signal: controller.signal })
+    // 无需等待拒绝访问的响应正文。即使代理卡在正文，调用方也能立即撤下旧数据。
+    if (res.status === 401 || res.status === 403) {
+      void res.body?.cancel().catch(() => {})
+      throw new ApiError(res.status, res.statusText || `HTTP ${res.status}`)
+    }
     if (!res.ok) throw new ApiError(res.status, (await res.text()) || res.statusText || `HTTP ${res.status}`)
     return res.status === 204 ? (undefined as T) : await res.json()
   } catch (error) {

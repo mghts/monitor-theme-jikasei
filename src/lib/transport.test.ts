@@ -206,6 +206,12 @@ try {
   assert.equal(empty, undefined)
   assert.equal(headers?.get("authorization"), "test")
   assert.equal(headers?.get("content-type"), "application/json")
+  for (const status of [401, 403]) {
+    let canceledBody = false
+    globalThis.fetch = async () => new Response(new ReadableStream({ cancel() { canceledBody = true } }), { status })
+    await assert.rejects(requestJSON("/api/nodes"), (error: unknown) => error instanceof ApiError && error.status === status)
+    assert.equal(canceledBody, true)
+  }
   globalThis.fetch = async () => new Response(null, { status: 502 })
   await assert.rejects(requestJSON("/api/test"), (error: unknown) => error instanceof ApiError && error.message === "HTTP 502")
   assert.equal(clock.tasks.size, 0)

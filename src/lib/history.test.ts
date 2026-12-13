@@ -1,6 +1,21 @@
 import assert from "node:assert/strict"
-import { createHistoryQueue, latestPing, PING_STALE_MS, timeIndexAtRatio, timeRangeIndices, withTimeGaps } from "./history.ts"
+import { createHistoryQueue, latestPing, parseHistory, PING_STALE_MS, timeIndexAtRatio, timeRangeIndices, withTimeGaps } from "./history.ts"
 import { linePath } from "./chart-path.ts"
+
+for (const raw of [null, {}, { metrics: {} }, { metrics: [null, { ts: "bad" }] }]) {
+  assert.throws(() => parseHistory(raw, "metrics"), /历史数据/)
+}
+assert.deepEqual(parseHistory({ metrics: [] }, "metrics").metrics, [])
+const valid = parseHistory({ metrics: [null, { ts: 2, cpu: -1 }, { ts: 1, cpu: 0, net_rx: "x" }] }, "metrics")
+assert.deepEqual(valid.metrics.map((m) => [m.ts, m.cpu, m.net_rx]), [[1, 0, null], [2, null, null]])
+const probes = parseHistory({
+  ping: [null, { ts: 1, task_id: 1 }, { ts: 2, task_id: 2, latency: null, loss: 100 },
+    { ts: 1, task_id: 1, latency: 0, band: [4, 1], loss: 200 }],
+  probes: { 1: {}, 2: "正常" }, loss: { 1: "x", 2: 100 },
+}, "ping")
+assert.deepEqual(probes.ping, [{ ts: 2, task_id: 2, latency: null, loss: 100 }, { ts: 1, task_id: 1, latency: 0 }])
+assert.deepEqual(probes.probes, { 2: "正常" })
+assert.deepEqual(probes.loss, { 2: 100 })
 
 // 离线缺口占了大半画布时，光标仍必须选中它实际指着的样本。
 const irregular = [0, 60, 3600, 3660].map((ts) => ({ ts }))

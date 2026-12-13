@@ -75,13 +75,18 @@ export function captureResourceReadings(nodes: Node[], mode: ResourceSort): Read
 export function sortNodes(nodes: Node[], { mode, direction, readings }: NodeSortPreference, rates: Record<string, number>): Node[] {
   if (mode === "default") return nodes
   const sign = direction === "asc" ? 1 : -1
-  if (mode === "name") return [...nodes].sort((a, b) => sign * nameOrder.compare(a.name, b.name))
+  if (mode === "name") return [...nodes].sort((a, b) => {
+    const left = a.name.trim()
+    const right = b.name.trim()
+    if (!left || !right) return Number(!left) - Number(!right)
+    return sign * nameOrder.compare(left, right)
+  })
 
   const rank = (node: Node): number | null => {
     switch (mode) {
       case "offline": return Number(node.online)
       case "expiry": return expiryDaysOf(node)
-      case "traffic": return monthUsage(node)
+      case "traffic": return node.missingUsage ? null : monthUsage(node)
       case "monthly": return monthlyCostOf(node, rates)
       default: return readings?.get(node.id) ?? null
     }

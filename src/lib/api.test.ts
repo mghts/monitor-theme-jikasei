@@ -1,7 +1,15 @@
 /// <reference types="node" />
 import assert from "node:assert/strict"
 import { groupView, groupsOf, safeNodes, sample, speedHistory, type Node } from "./api.ts"
+import { sortNodes } from "./node-sort.ts"
 import { nodeIpv4A } from "./node-address.ts"
+
+const sortable = safeNodes([{ id: 1, name: " " }, { id: 2, name: "a", month_rx: 0, month_tx: 0 },
+  { id: 3, name: "b", month_used: 12 }, { id: 4, name: "c", traffic_mode: "up", month_tx: 30 }])
+for (const mode of ["name", "traffic"] as const) {
+  assert.deepEqual(sortNodes(sortable, { mode, direction: "asc" }, {}).map((n) => n.id), [2, 3, 4, 1])
+  assert.deepEqual(sortNodes(sortable, { mode, direction: "desc" }, {}).map((n) => n.id), [4, 3, 2, 1])
+}
 
 const node = { id: 1, name: "测试节点", sort: 0, public: true, online: true, country: "JP", last_seen: 0,
   os: "Linux", kernel: "", arch: "", virt: "", cpu_name: "", cpu_cores: 1,

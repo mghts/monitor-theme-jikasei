@@ -36,7 +36,7 @@ export type ChartTooltipProps = {
   /** 值缺失时仍要保留的条目（延迟图里那条在丢包的线）。 */
   keepEmpty?: (entry: TooltipEntry) => boolean
   /** 值缺失时右侧印什么，默认破折号。 */
-  emptyText?: string
+  emptyText?: (entry: TooltipEntry) => string
   /** 排序键，默认按 `value`。 */
   sortKey?: (entry: TooltipEntry) => number
 }
@@ -80,7 +80,7 @@ export function ChartTooltip({
             {finite(entry) ? (
               <span className="tnum ml-auto shrink-0 whitespace-nowrap pl-2 font-medium">{format(Number(entry.value))}</span>
             ) : (
-              <span className="ml-auto shrink-0 whitespace-nowrap pl-2 text-muted-foreground">{emptyText ?? "—"}</span>
+              <span className="ml-auto shrink-0 whitespace-nowrap pl-2 text-muted-foreground">{emptyText?.(entry) ?? "—"}</span>
             )}
             {trailing?.(entry)}
           </li>
@@ -124,7 +124,7 @@ export function PingTooltip({
       dataKey,
       name: probe.name,
       color: style(probe.id).stroke,
-      value: (row[dataKey] ?? null) as number | null,
+      value: row[dataKey] as number | null | undefined,
       payload: row,
     }
   })
@@ -135,10 +135,10 @@ export function PingTooltip({
       payload={payload}
       worstFirst
       format={(value) => `${value} ms`}
-      // 没答上来的排最后：它们是「没有值」，不是「很快」。
-      sortKey={(entry) => (entry.value == null ? Number.MAX_SAFE_INTEGER : Number(entry.value))}
-      keepEmpty={(entry) => lossOf(entry) > 0}
-      emptyText="无响应"
+      // 超时优先，缺桶排在有读数的线路之后。
+      sortKey={(entry) => entry.value != null ? Number(entry.value) : entry.value === null ? Number.MAX_SAFE_INTEGER : -1}
+      keepEmpty={() => true}
+      emptyText={(entry) => entry.value === null ? "无响应" : "缺测"}
       trailing={(entry) => {
         const loss = lossOf(entry)
         return loss > 0 ? <span className="tnum shrink-0 whitespace-nowrap pl-1 text-muted-foreground">丢 {loss}%</span> : null

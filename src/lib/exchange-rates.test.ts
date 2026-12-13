@@ -98,6 +98,20 @@ function memory(raw: string | null = null) {
   return { writes, getItem: (key: string) => { assert.equal(key, FX_CACHE_KEY); return saved }, setItem: (key: string, value: string) => { assert.equal(key, FX_CACHE_KEY); saved = value; writes.push(value) } }
 }
 
+// 模拟两个标签页分别初始化，先返回的新报价不能被迟到的旧响应覆盖。
+{
+  const stored = memory()
+  const opts = { now: () => NOW, storage: () => stored }
+  const older = createFxStore({ ...opts, fetch: async () => response(payload("2026-10-10")) })
+  const newer = createFxStore({ ...opts, fetch: async () => response() })
+  await newer.refresh()
+  await older.refresh()
+  assert.equal(older.getSnapshot().snapshot.date, "2026-10-11")
+  assert.equal(stored.writes.length, 1)
+  older.dispose()
+  newer.dispose()
+}
+
 // StrictMode 的首订阅同步清理不会发网络请求；重订阅只发一轮。
 {
   const timer = clock()

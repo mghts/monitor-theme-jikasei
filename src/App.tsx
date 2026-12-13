@@ -250,9 +250,6 @@ export default function App() {
   const farmUrl = useLocalFarm()
   const [me, setMe] = useState<Me | null>(null)
   const [meError, setMeError] = useState("")
-  const { nodes, hubNodeId, error, closed } = useNodes()
-  const flowCenterId = config.mapFlowMode === "auto" ? hubNodeId
-    : config.mapFlowMode === "manual" ? Number(config.mapFlowCenterId) || null : null
   const locations = useMemo(() => ({
     confirmed: confirmedLocations(config.mapNodeLocations),
     confirmedOnly: !configReady || config.mapConfirmedOnly,
@@ -269,8 +266,6 @@ export default function App() {
   // ★ 站长那档是「节点地球」的**闸门**：他关掉时 `globeOn` 一律是 false，顶栏那枚开关也一起
   //   不挂（见下面那段渲染条件）——关掉的整块不该在页面上留一枚点了没落点的按钮。
   const [globeOn, toggleGlobe] = useGlobeVisible(config.globeOn)
-  // 异步站点配置也可能关闭地图；清除其筛选，避免没有取消入口或重新开启时复活旧地区。
-  if (!globeOn && mapFilter !== null) setMapFilter(null)
   const [cardStyle, chooseStyle] = useCardStyle(config.cardStyle)
   // 顶栏那个搜索框：词与「窄屏那一行展开了没」都留在这儿 —— 进详情页再回来，
   // 搜到的那几台还在（与分组标签、地区选择同一套「看哪几台」的记忆）。
@@ -293,19 +288,44 @@ export default function App() {
     setQuery("")
   }
 
+  const identityRequest = useRef<AbortController | null>(null)
   const loadMe = useCallback(() => {
-    // `|| "..."` because an empty message reads as no error: api() falls back to
-    // res.statusText, which HTTP/2 and HTTP/3 removed, so a bodiless 502 from a
-    // proxy arrives as "". The check below would then take the loading branch and
-    // the retry button would never render.
-    return api<Me>("/me")
-      .then((next) => { setMe(next); setMeError("") })
-      .catch((e: Error) => setMeError(e.message || "网络错误"))
+    identityRequest.current?.abort()
+    const request = new AbortController()
+    identityRequest.current = request
+    return api<Me>("/me", { signal: request.signal })
+      .then((next) => {
+        if (request.signal.aborted) return
+        if (!next || typeof next.authed !== "boolean" || typeof next.public_page !== "boolean") {
+          throw new Error("身份信息格式错误")
+        }
+        setMeError("")
+        setMe({ ...next, site_name: typeof next.site_name === "string" ? next.site_name : "" })
+      })
+      .catch((e: Error) => {
+        if (!request.signal.aborted) setMeError(e.message || "网络错误")
+      })
   }, [])
 
   useEffect(() => {
-    loadMe()
+    void loadMe()
+    return () => identityRequest.current?.abort()
   }, [loadMe])
+
+  // 401 / 403 立即卸载旧视图；复查失败时保留重试入口，不再沿用上次的管理员身份。
+  const recheckAccess = useCallback(() => {
+    setMe(null)
+    document.title = "Monitor"
+    setGroup(null)
+    setMapFilter(null)
+    setSpecification(null)
+    setQuery("")
+    setNodeSort((sort) => ({ ...sort, readings: undefined }))
+    void loadMe()
+  }, [loadMe])
+  const { nodes, hubNodeId, error } = useNodes(recheckAccess)
+  const flowCenterId = config.mapFlowMode === "auto" ? hubNodeId
+    : config.mapFlowMode === "manual" ? Number(config.mapFlowCenterId) || null : null
 
   /**
    * 图表 chunk（recharts 那 391KB，见上面 loadDetail）什么时候取：三条路，谁先到听谁的。
@@ -349,32 +369,26 @@ export default function App() {
     }
   }, [open, listReady, warmDetail])
 
-  // The status page was closed while this tab was open. `me` holds whatever it
-  // reported at load, so it is re-queried; the effect below then directs an
-  // anonymous visitor to the panel rather than leaving them on a list that
-  // stopped updating with only a red line to explain it.
-  useEffect(() => {
-    if (closed) void loadMe()
-  }, [closed, loadMe])
-
   useEffect(() => {
     if (me && !me.public_page && !me.authed) location.href = "/admin/"
   }, [me])
 
   const sorted = [...(nodes ?? [])].sort((a, b) => a.sort - b.sort || a.id - b.id)
-  const selected = sorted.find((n) => n.id === open)
+  const selected = me && (me.public_page || me.authed) ? sorted.find((n) => n.id === open) : undefined
   // 分组筛选只求值一次（@/lib/api 的 groupView）：概览与下面的列表吃的是同一份
   // 「该显示哪几台」，切分组时两边一起变——参考站的内置 default 主题就是这个口径。
   const view = groupView(sorted, group, hasGroupTabs(config.listTop))
   // 地图始终显示当前顶部分组。概览读数与节点列表继续叠加地图、搜索和系统筛选。
   const regions = regionView(view.shown, globeOn ? mapFilter?.region ?? null : null, globeOn ? mapFilter?.group ?? null : null, locations)
+  // 地图被关闭或地区已不在当前分组时，避免切回「全部」后复活旧筛选。
+  if (mapFilter && (!globeOn || (nodes && regions.current === null && regions.group === null))) setMapFilter(null)
   const found = searchNodes(regions.shown, query, locations)
   const overviewOn = hasSummary(config.listTop)
   if (!overviewOn && specification !== null) setSpecification(null)
   const activeSpecification = overviewOn ? specification : null
   const shown = activeSpecification ? filterBySpecification(found.shown, activeSpecification) : found.shown
   const finance = isBudgetLayout(config.listTop)
-  const billingRates = useBillingRates(shown, config.exchangeRates, open === null && (finance || nodeSort.mode === "monthly"))
+  const billingRates = useBillingRates(shown, config.exchangeRates, configReady && !!(me?.public_page || me?.authed) && open === null && (finance || nodeSort.mode === "monthly"))
   if (!nodeSort.readings && nodes?.length && isResourceSort(nodeSort.mode)) {
     // 刷新页面后，用首批节点重建已保存的资源排序。
     setNodeSort({ ...nodeSort, readings: captureResourceReadings(nodes, nodeSort.mode) })
@@ -417,11 +431,10 @@ export default function App() {
     }
   }, [selected?.name, me])
 
-  // Only while there is nothing else to show. Once `me` has loaded, a later
-  // failure belongs beside the page rather than over it.
+  // 首次加载和失去访问权限后都需要重新确认身份。
   if (!me) return (
     <div className="grid min-h-svh place-items-center p-6 text-sm text-muted-foreground">
-      {meError ? <div className="space-y-3 text-center"><p role="alert">加载失败：{meError}</p><Button onClick={loadMe}>重试</Button></div> : "加载中…"}
+      {meError ? <div className="space-y-3 text-center"><p role="alert">加载失败：{meError}</p><Button onClick={() => { setMeError(""); void loadMe() }}>重试</Button></div> : "加载中…"}
     </div>
   )
 

@@ -487,7 +487,46 @@
    窄到 900px 以下改成上下两段。画布尺寸随容器适配，缩放时高度固定。 */
 .globe-panel {
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
+  scroll-margin-top: 7rem;
+}
+.node-location {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  cursor: pointer;
+  border-radius: 3px;
+}
+.node-location img { pointer-events: none; }
+.node-location::after { content: ""; position: absolute; inset: -6px -3px; }
+.node-location:hover, .node-location:focus-visible {
+  outline: 1px solid var(--muted-foreground);
+  outline-offset: 3px;
+}
+[data-list-node][data-map-highlight], [data-list-node]:focus {
+  background-color: color-mix(in srgb, var(--globe-flow) 6%, var(--card));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--globe-flow) 62%, transparent);
+}
+.globe-location {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem var(--home-panel-inset);
+  border-bottom: 1px solid var(--border);
+  font-size: 0.8125rem;
+}
+.globe-location > svg { color: var(--globe-flow); }
+.globe-location button { height: 2rem; }
+.globe-location [data-size="icon-xs"] { width: 2rem; }
+.globe-link-ring { fill: none; stroke: var(--globe-flow); stroke-width: 1.5; }
+.globe-atlas .globe-label[data-linked] { fill: var(--foreground); }
+.globe-side .globe-reg[data-linked] {
+  color: var(--foreground);
+  background-color: color-mix(in srgb, var(--globe-flow) 12%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--globe-flow) 12%, transparent);
+  border-radius: 3px;
 }
 .summary-cards + .globe-panel { border-block-start: 1px solid var(--border); }
 @media (min-width: 900px) {

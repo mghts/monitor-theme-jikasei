@@ -1,7 +1,8 @@
 import { Suspense, useEffect, useState } from "react"
 import { ArrowDown, ArrowUp, ChevronRight } from "lucide-react"
 
-import { Country, deployed, NodeMarkButtons } from "@/components/NodeCard"
+import { deployed, NodeLocation, NodeMarkButtons } from "@/components/NodeCard"
+import { useLinkedNode } from "@/components/NodeMapLink"
 import { DetailLoader } from "@/components/DetailLoader"
 import { NodeOsIcon } from "@/components/NodeOsIcon"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -181,6 +182,7 @@ function Row({ node, marks, ipv4A, span, open, onToggle, onOpenDetail, onWarm, h
   return (
     <>
       <tr
+        {...useLinkedNode(node.id)}
         role="button"
         aria-expanded={open}
         tabIndex={0}
@@ -196,7 +198,7 @@ function Row({ node, marks, ipv4A, span, open, onToggle, onOpenDetail, onWarm, h
           <div className="@container">
             <div className="grid grid-cols-[1.5rem_1fr_auto] items-center gap-y-1 @[13rem]:flex @[13rem]:gap-2">
               <ChevronRight className={`size-3.5 shrink-0 text-muted-foreground/60 transition-transform ${open ? "rotate-90" : ""}`} />
-              <span className="col-start-1 row-start-2 shrink-0 @[13rem]:contents"><Country node={node} /></span>
+              <span className="col-start-1 row-start-2 shrink-0 @[13rem]:contents"><NodeLocation node={node} /></span>
               <span className="col-span-2 col-start-2 row-start-1 min-w-0 grow">
                 <span className="block truncate text-sm font-medium" title={node.name}>{node.name}</span>
                 {ipv4A && <span data-node-ipv4-a title="IPv4 A 段" className="tnum block whitespace-nowrap font-mono text-[11px] text-muted-foreground">{ipv4A}</span>}

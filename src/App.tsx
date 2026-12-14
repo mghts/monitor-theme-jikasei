@@ -3,6 +3,7 @@ import { Globe as GlobeIcon, Moon, Star, Sun, Wrench } from "lucide-react"
 
 import { CardStyleMenu } from "@/components/CardStyleMenu"
 import { NodeCard } from "@/components/NodeCard"
+import { NodeMapLink } from "@/components/NodeMapLink"
 import { NodeSortMenu } from "@/components/NodeSortMenu"
 import { CompactList } from "@/components/CompactList"
 import { DetailLoader, warmNodeDetail } from "@/components/DetailLoader"
@@ -597,7 +598,7 @@ export default function App() {
             </div>
           )
         ) : (
-          <>
+          <NodeMapLink nodes={view.shown} shown={shown} locations={locations} enabled={globeOn}>
             {(overviewOn || globeOn) && (
               <div className="overflow-hidden rounded-xl border bg-card text-card-foreground" data-home-panel="">
                 {overviewOn && <NodeOverview nodes={shown} specificationNodes={found.shown} specification={activeSpecification}
@@ -605,7 +606,7 @@ export default function App() {
                   onClearFavorites={favoritesOnly ? () => setFavoritesOnly(false) : undefined}
                   searching={found.active || activeSpecification !== null || overviewFilter !== null || favoritesOnly} billingRates={billingRates} />}
                 {globeOn && (
-                  <Globe nodes={view.shown} locations={locations} flowCenterId={flowCenterId} region={regions.current} regionGroup={regions.group}
+                  <Globe nodes={view.shown} locations={locations} flowCenterId={flowCenterId} region={regions.current} regionGroup={regions.group} resultCount={shown.length}
                     onRegion={(region, group) => setMapFilter(region === null && group === null ? null : { region, group })} onOpen={go} onWarm={warmDetail} />
                 )}
               </div>
@@ -628,7 +629,7 @@ export default function App() {
               cardStyle={cardStyle}
               historyDays={me.history_days}
               remarkPlacement={config.remarkPlacement} />
-          </>
+          </NodeMapLink>
         )}
       </main>
 

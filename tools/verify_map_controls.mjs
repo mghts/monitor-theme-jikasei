@@ -1,6 +1,7 @@
 // 本机 dist + 合成节点夹具，使用原生 Chrome/CDP；不访问线上探针，不引入依赖。
 // 用法：node tools/verify_map_controls.mjs [输出目录]；可指定 CHROME_PATH / MAP_DIST。
 // MAP_BASELINE_DIST 可指向保留的旧 dist，实测同夹具的地图尺寸作为前后对照。
+// MAP_CHECK_GROUP=links 验收地图与节点列表的双向联动。
 // MAP_CHECK_GROUP=interactions 仅运行节点悬停、选择与实时更新，便于失败后定向复验。
 // MAP_CHECK_GROUP=locations 仅运行小队同地点合并、地点引线、缩放与准确详情。
 // MAP_CHECK_GROUP=location-confirmation 验收国家回退、已确认地点与未定位筛选。
@@ -30,6 +31,7 @@ mkdirSync(parentOutput, { recursive: true })
 const OUT = mkdtempSync(join(parentOutput, 'monitor-map-controls-'))
 const DIST = resolve(process.env.MAP_DIST || 'dist')
 const BASELINE_DIST = process.env.MAP_BASELINE_DIST ? resolve(process.env.MAP_BASELINE_DIST) : null
+const LINKS_ONLY = process.env.MAP_CHECK_GROUP === 'links'
 const INTERACTIONS_ONLY = process.env.MAP_CHECK_GROUP === 'interactions'
 const LOCATIONS_ONLY = process.env.MAP_CHECK_GROUP === 'locations'
 const LOCATION_CONFIRMATION_ONLY = process.env.MAP_CHECK_GROUP === 'location-confirmation'
@@ -42,7 +44,7 @@ const COLORS_ONLY = process.env.MAP_CHECK_GROUP === 'colors'
 const COUNTRIES_ONLY = process.env.MAP_CHECK_GROUP === 'countries'
 const COMPACT_ONLY = process.env.MAP_CHECK_GROUP === 'compact'
 const PAGINATION_ONLY = process.env.MAP_CHECK_GROUP === 'pagination'
-const TARGETED = INTERACTIONS_ONLY || LOCATIONS_ONLY || LOCATION_CONFIRMATION_ONLY || MOBILE_LAYOUT_ONLY || FLOW_ONLY || APPEARANCE_ONLY || GESTURES_ONLY || COLORS_ONLY || COUNTRIES_ONLY || COMPACT_ONLY || PAGINATION_ONLY
+const TARGETED = LINKS_ONLY || INTERACTIONS_ONLY || LOCATIONS_ONLY || LOCATION_CONFIRMATION_ONLY || MOBILE_LAYOUT_ONLY || FLOW_ONLY || APPEARANCE_ONLY || GESTURES_ONLY || COLORS_ONLY || COUNTRIES_ONLY || COMPACT_ONLY || PAGINATION_ONLY
 const TOUCH_ONLY = INTERACTIONS_ONLY && process.env.MAP_INTERACTION_TOUCH_ONLY === '1'
 let servingDist = MOBILE_LAYOUT_ONLY ? BASELINE_DIST || DIST : TARGETED ? DIST : BASELINE_DIST || DIST
 const CHROME = process.env.CHROME_PATH || [
@@ -139,7 +141,7 @@ const server = createServer((req, res) => {
   const url = new URL(req.url, base)
   if (url.pathname.startsWith('/api/')) {
     requests.push({ path: url.pathname + url.search, at: Date.now(), dist: servingDist })
-    const body = url.pathname === '/api/me' ? { authed: false, github: false, public_page: true, site_name: '地图控件验收', history_days: 30 }
+    const body = url.pathname === '/api/me' ? { authed: false, github: false, public_page: true, site_name: LINKS_ONLY ? 'Monitor M · 演示' : '地图控件验收', history_days: 30 }
       : url.pathname === '/api/nodes' ? { nodes, hub_node_id: hubNodeId }
         : url.pathname.endsWith('/config') ? { globeOn: true, cardStyle: 'detailed', listTop: 'groups', themeMode: 'system', mapFlowMode: flowMode, mapFlowCenterId: flowCenterId, gruvboxOn, ...locationSettings }
           : url.pathname === '/api/version' ? { version: '1.4.0' }
@@ -822,6 +824,117 @@ async function chooseMember(tag, id, activation = 'mouse') {
   await waitFor((id, name) => location.pathname === `/node/${id}` && document.querySelector('h2')?.textContent === name, id, node.name)
   check(`${tag}：选择${node.online ? '非首在线' : '离线'}成员打开准确详情`, await evaluate((id) => location.pathname === `/node/${id}` && !!document.querySelector('main'), id), `${id}:${node.name}`)
 }
+async function nodeLinkChecks() {
+  const original = nodes
+  const click = async (selector, touch = false) => clickAt(await actualTarget(selector), touch)
+  const flag = (id) => '[data-locate-node="' + id + '"]'
+  const list = () => evaluate(() => [...document.querySelectorAll('[data-list-node]')].map((el) => el.dataset.listNode).join())
+  const verify = async (name, id, pinId = id) => {
+    const result = await evaluate((id) => {
+      const bar = document.querySelector('[data-map-location]')
+      const ring = document.querySelector('[data-linked-pin]')
+      const pin = document.querySelector('.hit[data-node="' + id + '"]')
+      const row = document.querySelector('.globe-reg[data-linked]')
+      const b = bar?.getBoundingClientRect()
+      return { target: bar?.dataset.mapLocation, active: document.activeElement?.hasAttribute('data-return-node'),
+        row: row?.dataset.regionCode, visible: b && b.top >= document.querySelector('header').getBoundingClientRect().bottom && b.bottom < innerHeight,
+        matches: !!pin && !!ring && ['cx', 'cy'].every((a) => pin.getAttribute(a) === ring.getAttribute(a)),
+        fits: document.documentElement.scrollWidth <= innerWidth, path: location.pathname,
+        spinning: document.querySelector('.globe-panel').dataset.mapSpinning }
+    }, pinId)
+    check(name, result.target === String(id) && result.active && result.visible && !!result.row && result.matches &&
+      result.fits && result.path === '/' && result.spinning === 'false', JSON.stringify(result))
+  }
+  await viewport(1280, 930)
+  await preferences('3d', '0')
+  const initial = await list()
+  const point = await pinTarget(1, true)
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: point.x, y: point.y })
+  await waitFor(() => !!document.querySelector('[data-map-tooltip]'))
+  check('悬停聚合信标只高亮同地点的两台节点', await evaluate(() =>
+    [...document.querySelectorAll('[data-list-node][data-map-highlight]')].map((el) => el.dataset.listNode).join() === '1,2'))
+  await screenshot('linked-hover')
+  await clearPointer()
+  const card = await actualTarget('[data-list-node="2"]')
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: card.x, y: card.y })
+  await sleep(250)
+  check('悬停卡片突出信标和对应地区，离开信标清除列表高亮', await evaluate(() =>
+    !!document.querySelector('[data-linked-pin]') && !!document.querySelector('.globe-reg[data-linked][data-region-code=JP]') &&
+    !document.querySelector('[data-map-highlight], [data-map-location], .globe-reg[aria-pressed=true]')))
+  await click(flag(2))
+  await verify('定位同城离线成员，列表保持原样', 2, 1)
+  await sleep(250)
+  await screenshot('linked-desktop')
+  await mode('2d')
+  check('切到 2D 仍定位原节点，无过滤和排序变化', await list() === initial && await evaluate(() =>
+    !!document.querySelector('[data-map-location="2"]') && !!document.querySelector('[data-linked-pin]')))
+  await screenshot('linked-flat')
+  await click('[data-return-node]')
+  check('返回原成员卡片并恢复暂停偏好', await evaluate(() => document.activeElement.dataset.listNode === '2'
+    && !document.querySelector('[data-map-location]') && localStorage.getItem('jikasei:map_spin') === '0'))
+  await evaluate(() => scrollTo(0, 0))
+  await click('[data-region-code=JP]')
+  await click('[data-region-results]')
+  check('地区筛选跳到结果首台且保留筛选', await list() === '1,2' && await evaluate(() => document.activeElement.dataset.listNode === '1'))
+  await evaluate(() => document.querySelector('[data-locate-node="2"]').focus())
+  await keyPress('Enter')
+  await verify('键盘定位不打开详情，保留地区筛选', 2, 1)
+  await keyPress('Enter')
+  check('键盘返回锁定原 ID', await list() === '1,2' && await evaluate(() => document.activeElement.dataset.listNode === '2'))
+  await viewport(390, 844)
+  await media(true)
+  await preferences('3d', '1')
+  check('未定位节点没有虚假入口', !await evaluate(() => !!document.querySelector('[data-locate-node="12"]')))
+  await click(flag(7), true)
+  await verify('手机从背面定位到圣保罗并翻到所在地区页', 7)
+  check('手机定位保留 3D 无侧标签、无引线，地区已翻页', await evaluate(() =>
+    !document.querySelector('.globe-stem,.globe-label') && +document.querySelector('[data-region-page]').dataset.regionPage > 1))
+  await screenshot('linked-mobile')
+  await click('[data-return-node]', true)
+  check('手机返回原卡片且未改自转设置', await evaluate(() =>
+    document.activeElement.dataset.listNode === '7' && localStorage.getItem('jikasei:map_spin') === '1'))
+  await viewport(320, 720)
+  locationSettings = { cardStyle: 'compact', mapNodeLocations: '12|SG|Singapore|103.85|1.29' }
+  await send('Page.navigate', { url: base + '/' })
+  await ready()
+  await waitFor(() => !!document.querySelector('tr [data-locate-node="12"]'))
+  await click(flag(12), true)
+  await verify('紧凑布局可定位手动更正的节点且不误展开', 12)
+  check('定位保持紧凑列表收起', await evaluate(() => !document.querySelector('tr[aria-expanded=true]')))
+  await click('[data-return-node]', true)
+  await click('.globe-toggle', true)
+  check('关闭地图撤下定位入口，保留国旗', await evaluate(() =>
+    !document.querySelector('[data-locate-node],.globe-panel') && !!document.querySelector('[data-list-node] img')))
+  await viewport(1280, 900)
+  await media(false)
+  nodes = Array.from({ length: 100 }, (_, index) => makeNode(index + 1, 'Tokyo 同名', 'JP', index === 99 ? '备用' : '常用'))
+  for (const cardStyle of ['classic', 'plain', 'latency']) {
+    locationSettings = { cardStyle }
+    await preferences('2d', '0')
+    await waitFor(() => !!document.querySelector('[data-locate-node="100"]'))
+    await click(flag(100))
+    check(cardStyle + ' 百台同名节点按 ID 定位，突出正确分组', await evaluate(() =>
+      document.querySelector('[data-map-location]')?.dataset.mapLocation === '100' &&
+      document.querySelector('.globe-reg[data-linked]')?.dataset.regionGroup === '备用' &&
+      document.querySelectorAll('[data-map-highlight]').length === 1))
+    await keyPress('Escape')
+    check(cardStyle + ' 退出返回第 100 台', await evaluate(() => document.activeElement.dataset.listNode === '100'))
+  }
+  await evaluate(() => {
+    localStorage.setItem('jikasei:favorite_nodes', '[1,100]')
+    localStorage.setItem('jikasei:pinned_nodes', '[100]')
+  })
+  await preferences('3d', '0')
+  await click('[data-favorites-only]')
+  await click(flag(100))
+  check('定位期间保留只看收藏与置顶顺序', await list() === '100,1')
+  nodes = nodes.slice(0, 99)
+  await waitFor(() => !document.querySelector('[data-list-node="100"]'))
+  check('实时移除目标时退出定位且不误切到同名节点', await list() === '1' && await evaluate(() => !document.querySelector('[data-map-location]')))
+  locationSettings = {}
+  nodes = original
+}
+
 async function singleActivationChecks() {
   nodes = [makeNode(701, 'Tokyo 单节点键盘', 'JP', '交互'), makeNode(702, 'Frankfurt 离线键盘', 'DE', '交互', false), makeNode(703, 'Singapore 单节点', 'SG', '交互')]
   await viewport(360, 780)
@@ -2271,6 +2384,7 @@ try {
   await media(false)
   await navigate()
   console.log(`本地夹具 ${base}；输出 ${OUT}`)
+  if (LINKS_ONLY) await nodeLinkChecks()
   if (FLOW_ONLY) await flowChecks()
   if (APPEARANCE_ONLY) {
     await appearanceChecks()
@@ -2478,7 +2592,7 @@ try {
   await aggregateMarkerChecks()
   await flowChecks()
   }
-  if (!MOBILE_LAYOUT_ONLY && !FLOW_ONLY && !APPEARANCE_ONLY && !GESTURES_ONLY && !COLORS_ONLY && !COUNTRIES_ONLY && !COMPACT_ONLY && !PAGINATION_ONLY && !LOCATION_CONFIRMATION_ONLY) {
+  if (!LINKS_ONLY && !MOBILE_LAYOUT_ONLY && !FLOW_ONLY && !APPEARANCE_ONLY && !GESTURES_ONLY && !COLORS_ONLY && !COUNTRIES_ONLY && !COMPACT_ONLY && !PAGINATION_ONLY && !LOCATION_CONFIRMATION_ONLY) {
     if (!LOCATIONS_ONLY) await nodeInteractionChecks()
     if (!TOUCH_ONLY) await smallLocationChecks()
   }

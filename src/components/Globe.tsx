@@ -1,16 +1,17 @@
-import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react"
-import { ChevronLeft, ChevronRight, Minus, Pause, Play, Plus, X } from "lucide-react"
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react"
+import { ArrowDownRight, ChevronLeft, ChevronRight, LocateFixed, Minus, Pause, Play, Plus, X } from "lucide-react"
 import { Dialog, Tooltip } from "radix-ui"
 
 import {
-  camera, clampLat, globeLabelHeight, globeNodes, globeProfile, graticule, inkWidthWith, layoutLabels, mapLabelText,
-  GLOBE_LABEL, GLOBE_ZOOM, groupedRegionRows, paginateRegionRows, VIEW, wrapLon, type GlobeNode,
+  camera, clampLat, globeLabelHeight, globeProfile, graticule, inkWidthWith, layoutLabels, mapLabelText,
+  GLOBE_LABEL, GLOBE_ZOOM, groupedRegionRows, paginateRegionRows, regionOf, VIEW, wrapLon, type GlobeNode,
 } from "@/lib/globe"
 import { MAP_INSET, flatCamera, flatNodes, mapHitAreas, mapViewport } from "@/lib/map"
 import { flatGeographyProjection, geographyPaths, globeGeographyProjection } from "@/lib/map-geography"
 import { flowMapBounds, globeFlowExtent, globeFlowPaths, globeFlowPoint, mapFlowPaths, prepareGlobeFlows } from "@/lib/map-flow"
 import type { Node } from "@/lib/api"
 import type { MapLocations } from "@/lib/map-locations"
+import { useMapLink, useMapPreview } from "@/components/NodeMapLink"
 import { Button } from "@/components/ui/button"
 
 /**
@@ -52,7 +53,7 @@ function saveMapPreference(key: string, value: string) {
   }
 }
 
-export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onRegion, onOpen, onWarm }: {
+export function Globe({ nodes, locations, flowCenterId, region, regionGroup, resultCount, onRegion, onOpen, onWarm }: {
   /** 顶部分组中的节点，用于地图画布和侧栏。 */
   nodes: Node[]
   locations: MapLocations
@@ -60,18 +61,42 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
   /** 选中的地区键。仅选分组时地区键为 null。 */
   region: string | null
   regionGroup: string | null
+  resultCount: number
   onRegion: (key: string | null, group: string | null) => void
   onOpen: (id: number) => void
   /** 指针已经落到某台机器上：提前把详情那块 chunk 取回来（见 App 的 warmDetail）。 */
   onWarm: () => void
 }) {
   const narrow = useNarrow()
-  const points = useMemo(() => globeNodes(nodes, locations), [nodes, locations])
+  const preview = useMapPreview()
+  const { points, byNode, target, setTarget, hoveredKey, setHoveredKey, focusedKey, setFocusedKey } = useMapLink()!
+  const nodeById = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes])
+  const targetNode = target && nodeById.get(target.id)
+  const targetPoint = target && byNode.get(target.id)
+  const targetRegion = targetNode && regionOf(targetNode, locations)
+  const linked = targetPoint ?? (preview !== null ? byNode.get(preview) : null)
+  const linkedNode = targetNode ?? (preview !== null ? nodeById.get(preview) : null)
+  // 合并显示的信标可能对应不同地区条目，侧栏仍以实际成员的地点和分组为准。
+  const linkedRegion = targetRegion ?? (linkedNode && regionOf(linkedNode, locations))
+  const returnButton = useRef<HTMLButtonElement>(null)
+  useLayoutEffect(() => {
+    if (!target) return
+    const button = returnButton.current
+    button?.focus({ preventScroll: true })
+    button?.closest(".globe-panel")?.scrollIntoView({ block: "start" })
+  }, [target])
+  const jumpToNode = (id?: number) => {
+    setTarget(null)
+    requestAnimationFrame(() => {
+      const el = document.querySelector<HTMLElement>(id ? `[data-list-node="${id}"]` : "[data-list-node]")
+      el?.focus({ preventScroll: true })
+      el?.scrollIntoView({ block: "center" })
+    })
+  }
   const activeCodes = useMemo(() => new Set(points.map((point) => point.code)), [points])
   const pointByKey = useMemo(() => new Map(points.map((point) => [point.key, point])), [points])
-  const nodeById = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes])
   const flowNode = flowCenterId === null ? undefined : nodeById.get(flowCenterId)
-  const flowPoint = flowNode && points.find((point) => point.nodeIds.includes(flowNode.id))
+  const flowPoint = flowNode && byNode.get(flowNode.id)
   const globeFlows = useMemo(() => flowNode && flowPoint ? prepareGlobeFlows(points, flowPoint, flowNode.online) : [], [points, flowPoint, flowNode])
   const rows = useMemo(() => groupedRegionRows(nodes, locations).flatMap(({ group, rows }) => rows.map((row) => ({ ...row, group }))), [nodes, locations])
   const sideBySide = useSyncExternalStore((notify) => subscribe(SIDE_BY_SIDE, notify), () => SIDE_BY_SIDE.matches)
@@ -112,10 +137,11 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
       ? paginateRegionRows(rows, { ...regionLayout, height: regionLayout.height - regionLayout.pagerHeight })
       : complete
   }, [rows, regionLayout, sideBySide])
-  const regionPageKey = JSON.stringify([regionLayout, rows.map((row) => [row.group, row.region.key])])
+  const regionPageKey = JSON.stringify([regionLayout, target?.id, rows.map((row) => [row.group, row.region.key])])
   const regionPages = pagination.pages.length
   const nextRegionPage = Math.max(0, pagination.pages.findIndex((page) => page.some((row) =>
-    (region === null || row.region.key === region) && (regionGroup === null || row.group === regionGroup))))
+    targetRegion ? row.region.key === targetRegion.key && row.group === (targetNode?.group ?? "")
+      : (region === null || row.region.key === region) && (regionGroup === null || row.group === regionGroup))))
   const [regionPagination, setRegionPagination] = useState({ key: regionPageKey, page: nextRegionPage })
   if (regionPagination.key !== regionPageKey) setRegionPagination({ key: regionPageKey, page: nextRegionPage })
   const regionPage = regionPagination.key === regionPageKey ? Math.min(regionPagination.page, regionPages - 1) : nextRegionPage
@@ -125,20 +151,21 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
   const regionListHeight = Math.max(32, ...pagination.heights) + 4
 
   // 初始视角与上游一致：东经 80°、北纬 30°（亚洲那一面，机器最密的地方）。
-  const [view, setView] = useState({ lon: 80, lat: 30 })
-  const [flatView, setFlatView] = useState({ lon: 0, lat: 0 })
+  const [freeView, setView] = useState({ lon: 80, lat: 30 })
+  const [freeFlatView, setFlatView] = useState({ lon: 0, lat: 0 })
   const [mode, setMode] = useState<MapMode>(savedMode)
   const [rotating, setRotating] = useState(savedRotation)
   // 点过侧栏的地区就钉住：不再自转（否则刚飞过去又转走了）。
   const [pinned, setPinned] = useState(false)
   const [dragging, setDragging] = useState(false)
-  const [hoveredKey, setHoveredKey] = useState<string | null>(null)
-  const [focusedKey, setFocusedKey] = useState<string | null>(null)
   const [choiceKey, setChoiceKey] = useState<string | null>(null)
   const [inView, setInView] = useState(true)
   const [zoom, setZoom] = useState<number>(GLOBE_ZOOM.default)
   // 上下各可平移四分之一地图视口高度，完整世界视图也可以拖动。
   const flatLatLimit = 45 * GLOBE_ZOOM.default / zoom
+  // 临时定位仅覆盖视角。返回节点时恢复原来的视角、地区筛选和旋转偏好。
+  const view = targetPoint ? { lon: wrapLon(targetPoint.ll[0]), lat: clampLat(targetPoint.ll[1]) } : freeView
+  const flatView = targetPoint ? { lon: wrapLon(targetPoint.ll[0]), lat: targetPoint.ll[1] } : freeFlatView
   const flatLat = Math.max(-flatLatLimit, Math.min(flatLatLimit, flatView.lat))
   const zoomId = useId()
   const mapClipId = useId()
@@ -208,8 +235,6 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
   }) ?? []
   const choosing = choiceMembers.length > 1
   // 成员删除或筛选改变时取消失效交互，之后同一地区重新出现也不会自动重开窗口。
-  if (hoveredKey && !hoveredPoint) setHoveredKey(null)
-  if (focusedKey && !focusedPoint) setFocusedKey(null)
   if (choiceKey && !choosing) setChoiceKey(null)
 
   useEffect(() => {
@@ -260,8 +285,8 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
   }, [])
 
   const located = pinned && region !== null
-  const rotationOn = rotating && !located
-  const spinning = mode === "3d" && rotating && inView && pageVisible && !dragging && !located && !reduced && !hoveredPoint && !focusedPoint && !choosing
+  const rotationOn = rotating && !located && !targetPoint
+  const spinning = mode === "3d" && rotationOn && inView && pageVisible && !dragging && !reduced && !hoveredPoint && !focusedPoint && !choosing
   const flowPlaying = inView && pageVisible && !reduced && !dragging && !choosing
 
   useEffect(() => {
@@ -315,6 +340,7 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
       d.scrolling = isTouch && Math.abs(dy) >= Math.abs(dx)
     }
     if (d.scrolling) return
+    if (target) setTarget(null)
     const mapDy = isTouch ? 0 : dy
     setHoveredKey(null)
     setFocusedKey(null)
@@ -376,6 +402,7 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
   }
 
   const pick = (key: string | null, aim?: [number, number], group: string | null = null) => {
+    setTarget(null)
     // 再点一次同一地区或分组，或用标题处的按钮清除地图筛选。
     if ((key === null && group === null) || (key === region && group === regionGroup)) {
       onRegion(null, null)
@@ -399,6 +426,7 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
   }
   const toggleRotation = () => {
     const next = !rotationOn
+    if (targetPoint) { setView(view); setTarget(null) }
     setRotating(next)
     if (next) setPinned(false)
     saveMapPreference(MAP_SPIN_KEY, next ? "1" : "0")
@@ -441,11 +469,27 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
   const projectedAim = aim ? (mode === "3d" ? cam.at(aim[0], aim[1]) : flat.at(aim[0], aim[1])) : null
   const marker = projectedAim && (!("visible" in projectedAim) || projectedAim.visible) ? projectedAim : null
   const flatHome = aim ? { lon: wrapLon(aim[0]), lat: 0 } : { lon: 0, lat: 0 }
-  const zoomResetDisabled = zoom === GLOBE_ZOOM.default && (mode === "3d" || (flatView.lon === flatHome.lon && flatLat === flatHome.lat))
+  const zoomResetDisabled = zoom === GLOBE_ZOOM.default && (mode === "3d" || !!targetPoint || (flatView.lon === flatHome.lon && flatLat === flatHome.lat))
 
   return (
     <Tooltip.Provider delayDuration={0}>
     <section className="globe-panel" aria-label="节点地图" data-map-mode={mode} data-map-spin={rotating ? "true" : "false"} data-map-spinning={spinning ? "true" : "false"} data-marker-pulse={inView && pageVisible && !reduced ? "true" : "false"} data-map-flow-playing={flowPoint ? flowPlaying : undefined}>
+      {targetNode && targetRegion && (
+        <div className="globe-location" data-map-location={targetNode.id}
+          onKeyDown={(event) => { if (event.key === "Escape") jumpToNode(targetNode.id) }}>
+          <LocateFixed className="size-4 shrink-0" aria-hidden="true" />
+          <span className="min-w-0 truncate font-medium" title={targetNode.name}>{targetNode.name}</span>
+          <span className="mr-auto max-w-[30%] truncate text-muted-foreground" title={targetRegion.label}>{targetRegion.label}</span>
+          <Button ref={returnButton} type="button" size="xs" variant="ghost" data-return-node=""
+            aria-label={`返回节点 ${targetNode.name} · ${targetRegion.label}`} onClick={() => jumpToNode(targetNode.id)}>
+            返回节点<ArrowDownRight aria-hidden="true" />
+          </Button>
+          <Button type="button" size="icon-xs" variant="ghost" aria-label="结束节点定位" title="结束节点定位"
+            onClick={() => { setTarget(null); controls.current?.querySelector("button")?.focus({ preventScroll: true }) }}>
+            <X aria-hidden="true" />
+          </Button>
+        </div>
+      )}
       <div className="globe-main" style={{ "--globe-shared-height": `${sharedHeight}px` } as CSSProperties}>
         <div
           ref={host}
@@ -506,7 +550,7 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
                     d={`M ${label.px} ${label.py} L ${label.lx.toFixed(1)} ${label.ly.toFixed(1)}`} />
                 ))}
                 {labels.map((label) => (
-                  <text key={label.key} className="globe-label" data-label-node={label.id} data-pin-key={label.key}
+                  <text key={label.key} className="globe-label" data-linked={linked?.key === label.key || undefined} data-label-node={label.id} data-pin-key={label.key}
                     x={label.lx + (label.end ? -GLOBE_LABEL.textOffset : GLOBE_LABEL.textOffset)} y={label.ly + GLOBE_LABEL.textOffset}
                     fontFamily={LABEL_FONT} fontSize={GLOBE_LABEL.fontSize} strokeWidth={GLOBE_LABEL.strokeWidth} textAnchor={label.end ? "end" : "start"}>
                     {label.label}
@@ -544,8 +588,12 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
                 <circle className="globe-selected-core" cx={marker.x} cy={marker.y} r={2.4} />
               </g>
               )}
+              {linked && placed.filter((p) => p.key === linked.key).map((p) => (
+                <circle key={p.key} className="globe-link-ring" data-linked-pin={p.key} aria-hidden="true"
+                  cx={p.px} cy={p.py} r={12 * markerScale} />
+              ))}
               {placed.map((p, index) => (
-                <Pin key={p.key} p={p} hitArea={hitAreas[index]} members={p.nodeIds.flatMap((id) => { const node = nodeById.get(id); return node ? [node] : [] })} markerScale={markerScale} glowId={beaconGlowId} active={hoveredKey === p.key || focusedKey === p.key} tooltipOpen={hoveredKey === p.key && !dragging && !choosing} choiceId={choiceId} choosing={choiceKey === p.key && choosing} onHover={hoverPoint} onFocus={setFocusedKey} onActivate={activatePoint} onWarm={onWarm} />
+                <Pin key={p.key} p={p} hitArea={hitAreas[index]} members={p.nodeIds.flatMap((id) => { const node = nodeById.get(id); return node ? [node] : [] })} markerScale={markerScale} glowId={beaconGlowId} active={hoveredKey === p.key || focusedKey === p.key || linked?.key === p.key} tooltipOpen={hoveredKey === p.key && !dragging && !choosing} choiceId={choiceId} choosing={choiceKey === p.key && choosing} onHover={hoverPoint} onFocus={setFocusedKey} onActivate={activatePoint} onWarm={onWarm} />
               ))}
             </g>
           </svg>
@@ -567,7 +615,7 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
               <Plus />
             </Button>
             <output htmlFor={zoomId} className="tnum">{zoom}%</output>
-            <Button variant="ghost" size="sm" className="globe-zoom-reset" aria-label="重置地球缩放" title="恢复默认缩放比例" disabled={zoomResetDisabled} onClick={() => { setZoom(GLOBE_ZOOM.default); if (mode === "2d") setFlatView(flatHome) }}>重置</Button>
+            <Button variant="ghost" size="sm" className="globe-zoom-reset" aria-label="重置地球缩放" title="恢复默认缩放比例" disabled={zoomResetDisabled} onClick={() => { setZoom(GLOBE_ZOOM.default); if (mode === "2d" && !targetPoint) setFlatView(flatHome) }}>重置</Button>
           </div>
         </div>
       </div>
@@ -619,6 +667,11 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
                 <span>地区分布</span>
                 {located && <span className="globe-side-status">已定位</span>}
               </h2>
+              {(region !== null || regionGroup !== null) && resultCount > 0 && (
+                <Button type="button" size="xs" variant="ghost" data-region-results="" onClick={() => jumpToNode()}>
+                  查看节点<ArrowDownRight aria-hidden="true" />
+                </Button>
+              )}
               {(region !== null || regionGroup !== null) && (
                 <Button type="button" variant="ghost" size="icon-xs" className="text-muted-foreground"
                   aria-label="清除地区筛选" title="清除地区筛选" onClick={() => pick(null)}>
@@ -640,6 +693,7 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, onR
                         key={row.region.key}
                         type="button"
                         className="globe-reg"
+                        data-linked={(linkedRegion?.key === row.region.key && (linkedNode?.group ?? "") === group) || undefined}
                         data-region-code={row.region.code}
                         data-region-key={row.region.key}
                         data-region-group={group}

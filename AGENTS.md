@@ -25,7 +25,7 @@
 |---|---|
 | 页面、筛选、排序与详情入口 | `src/App.tsx`；`src/components/DetailLoader.tsx`；`src/lib/search.ts`；`src/lib/node-sort.ts`；`src/lib/node-marks.ts` |
 | 公开接口、实时更新与降级 | `src/lib/api.ts`；`src/lib/transport.ts` |
-| 3D / 2D 地图、流向、信标与地区 | `src/components/Globe.tsx`；`src/lib/globe.ts`；`src/lib/map.ts`；`src/lib/map-flow.ts`；`src/lib/world.ts` |
+| 3D / 2D 地图、流向、信标与地区 | `src/components/Globe.tsx`；`src/components/NodeMapLink.tsx`；`src/lib/globe.ts`；`src/lib/map.ts`；`src/lib/map-flow.ts`；`src/lib/world.ts` |
 | 首页节点卡片与延迟图 | `src/components/NodeCard.tsx`；`src/components/Latency.tsx` |
 | 详情图表、路径与历史请求 | `src/components/NodeDetail.tsx`；`src/components/Chart.tsx`；`src/components/ChartTooltip.tsx`；`src/lib/chart-path.ts`；`src/lib/resource-history.ts`；`src/lib/history.ts`；`src/lib/ranges.ts` |
 | 概览、预算与读数宽度 | `src/components/Summary.tsx`；`src/lib/summary.ts`；`src/lib/money.ts`；`src/lib/speed-history.ts` |
@@ -40,6 +40,7 @@
   离线节点计入；地区筛选、搜索与系统条目不缩小高亮范围。国界数据须覆盖 249 个 ISO 两字母代码。
   同地点合并为一个信标，悬停展示全部成员，点击多成员信标先选择节点；信标与命中区随缩放变化。
   3D 在视口宽度大于 720px 时，每个地点一组单行完整地点名、国家或地区代码及引线，按信标高度排成固定的左右两列，两侧代码都靠近球体。720px 及以下的 3D 和所有宽度的 2D 均无地点文字与引线，两种模式均不显示信标台数。
+  地图与列表按信标成员 ID 联动，悬停或键盘聚焦只高亮。五种布局点击国旗可临时定位并返回原节点，不改变筛选、排序或旋转偏好。地图关闭或没有落点时不提供定位入口。
   流向可自动跟随实时或 REST 节点快照的 `hub_node_id`、手动指定节点或关闭。旧配置保留手动设置，
   自动模式未确认中心时隐藏连线。同地点共用线路，光点不表示实测流量。
   3D 使用抬离球面的空间弧线；球体遮挡部分用淡虚线，背面中心使用虚线金圈。
@@ -125,6 +126,7 @@
 - 国界和国家高亮改动运行 `MAP_CHECK_GROUP=countries node tools/verify_map_controls.mjs`。
 - 地图高度或地区分页改动运行 `MAP_CHECK_GROUP=compact node tools/verify_map_controls.mjs`，
   配合 `MAP_BASELINE_DIST` 对比旧面板高度；同时运行 `MAP_CHECK_GROUP=appearance` 检查缩放与信标。
+- 地图与节点联动改动运行 `MAP_CHECK_GROUP=links node tools/verify_map_controls.mjs`，验证双向高亮、临时定位、返回与筛选。
 - 地图鼠标与触摸交互改动运行 `MAP_CHECK_GROUP=gestures node tools/verify_map_controls.mjs`。
 - 自适应地区分页修改运行 `MAP_CHECK_GROUP=pagination node tools/verify_map_controls.mjs`，
   保持系统滚动条可见，检查四套主题下所有条目完整可达、无内部滚动，以及 2D/3D 画布尺寸一致。

@@ -8,6 +8,7 @@ import { Card } from "@/components/ui/card"
 import { LatencyPanel, PeekLatency } from "@/components/Latency"
 import { Meter } from "@/components/Meter"
 import { NodeOsIcon } from "@/components/NodeOsIcon"
+import { useLinkedNode, useMapLink } from "@/components/NodeMapLink"
 import type { Node } from "@/lib/api"
 import type { NodeMarks } from "@/lib/node-marks"
 import { CYCLES, FOREVER, bytes, daysUntil, money, monthUsage, offlineSeconds, pair, percent, rate, uptime } from "@/lib/format"
@@ -40,9 +41,9 @@ export function deployed(node: Node) {
  * 取不到就退回文字徽标——国家码不在这 258 面里（hub 偶尔给出 XA 这类非 ISO 码）、
  * 或者旗子文件没被装上，都走这一条，不留一枚破图。
  */
-export function Country({ node }: { node: Node }) {
+export function Country({ node, country = node.country }: { node: Node; country?: string }) {
   const [missing, setMissing] = useState(false)
-  const code = (node.country || "").trim().toUpperCase()
+  const code = (country || "").trim().toUpperCase()
   if (!code) return null
   if (missing) {
     return (
@@ -176,6 +177,24 @@ export function RemarkChips({ chips, max = "full", keep = false }: { chips: Rema
   )
 }
 
+export function NodeLocation({ node }: { node: Node }) {
+  const link = useMapLink()
+  const point = link?.byNode.get(node.id)
+  if (!link || !point) return <Country node={node} />
+  const label = `在地图上定位 ${node.name} · ${point.region.label}`
+  return (
+    <button type="button" className="node-location" data-locate-node={node.id} aria-label={label}
+      title={label} onKeyDown={(event) => event.stopPropagation()}
+      onClick={(event) => {
+        event.stopPropagation()
+        link.setPreview(null)
+        link.setTarget({ id: node.id })
+      }}>
+      <Country node={node} country={point.code} />
+    </button>
+  )
+}
+
 const markButtons = [
   { key: "favorite", label: "收藏", Icon: Star, color: "text-[var(--chart-8)]" },
   { key: "pin", label: "置顶", Icon: Pin, color: "text-foreground" },
@@ -285,6 +304,7 @@ export function NodeCard({ node, marks, ipv4A, onOpen, onWarm, latencyLines, car
 
   return (
     <Card
+      {...useLinkedNode(node.id)}
       onClick={onOpen}
       // 摸到卡片（悬停 / 键盘 Tab 到它 / 手指按下）就先取详情那块 chunk：真要打开的人，
       // 鼠标按下去之前多半已经碰过这张卡了。见 App 的 warmDetail。
@@ -302,7 +322,7 @@ export function NodeCard({ node, marks, ipv4A, onOpen, onWarm, latencyLines, car
     >
       {/* 旗子和名字在左，单色系统标志固定在标题行右端。 */}
       <div className="flex min-w-0 items-center gap-2">
-        <Country node={node} />
+        <NodeLocation node={node} />
         {/* 简约档只把名字加粗一档（参考站是 600），文字与位置照旧。 */}
         <h3 title={node.name} className={`min-w-0 truncate ${plain ? "font-semibold" : "font-medium"}`}>{node.name}</h3>
         {/* 「详细」档的备注：挂在标题行系统标志旁——名字下面的读数格、

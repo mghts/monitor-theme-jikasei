@@ -1359,6 +1359,99 @@ if (!SORT_ONLY) {
     searchedExpiry.hint.includes('7 天内到期 1 台'), searchedExpiry.text)
 }
 
+/* 节点收藏与置顶共用列表工具栏。测试只改当前临时浏览器的偏好。 */
+if (!CUSTOM_ONLY) try {
+  const mark = (id, key) => `[data-node-id="${id}"][data-node-mark="${key}"]`
+  const only = '[data-favorites-only]'
+  const active = (selector) => evalJS(`document.querySelector('${selector}')?.getAttribute('aria-pressed') === 'true'`)
+  const showList = () => evalJS(`window.scrollBy(0, document.querySelector('[data-node-toolbar]').getBoundingClientRect().top - 78)`)
+  const suite = { listTop: 'bothBudget', cardStyle: 'detailed', themeMode: 'light' }
+  await send('Emulation.setDeviceMetricsOverride', { ...WIDE, width: 1280, height: 790 })
+  await render(suite, 'marks', 'overview')
+  await showList()
+  await click(mark(602, 'favorite'))
+  await evalJS(`document.querySelector('${mark(601, 'favorite')}').focus()`)
+  await press('Enter', 'Enter', 13)
+  const names = OVERVIEW.nodes.map((n) => n.name)
+  check('收藏：鼠标和键盘标星均不打开详情、不改变顺序', await order() === names.join() &&
+    await active(mark(601, 'favorite')) && await active(mark(602, 'favorite')))
+  await click(mark(603, 'pin'))
+  await click(mark(602, 'pin'))
+  check('置顶：可独立标记，多台置顶沿用已有顺序', await order() === [names[1], names[2], names[0], ...names.slice(3)].join()
+    && !await active(mark(603, 'favorite')) && await active(mark(602, 'favorite')))
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5 })
+  await capture('marks-desktop')
+  await click(only)
+  const filtered = JSON.parse(await evalJS(PROBE))
+  check('收藏：只看收藏同步预算，保留地图范围，排除未收藏的置顶节点', await order() === [names[1], names[0]].join()
+    && block(filtered, '月度预算').text.includes('74.00') && filtered.mapSidebar.total === 12)
+  await capture('marks-only')
+  await evalJS('scrollTo(0, 0)')
+  await click('[data-quick-filter="busiest"]')
+  check('收藏：快捷筛选在收藏范围内定位最忙节点', await order() === names[1])
+  await evalJS('scrollTo(0, 0)')
+  await click('.summary-heading button', '只看收藏')
+  check('收藏：从概览取消只看收藏保留快捷筛选', !await active(only) && await order() === names[1])
+  await click('.summary-heading button')
+  await showList()
+  await click(only)
+  await clickGroup('欧洲')
+  check('收藏：跨分组交集为空时可退出', await order() === '' && await active(only))
+  await click('main button', '取消只看收藏')
+  check('收藏：退出后仍在原分组', await order() === names.slice(5, 8).join())
+  for (const cardStyle of ['classic', 'plain', 'latency', 'compact']) {
+    await render({ ...suite, globeOn: false, listTop: 'none', cardStyle }, 'marks-' + cardStyle, 'overview')
+    await click(mark(603, 'favorite'))
+    check(`收藏：刷新保留标记，${cardStyle} 可独立收藏且不误展开`, await active(mark(603, 'favorite'))
+      && await active(mark(602, 'favorite')) && await active(mark(603, 'pin')) && !await active(only)
+      && await evalJS(`!document.querySelector('tr[aria-expanded=true]') && location.pathname === '/'`))
+    await click(mark(603, 'favorite'))
+  }
+  await click('[data-node-sort]')
+  await click('[role=menuitemradio]', 'CPU占用')
+  check('置顶：置顶区与普通区各自按 CPU 排序', (await order()).startsWith([names[2], names[1], names[10]].join()))
+  await click('[data-node-sort]')
+  await click('[role=menuitemradio]', '后台顺序')
+  for (const [width, cardStyle] of [[390, 'detailed'], [320, 'compact']]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height: 844, mobile: true, deviceScaleFactor: 2 })
+    await send('Emulation.setTouchEmulationEnabled', { enabled: true })
+    await render({ ...suite, cardStyle, themeMode: 'dark', gruvboxOn: width === 320 }, 'marks-' + width, 'overview')
+    await showList()
+    await capture('marks-' + width)
+    if (cardStyle === 'compact') {
+      check('收藏：320px 紧凑布局名称可读，标记与系统图标分开', await evalJS(`(() => {
+        const cell = document.querySelector('tbody td')
+        const bounds = (s) => cell.querySelector(s).getBoundingClientRect()
+        return bounds('.truncate').width >= 76 && bounds('[data-node-os]').right <= bounds('[data-node-mark]').left
+      })()`))
+    }
+    await click(mark(602, 'pin'), null, true)
+    check(`置顶：${width}px 触摸取消置顶保留收藏，无横向溢出`, !await active(mark(602, 'pin'))
+      && await active(mark(602, 'favorite')) && await evalJS(`document.documentElement.scrollWidth <= innerWidth && !document.querySelector('tr[aria-expanded=true]')`))
+    await click(mark(602, 'pin'), null, true)
+    await click(only, null, true)
+    check(`收藏：${width}px 触摸筛选`, await order() === [names[1], names[0]].join())
+  }
+  await click(mark(602, 'favorite'), null, true)
+  await click(mark(601, 'favorite'), null, true)
+  check('收藏：取消最后一个收藏时保留退出入口', await active(only) && await order() === '')
+  await click(only, null, true)
+  check('收藏：取消收藏保留置顶', await active(mark(602, 'pin')) && !await active(mark(602, 'favorite')))
+  await evalJS(`localStorage.setItem('jikasei:favorite_nodes', 'bad'); localStorage.setItem('jikasei:pinned_nodes', '[0,"602",null,-2]')`)
+  await render({ listTop: 'none', globeOn: false }, 'marks-invalid', 'overview')
+  await evalJS(`Storage.prototype.setItem = () => { throw Error('denied') }`)
+  await click(mark(603, 'pin'), null, true)
+  await click(mark(603, 'favorite'), null, true)
+  check('收藏：损坏存值和禁止写入时当前会话可用', await active(mark(603, 'pin')) && await active(mark(603, 'favorite'))
+    && !await active(mark(602, 'pin')) && (await order()).startsWith(names[2]))
+} catch (error) {
+  check('收藏与置顶专项执行完整', false, String(error.stack ?? error))
+} finally {
+  await evalJS(`for (const key of ['favorite_nodes', 'pinned_nodes', 'node_sort']) localStorage.removeItem('jikasei:' + key)`)
+  await send('Emulation.setTouchEmulationEnabled', { enabled: false })
+  await send('Emulation.setDeviceMetricsOverride', WIDE)
+}
+
 /* 16) 列表排序：各条件、实时数据、筛选、持久化及触屏菜单。 */
 if (!CUSTOM_ONLY) try {
   const label = () => evalJS(`document.querySelector('[data-node-sort]')?.getAttribute('aria-label')`)

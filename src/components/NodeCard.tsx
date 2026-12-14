@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ComponentType, type ReactNode } from "react"
 import {
-  ArrowDown, ArrowDownUp, ArrowUp, CalendarClock, Cpu, HardDrive, Info, Lock, MemoryStick,
+  ArrowDown, ArrowDownUp, ArrowUp, CalendarClock, Cpu, HardDrive, Info, Lock, MemoryStick, Pin, Star,
 } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
@@ -9,6 +9,7 @@ import { LatencyPanel, PeekLatency } from "@/components/Latency"
 import { Meter } from "@/components/Meter"
 import { NodeOsIcon } from "@/components/NodeOsIcon"
 import type { Node } from "@/lib/api"
+import type { NodeMarks } from "@/lib/node-marks"
 import { CYCLES, FOREVER, bytes, daysUntil, money, monthUsage, offlineSeconds, pair, percent, rate, uptime } from "@/lib/format"
 import { remarkChips, type RemarkChip } from "@/lib/notes"
 import { remarksOnCards, type RemarkPlacement } from "@/lib/site-settings"
@@ -175,8 +176,32 @@ export function RemarkChips({ chips, max = "full", keep = false }: { chips: Rema
   )
 }
 
-export function NodeCard({ node, ipv4A, onOpen, onWarm, latencyLines, cardStyle, remarkPlacement }: {
+const markButtons = [
+  { key: "favorite", label: "收藏", Icon: Star, color: "text-[var(--chart-8)]" },
+  { key: "pin", label: "置顶", Icon: Pin, color: "text-foreground" },
+] as const
+
+export function NodeMarkButtons({ node, marks, className }: { node: Node; marks: NodeMarks; className: string }) {
+  return (
+    <span className={`inline-flex shrink-0 items-center ${className}`} onKeyDown={(e) => e.stopPropagation()}>
+      {markButtons.map(({ key, label, Icon, color }) => {
+        const active = marks[key].has(node.id)
+        return (
+          <button key={key} type="button" data-node-mark={key} data-node-id={node.id}
+            title={active ? `取消${label}` : label} aria-label={`${label}节点 ${node.name}`} aria-pressed={active}
+            className={`grid size-7 place-items-center rounded-md transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/50 pointer-coarse:size-8 ${active ? color : "text-muted-foreground/75 hover:text-foreground"}`}
+            onClick={(e) => { e.stopPropagation(); marks.toggle(key, node.id) }}>
+            <Icon aria-hidden="true" className={`size-3.5 ${active ? "fill-current" : ""}`} />
+          </button>
+        )
+      })}
+    </span>
+  )
+}
+
+export function NodeCard({ node, marks, ipv4A, onOpen, onWarm, latencyLines, cardStyle, remarkPlacement }: {
   node: Node
+  marks: NodeMarks
   ipv4A?: string
   onOpen: () => void
   /** 指针或键盘刚落到这张卡片上：先把手头这块 chunk（详情页的图表那 391KB）取回来。 */
@@ -279,7 +304,7 @@ export function NodeCard({ node, ipv4A, onOpen, onWarm, latencyLines, cardStyle,
       <div className="flex min-w-0 items-center gap-2">
         <Country node={node} />
         {/* 简约档只把名字加粗一档（参考站是 600），文字与位置照旧。 */}
-        <h3 className={`min-w-0 truncate ${plain ? "font-semibold" : "font-medium"}`}>{node.name}</h3>
+        <h3 title={node.name} className={`min-w-0 truncate ${plain ? "font-semibold" : "font-medium"}`}>{node.name}</h3>
         {/* 「详细」档的备注：挂在标题行系统标志旁——名字下面的读数格、
             三枚读数盒一概不动（早先那套「把价格挤进读数盒、把到期日藏起来」的重排已经取消）。
             写法与公开备注那几处一致：逗号分隔＝多枚，一枚一枚各自成卡片。
@@ -317,6 +342,7 @@ export function NodeCard({ node, ipv4A, onOpen, onWarm, latencyLines, cardStyle,
             )}
           </span>
         )}
+        <NodeMarkButtons node={node} marks={marks} className="-my-1 -mr-1 ml-auto" />
         {/* 「经典」「延迟」两档右上角的信息控件（悬停/点击弹浮层：备注 · 在线时间 · 价格 · 到期，
             经典档最下面还有一条分隔线 + 三网延迟）。卡片自己是 role=button，所以点击与
             Enter/空格都要拦在控件里，别让它冒泡成「打开详情页」；浮层挂在同一个 relative 容器内，
@@ -327,7 +353,7 @@ export function NodeCard({ node, ipv4A, onOpen, onWarm, latencyLines, cardStyle,
           // 触摸只走 click 开合，避免 touchEnd 的 pointerleave 先关、随后 click 又打开。
           <span
             ref={peekRef}
-            className="relative ml-auto shrink-0"
+            className="relative shrink-0"
             onPointerEnter={(e) => { if (e.pointerType === "mouse") setPeekOpen(true) }}
             onPointerLeave={(e) => { if (e.pointerType === "mouse") setPeekOpen(false) }}
           >
@@ -376,7 +402,7 @@ export function NodeCard({ node, ipv4A, onOpen, onWarm, latencyLines, cardStyle,
             )}
           </span>
         )}
-        <NodeOsIcon os={node.os} kernel={node.kernel} className={peek || (detailed && chips.length > 0) ? "" : "ml-auto"} />
+        <NodeOsIcon os={node.os} kernel={node.kernel} />
       </div>
       {ipv4A && <div data-node-ipv4-a title="IPv4 A 段" className="tnum mt-1 font-mono text-xs text-muted-foreground">{ipv4A}</div>}
 

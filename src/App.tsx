@@ -1,5 +1,5 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
-import { Globe as GlobeIcon, Moon, Sun, Wrench } from "lucide-react"
+import { Globe as GlobeIcon, Moon, Star, Sun, Wrench } from "lucide-react"
 
 import { CardStyleMenu } from "@/components/CardStyleMenu"
 import { NodeCard } from "@/components/NodeCard"
@@ -15,6 +15,7 @@ import { api, groupView, useNodes, type Node } from "@/lib/api"
 import { regionView } from "@/lib/globe"
 import { confirmedLocations } from "@/lib/map-locations"
 import { nodeIpv4A } from "@/lib/node-address"
+import { pinnedFirst, useNodeMarks, type NodeMarks } from "@/lib/node-marks"
 import { captureResourceReadings, defaultSortDirection, isResourceSort, savedNodeSort, saveNodeSort, sortNodes, type NodeSort, type NodeSortChoice, type NodeSortPreference } from "@/lib/node-sort"
 import { hasDetailRemarks } from "@/lib/notes"
 import { searchNodes } from "@/lib/search"
@@ -256,6 +257,8 @@ export default function App() {
   }), [config.mapNodeLocations, config.mapConfirmedOnly, configReady])
   const [open, go] = useNodeRoute()
   const [nodeSort, setNodeSort] = useState<NodeSortPreference>(savedNodeSort)
+  const marks = useNodeMarks()
+  const [favoritesOnly, setFavoritesOnly] = useState(false)
   // The list's group tab, held here so it survives a visit to a node's page.
   const [group, setGroup] = useState<string | null>(null)
   // 地图和系统信息的筛选在进详情页再返回时保留。
@@ -330,6 +333,7 @@ export default function App() {
     setMapFilter(null)
     setSpecification(null)
     setOverviewFilter(null)
+    setFavoritesOnly(false)
     setQuery("")
     setNodeSort((sort) => ({ ...sort, readings: undefined }))
     void loadMe()
@@ -402,7 +406,9 @@ export default function App() {
   if (overviewFilter && (!overviewOn || (!finance && (overviewFilter.kind === "expired" || overviewFilter.kind === "next")))) {
     setOverviewFilter(null)
   }
-  const shown = overviewFilter ? filterByOverview(specified, overviewFilter) : specified
+  const matches = overviewFilter ? filterByOverview(specified, overviewFilter) : specified
+  const favorites = matches.filter((node) => marks.favorite.has(node.id))
+  const shown = favoritesOnly ? favorites : matches
   const billingRates = useBillingRates(shown, config.exchangeRates, configReady && !!(me?.public_page || me?.authed) && open === null && (finance || nodeSort.mode === "monthly"))
   if (!nodeSort.readings && nodes?.length && isResourceSort(nodeSort.mode)) {
     // 刷新页面后，用首批节点重建已保存的资源排序。
@@ -420,7 +426,7 @@ export default function App() {
   const reverseNodeSort = () => {
     applyNodeSort({ ...nodeSort, direction: nodeSort.direction === "asc" ? "desc" : "asc" })
   }
-  const listView = { ...view, shown: sortNodes(shown, nodeSort, billingRates.rates) }
+  const listView = { ...view, shown: pinnedFirst(sortNodes(shown, nodeSort, billingRates.rates), marks.pin) }
 
   // `/node/{id}` is a page people bookmark and share, so the tab needs the node's
   // name. The site name rather than a fixed string, since the hub lets an operator
@@ -596,7 +602,8 @@ export default function App() {
               <div className="overflow-hidden rounded-xl border bg-card text-card-foreground" data-home-panel="">
                 {overviewOn && <NodeOverview nodes={shown} specificationNodes={found.shown} specification={activeSpecification}
                   onSpecification={setSpecification} finance={finance} filter={overviewFilter} onFilter={pickOverview}
-                  searching={found.active || activeSpecification !== null || overviewFilter !== null} billingRates={billingRates} />}
+                  onClearFavorites={favoritesOnly ? () => setFavoritesOnly(false) : undefined}
+                  searching={found.active || activeSpecification !== null || overviewFilter !== null || favoritesOnly} billingRates={billingRates} />}
                 {globeOn && (
                   <Globe nodes={view.shown} locations={locations} flowCenterId={flowCenterId} region={regions.current} regionGroup={regions.group}
                     onRegion={(region, group) => setMapFilter(region === null && group === null ? null : { region, group })} onOpen={go} onWarm={warmDetail} />
@@ -606,9 +613,9 @@ export default function App() {
             {overviewFilter ? (
               <div ref={filterResult} data-overview-result="" className="flex scroll-mt-32 items-center gap-3 text-sm">
                 <OverviewReset filter={overviewFilter} count={shown.length} onClear={() => setOverviewFilter(null)} />
-                {shown.length === 0 && <span role="status" className="text-muted-foreground">当前范围内没有匹配的节点</span>}
+                {!favoritesOnly && matches.length === 0 && <span role="status" className="text-muted-foreground">当前范围内没有匹配的节点</span>}
               </div>
-            ) : found.active && found.shown.length === 0 ? (
+            ) : favoritesOnly ? null : found.active && found.shown.length === 0 ? (
               <p className="text-sm text-muted-foreground" role="status">没有匹配「{found.query.trim()}」的节点</p>
             ) : activeSpecification && specified.length === 0 ? (
               <p className="text-sm text-muted-foreground" role="status">没有匹配「{activeSpecification.label}」的节点</p>
@@ -616,6 +623,7 @@ export default function App() {
               <p className="text-sm text-muted-foreground" role="status">该地区暂无节点</p>
             ) : null}
             <NodeList view={listView} authed={me.authed} group={group} onGroup={setGroup} sort={nodeSort} onSort={chooseNodeSort} onReverseSort={reverseNodeSort} onOpen={go} onWarm={warmDetail}
+              marks={marks} favoritesOnly={favoritesOnly} favoriteCount={favorites.length} onFavoritesOnly={setFavoritesOnly}
               latencyLines={config.pingLines}
               cardStyle={cardStyle}
               historyDays={me.history_days}
@@ -697,7 +705,7 @@ function useProgressive(total: number, first = 24, step = 12): number {
   return limit
 }
 
-function NodeList({ view, authed, group, onGroup, sort, onSort, onReverseSort, onOpen, onWarm, latencyLines, cardStyle, historyDays, remarkPlacement }: {
+function NodeList({ view, authed, group, onGroup, sort, onSort, onReverseSort, marks, favoritesOnly, favoriteCount, onFavoritesOnly, onOpen, onWarm, latencyLines, cardStyle, historyDays, remarkPlacement }: {
   /** 保留分组信息，shown 为筛选并排序后的列表。 */
   view: ReturnType<typeof groupView>
   authed: boolean
@@ -707,6 +715,10 @@ function NodeList({ view, authed, group, onGroup, sort, onSort, onReverseSort, o
   sort: NodeSortChoice
   onSort: (mode: NodeSort) => void
   onReverseSort: () => void
+  marks: NodeMarks
+  favoritesOnly: boolean
+  favoriteCount: number
+  onFavoritesOnly: (active: boolean) => void
   onOpen: (id: number) => void
   /** 指针/键盘刚落到某一张卡片上：把详情那块 chunk 先取回来（见 App 的 warmDetail）。 */
   onWarm: () => void
@@ -729,8 +741,8 @@ function NodeList({ view, authed, group, onGroup, sort, onSort, onReverseSort, o
   }, [current, group, onGroup])
   return (
     <>
-      {total > 0 && (
-        <div data-node-toolbar className="-mt-2 mb-3 flex items-start justify-end gap-2">
+      {(total > 0 || favoritesOnly) && (
+        <div data-node-toolbar className="-mt-2 mb-3 flex items-start justify-end gap-3">
           {showTabs && groups.length > 0 && (
             <div role="group" aria-label="分组" className="-ml-1 mr-auto flex min-w-0 gap-1 overflow-x-auto p-1">
               {tabs.map(([value, label, count]) => (
@@ -749,17 +761,30 @@ function NodeList({ view, authed, group, onGroup, sort, onSort, onReverseSort, o
               ))}
             </div>
           )}
+          <Button type="button" size="sm" variant={favoritesOnly ? "secondary" : "outline"}
+            className="tap tap-8 mt-1" data-favorites-only="" aria-pressed={favoritesOnly}
+            aria-label={`只看收藏，当前范围 ${favoriteCount} 台`}
+            title={favoritesOnly ? "取消只看收藏" : "只看收藏"} onClick={() => onFavoritesOnly(!favoritesOnly)}>
+            <Star aria-hidden="true" className={favoritesOnly ? "fill-current text-[var(--chart-8)]" : "text-muted-foreground"} />
+            <span className="hidden sm:inline">只看收藏</span>
+            <span className="tnum">{favoriteCount}</span>
+          </Button>
           <NodeSortMenu choice={sort} onPick={onSort} onReverse={onReverseSort} />
         </div>
       )}
       {total === 0 ? (
         <p className="py-16 text-center text-sm text-muted-foreground">还没有节点</p>
+      ) : favoritesOnly && !shown.length ? (
+        <div className="py-10 text-center text-sm text-muted-foreground">
+          <p role="status">当前范围内没有收藏的节点</p>
+          <Button variant="link" onClick={() => onFavoritesOnly(false)}>取消只看收藏</Button>
+        </div>
       ) : cardStyle === "compact" ? (
-        <CompactList nodes={list} ipv4AOf={ipv4AOf} onOpen={onOpen} onWarm={onWarm} historyDays={historyDays} remarkPlacement={remarkPlacement} />
+        <CompactList nodes={list} marks={marks} ipv4AOf={ipv4AOf} onOpen={onOpen} onWarm={onWarm} historyDays={historyDays} remarkPlacement={remarkPlacement} />
       ) : (
         <div data-card-style={cardStyle} className={`grid items-start gap-3 sm:grid-cols-2 lg:grid-cols-3 ${cardStyle === "detailed" ? "" : "xl:grid-cols-4"}`}>
           {list.map((n) => (
-            <NodeCard key={n.id} node={n} ipv4A={ipv4AOf(n)} onOpen={() => onOpen(n.id)} onWarm={onWarm}
+            <NodeCard key={n.id} node={n} marks={marks} ipv4A={ipv4AOf(n)} onOpen={() => onOpen(n.id)} onWarm={onWarm}
               latencyLines={latencyLines} cardStyle={cardStyle} remarkPlacement={remarkPlacement} />
           ))}
         </div>

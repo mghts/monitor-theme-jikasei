@@ -1,11 +1,12 @@
 import { Suspense, useEffect, useState } from "react"
 import { ArrowDown, ArrowUp, ChevronRight } from "lucide-react"
 
-import { Country, deployed } from "@/components/NodeCard"
+import { Country, deployed, NodeMarkButtons } from "@/components/NodeCard"
 import { DetailLoader } from "@/components/DetailLoader"
 import { NodeOsIcon } from "@/components/NodeOsIcon"
 import { Skeleton } from "@/components/ui/skeleton"
 import type { Node } from "@/lib/api"
+import type { NodeMarks } from "@/lib/node-marks"
 import type { RemarkPlacement } from "@/lib/site-settings"
 import { FOREVER, CYCLES, bytes, daysUntil, money, monthUsage, osName, pair, percent, rate } from "@/lib/format"
 
@@ -149,8 +150,9 @@ function Expanded({ node, span, onOpenDetail, onClose, historyDays, remarkPlacem
   )
 }
 
-function Row({ node, ipv4A, span, open, onToggle, onOpenDetail, onWarm, historyDays, remarkPlacement }: {
+function Row({ node, marks, ipv4A, span, open, onToggle, onOpenDetail, onWarm, historyDays, remarkPlacement }: {
   node: Node
+  marks: NodeMarks
   ipv4A?: string
   span: number
   open: boolean
@@ -189,19 +191,20 @@ function Row({ node, ipv4A, span, open, onToggle, onOpenDetail, onWarm, historyD
         onTouchStart={onWarm}
         className={`cursor-pointer outline-none transition-colors hover:bg-muted/50 focus-visible:bg-muted/50 ${open ? "bg-muted/30" : ""}`}
       >
-        {/* 名称列不写宽度、也不居中：定宽表把余量全给它，机器名长短不一时其余列纹丝不动。
-            折角 → 国旗 → 名字：折角是「点得进去」的提示，展开时转成朝下；国旗与另外三种
-            形态同一处读法，都排在名字之前。 */}
-        <td className="px-3 py-2 align-middle">
-          <span className="flex min-w-0 items-center gap-2">
-            <ChevronRight className={`size-3.5 shrink-0 text-muted-foreground/60 transition-transform ${open ? "rotate-90" : ""}`} />
-            <Country node={node} />
-            <span className="min-w-0">
-              <span className="block truncate text-sm font-medium">{node.name}</span>
-              {ipv4A && <span data-node-ipv4-a title="IPv4 A 段" className="tnum block whitespace-nowrap font-mono text-[11px] text-muted-foreground">{ipv4A}</span>}
-            </span>
-            <NodeOsIcon os={node.os} kernel={node.kernel} className="ml-auto xl:hidden" />
-          </span>
+        {/* 名称列较窄时，国旗、系统图标和标记排到下一行，把首行留给名称。 */}
+        <td className="px-3 py-2 align-middle max-[360px]:px-1.5">
+          <div className="@container">
+            <div className="grid grid-cols-[1.5rem_1fr_auto] items-center gap-y-1 @[13rem]:flex @[13rem]:gap-2">
+              <ChevronRight className={`size-3.5 shrink-0 text-muted-foreground/60 transition-transform ${open ? "rotate-90" : ""}`} />
+              <span className="col-start-1 row-start-2 shrink-0 @[13rem]:contents"><Country node={node} /></span>
+              <span className="col-span-2 col-start-2 row-start-1 min-w-0 grow">
+                <span className="block truncate text-sm font-medium" title={node.name}>{node.name}</span>
+                {ipv4A && <span data-node-ipv4-a title="IPv4 A 段" className="tnum block whitespace-nowrap font-mono text-[11px] text-muted-foreground">{ipv4A}</span>}
+              </span>
+              <NodeOsIcon os={node.os} kernel={node.kernel} className="col-start-2 row-start-2 ml-0.5 xl:hidden" />
+              <NodeMarkButtons node={node} marks={marks} className="col-start-3 row-start-2 -my-1 -mr-1" />
+            </div>
+          </div>
         </td>
         <td className={`${colCls("os")} ${CELL} ${node.os ? "" : "text-muted-foreground"}`}>
           <span className="flex min-w-0 items-center justify-center gap-1">
@@ -255,8 +258,9 @@ function Row({ node, ipv4A, span, open, onToggle, onOpenDetail, onWarm, historyD
 }
 
 /** 紧凑形态的外壳：一张带边框的表，表头一行。展开的行由 CompactList 统一管开合。 */
-export function CompactList({ nodes, ipv4AOf, onOpen, onWarm, historyDays, remarkPlacement }: {
+export function CompactList({ nodes, marks, ipv4AOf, onOpen, onWarm, historyDays, remarkPlacement }: {
   nodes: Node[]
+  marks: NodeMarks
   ipv4AOf: (node: Node) => string | undefined
   onOpen: (id: number) => void
   onWarm?: () => void
@@ -290,6 +294,7 @@ export function CompactList({ nodes, ipv4AOf, onOpen, onWarm, historyDays, remar
             <Row
               key={n.id}
               node={n}
+              marks={marks}
               ipv4A={ipv4AOf(n)}
               span={span}
               open={open === n.id}

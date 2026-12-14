@@ -2,6 +2,7 @@
 import assert from "node:assert/strict"
 import { groupView, groupsOf, safeNodes, sample, speedHistory, type Node } from "./api.ts"
 import { sortNodes } from "./node-sort.ts"
+import { pinnedFirst } from "./node-marks.ts"
 import { nodeIpv4A } from "./node-address.ts"
 
 const sortable = safeNodes([{ id: 1, name: " " }, { id: 2, name: "a", month_rx: 0, month_tx: 0 },
@@ -10,6 +11,10 @@ for (const mode of ["name", "traffic"] as const) {
   assert.deepEqual(sortNodes(sortable, { mode, direction: "asc" }, {}).map((n) => n.id), [2, 3, 4, 1])
   assert.deepEqual(sortNodes(sortable, { mode, direction: "desc" }, {}).map((n) => n.id), [4, 3, 2, 1])
 }
+const byName = sortNodes(sortable, { mode: "name", direction: "desc" }, {})
+assert.deepEqual(pinnedFirst(byName, new Set([2, 3, 99])).map((n) => n.id), [3, 2, 4, 1])
+assert.deepEqual(byName.map((n) => n.id), [4, 3, 2, 1], "pinning leaves the original sort intact")
+assert.equal(pinnedFirst(byName, new Set()), byName)
 
 const node = { id: 1, name: "测试节点", sort: 0, public: true, online: true, country: "JP", last_seen: 0,
   os: "Linux", kernel: "", arch: "", virt: "", cpu_name: "", cpu_cores: 1,

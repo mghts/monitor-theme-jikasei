@@ -61,7 +61,7 @@ function Bar({ pct }: { pct: number | null }) {
   const filled = pct === null ? 0 : Math.min(100, Math.max(0, pct))
   return (
     <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-muted">
-      <div className="h-full rounded-full bg-foreground/70 transition-[width] duration-500" style={{ width: `${filled}%` }} />
+      <div key={pct === null ? "empty" : "value"} className="usage-fill h-full rounded-full bg-foreground/70" style={{ width: `${filled}%` }} />
     </div>
   )
 }

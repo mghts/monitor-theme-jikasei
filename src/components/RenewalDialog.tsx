@@ -64,7 +64,7 @@ export function RenewalDialog(props: Props) {
         </Button>
       </Dialog.Trigger>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-[79] bg-black/40" />
+        <Dialog.Overlay className="dialog-overlay fixed inset-0 z-[79] bg-black/40" />
         <Dialog.Content data-renewal-panel="" className="renewal-panel summary-cards">
           <div className="flex shrink-0 items-center gap-2 border-b px-4 py-3 sm:px-6">
             <Dialog.Title className="text-base font-semibold sm:text-lg">费用与续费</Dialog.Title>

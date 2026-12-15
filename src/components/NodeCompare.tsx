@@ -106,8 +106,9 @@ export function NodeCompare({ nodes, locations, overrides, historyDays, children
             <Dialog.Trigger asChild>
               <Button size="sm" data-compare-view="" disabled={selected.length < 2}>查看对比</Button>
             </Dialog.Trigger>
-            <Dialog.Portal>
-              <Dialog.Overlay className="fixed inset-0 z-[79] bg-black/40" />
+            {/* 节点被撤回后立即卸载，只有正常关闭才播放退场动画。 */}
+            {selected.length >= 2 && <Dialog.Portal>
+              <Dialog.Overlay className="dialog-overlay fixed inset-0 z-[79] bg-black/40" />
               <Dialog.Content data-compare-panel="" className="compare-panel">
                 <div className="flex items-center justify-between gap-3 px-4 pt-4 sm:px-6">
                   <Dialog.Title className="text-lg font-semibold">节点对比</Dialog.Title>
@@ -118,7 +119,7 @@ export function NodeCompare({ nodes, locations, overrides, historyDays, children
                   <ComparePanel nodes={selected} overrides={overrides} historyDays={historyDays} />
                 </Suspense>
               </Dialog.Content>
-            </Dialog.Portal>
+            </Dialog.Portal>}
           </Dialog.Root>
           <Button variant="ghost" size="sm" data-compare-exit="" onClick={switchMode}>退出</Button>
         </div>

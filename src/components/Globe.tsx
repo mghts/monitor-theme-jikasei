@@ -158,7 +158,9 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, res
   // 点过侧栏的地区就钉住：不再自转（否则刚飞过去又转走了）。
   const [pinned, setPinned] = useState(false)
   const [dragging, setDragging] = useState(false)
-  const [choiceKey, setChoiceKey] = useState<string | null>(null)
+  // 退场期间只保留地点键，避免关闭瞬间列表先变成空框。
+  const [choice, setChoice] = useState<{ key: string; open: boolean } | null>(null)
+  const choiceKey = choice?.key
   const [inView, setInView] = useState(true)
   const [zoom, setZoom] = useState<number>(GLOBE_ZOOM.default)
   // 上下各可平移四分之一地图视口高度，完整世界视图也可以拖动。
@@ -233,9 +235,9 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, res
     const node = nodeById.get(id)
     return node ? [node] : []
   }) ?? []
-  const choosing = choiceMembers.length > 1
+  const choosing = !!choice?.open && choiceMembers.length > 1
   // 成员删除或筛选改变时取消失效交互，之后同一地区重新出现也不会自动重开窗口。
-  if (choiceKey && !choosing) setChoiceKey(null)
+  if (choiceKey && choiceMembers.length < 2) setChoice(null)
 
   useEffect(() => {
     const el = host.current
@@ -393,7 +395,7 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, res
     if (members.length === 1) onOpen(members[0])
     else {
       returnFocus.current = target
-      setChoiceKey(key)
+      setChoice({ key, open: true })
     }
   }
 
@@ -620,7 +622,7 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, res
         </div>
       </div>
 
-      <Dialog.Root open={choosing} onOpenChange={(open) => { if (!open) setChoiceKey(null) }}>
+      <Dialog.Root open={choosing} onOpenChange={(open) => { if (!open && choiceKey) setChoice({ key: choiceKey, open: false }) }}>
         <Dialog.Portal>
           <Dialog.Overlay className="globe-node-overlay" data-map-node-overlay />
           <Dialog.Content ref={choiceHost} id={choiceId} className="globe-node-dialog" data-map-node-dialog aria-modal="true" onOpenAutoFocus={(event) => {
@@ -628,6 +630,7 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, res
             choiceHost.current?.querySelector<HTMLButtonElement>("[data-map-node-option]")?.focus()
           }} onCloseAutoFocus={(event) => {
             event.preventDefault()
+            setChoice(current => current?.open ? current : null)
             if (!host.current?.isConnected) return
             if (returnFocus.current?.isConnected) returnFocus.current.focus({ preventScroll: true })
             else controls.current?.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true })
@@ -644,7 +647,7 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, res
                 <li key={node.id}>
                   <button type="button" data-map-node-option={node.id} data-online={node.online ? "1" : "0"} onPointerEnter={onWarm} onFocus={onWarm} onClick={() => {
                     if (!nodeById.has(node.id) || !choicePoint?.nodeIds.includes(node.id)) return
-                    setChoiceKey(null)
+                    setChoice(null)
                     onWarm()
                     onOpen(node.id)
                   }}>

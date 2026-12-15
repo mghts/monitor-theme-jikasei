@@ -36,8 +36,17 @@ export function CardStyleMenu({ value, siteDefault, onPick }: {
   const [open, setOpen] = useState(false)
   const box = useRef<HTMLSpanElement>(null)
   const menu = useRef<HTMLSpanElement>(null)
-  // 浮层的落点（宿主 + 坐标），开着的时候才非空；见下面 useLayoutEffect 那段注释。
+  // 关闭时保留落点直到退场结束，重新展开则取消卸载。
   const [spot, setSpot] = useState<{ host: HTMLElement; top: number; right: number } | null>(null)
+  useEffect(() => {
+    if (open || !spot) return
+    let cancelled = false
+    const animations = menu.current?.getAnimations?.() ?? []
+    Promise.allSettled(animations.map((a) => a.finished)).then(() => {
+      if (!cancelled) setSpot(null)
+    })
+    return () => { cancelled = true }
+  }, [open, spot])
 
   // ★ 浮层**不能**长在按钮里：按钮住在顶栏那条 `overflow-x-auto` 的图标带里，而条带会把
   //   越界的子元素裁掉 —— 实测这枚菜单 144×170，点开后只有 2px 高的一条边露在条带下沿，
@@ -97,9 +106,11 @@ export function CardStyleMenu({ value, siteDefault, onPick }: {
       >
         <LayoutGrid />
       </Button>
-      {open && spot && createPortal(
+      {spot && createPortal(
         <span
           ref={menu}
+          inert={!open}
+          data-state={open ? "open" : "closed"}
           role="menu"
           aria-label="卡片形态"
           data-style-menu=""

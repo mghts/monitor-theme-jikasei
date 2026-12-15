@@ -477,6 +477,55 @@
 /* Tabular figures keep live numbers from shifting as they update. */
 .tnum { font-variant-numeric: tabular-nums; }
 
+/* 卡片只改变底色和描边。按下内部控件时，反馈留在控件上，避免移动触摸命中区。 */
+[data-list-node]:active:not(:has(:is(button, a, input):active)) {
+  background-color: color-mix(in srgb, var(--foreground) 5%, var(--card));
+  border-color: color-mix(in srgb, var(--foreground) 32%, transparent);
+}
+[data-slot="button"]:not(:disabled):active { opacity: .78; }
+:is([data-node-mark], [data-favorites-only])[aria-pressed="false"] > svg { fill: transparent; }
+
+@media (prefers-reduced-motion: no-preference) {
+  :root { --ease-detail: cubic-bezier(.22, .7, .28, 1); }
+  [data-list-node] {
+    transition: border-color 160ms ease, background-color 160ms ease, box-shadow 160ms ease;
+  }
+  [data-slot="button"], [data-node-mark], [role="menu"] [role^="menuitem"], .globe-node-options button {
+    transition: color 140ms ease, background-color 140ms ease, border-color 140ms ease, opacity 120ms ease;
+  }
+  :is([data-slot="button"], [data-node-mark]) > svg {
+    transition: scale 160ms var(--ease-detail), rotate 160ms var(--ease-detail), fill 160ms ease, color 140ms ease;
+  }
+  :is([data-slot="button"], [data-node-mark]):not(:disabled):active > svg { scale: .9; }
+  [data-node-mark="favorite"]:active > svg { rotate: -10deg; }
+  [data-node-mark="pin"]:active > svg { rotate: 8deg; }
+  :is([data-node-sort], [data-node-issues])[aria-expanded="true"] > svg:last-child { rotate: 180deg; }
+  .usage-fill, .summary-resource-fill { transition: width 240ms var(--ease-detail); }
+
+  /* translate 叠加在弹窗原有的居中 transform 上。Radix 按动画名等待退场。 */
+  [role="menu"] { --enter-y: -4px; }
+  [role="menu"][data-side="top"] { --enter-y: 4px; }
+  [role="dialog"] { --enter-y: 6px; }
+  [role="menu"][data-state="open"] { animation: surface-in 150ms var(--ease-detail); }
+  [role="dialog"][data-state="open"] { animation: surface-in 180ms var(--ease-detail); }
+  :is(.dialog-overlay, .globe-node-overlay)[data-state="open"] { animation: surface-in 160ms ease-out; }
+  :is([role="menu"], [role="dialog"], .dialog-overlay, .globe-node-overlay)[data-state="closed"] {
+    pointer-events: none;
+    animation: surface-out 120ms ease-in forwards;
+  }
+}
+@keyframes surface-in {
+  from { opacity: 0; translate: 0 var(--enter-y, 0px); }
+}
+@keyframes surface-out {
+  to { opacity: 0; translate: 0 var(--enter-y, 0px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-list-node], [data-list-node] .transition-transform, [data-slot="button"], [data-node-mark] {
+    transition: none;
+  }
+}
+
 /* ---------------------------------------------------------------- 节点地球
 
    复刻自上游的 `.home-globe` / `.atlas` / `.atlas-side` 三块（值都对着抄），

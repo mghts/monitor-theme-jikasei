@@ -14,7 +14,7 @@ function usage(value: number | null) {
     <div className="flex items-center gap-2">
       <span className="w-12 shrink-0">{value.toFixed(1)}%</span>
       <span className="h-1 w-20 overflow-hidden rounded-full bg-muted">
-        <span className="block h-full rounded-full bg-foreground/60" style={{ width: Math.min(100, value) + "%" }} />
+        <span className="usage-fill block h-full rounded-full bg-foreground/60" style={{ width: Math.min(100, value) + "%" }} />
       </span>
     </div>
   )

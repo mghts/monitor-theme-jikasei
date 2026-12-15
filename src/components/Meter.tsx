@@ -45,7 +45,7 @@ export function Meter({ label, pct, foot, empty = "—", icon: Icon, plain = fal
         </span>
       </div>
       <div className={`w-full overflow-hidden rounded-full bg-muted ${plain ? "my-1.5 h-1" : "mt-1.5 h-1.5"}`}>
-        <div className="h-full rounded-full bg-foreground/70 transition-[width] duration-500" style={{ width: `${filled}%` }} />
+        <div key={pct === null ? "empty" : "value"} className="usage-fill h-full rounded-full bg-foreground/70" style={{ width: `${filled}%` }} />
       </div>
       <div className={`tnum truncate text-muted-foreground ${plain ? "text-[11px]" : "mt-1.5 text-xs"}`}>{foot}</div>
     </div>

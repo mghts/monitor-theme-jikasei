@@ -1,5 +1,5 @@
 // 验收节点概览的两种模式、统计口径、筛选、主题与响应式排版。
-// 用法：node tools/verify_summary.mjs [port] [--custom-only | --sort-only | --compare-only | --issues-only | --renewals-only | --preview]
+// 用法：node tools/verify_summary.mjs [port] [--custom-only | --sort-only | --compare-only | --issues-only | --renewals-only | --preview [--motion]]
 import { createServer } from 'node:http'
 import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { extname, join, normalize } from 'node:path'
@@ -15,6 +15,7 @@ const COMPARE_ONLY = process.argv.includes('--compare-only')
 const ISSUES_ONLY = process.argv.includes('--issues-only')
 const RENEWALS_ONLY = process.argv.includes('--renewals-only')
 const PREVIEW = process.argv.includes('--preview')
+const MOTION_PREVIEW = PREVIEW && process.argv.includes('--motion')
 const CDP_PORT = PORT + 4000
 const OUTPUT = PREVIEW ? null : mkdtempSync(join(tmpdir(), 'monitor-summary-'))
 const startedAt = new Date().toISOString()
@@ -273,6 +274,13 @@ const server = createServer((req, res) => {
   }
   if (path.startsWith('/api/')) {
     if (path === '/api/me') return json({ authed: false, github: false, public_page: true, site: `http://127.0.0.1:${PORT}`, site_name: PREVIEW || variant === 'overview' || variant === 'compare' || variant === 'issues' || variant === 'renewals' ? 'Monitor M · 演示' : '概览校验' })
+    if (path === '/api/nodes' && MOTION_PREVIEW && variant === 'overview') {
+      const t = Date.now() / 4500
+      return json({ nodes: OVERVIEW.nodes.map(n => !n.metrics ? n : { ...n, metrics: {
+        ...n.metrics, cpu: 42 + 32 * Math.sin(t + n.id),
+        mem_used: Math.round(n.mem_total * (.55 + .18 * Math.cos(t + n.id))),
+      } }) })
+    }
     if (path === '/api/nodes') return json(VARIANTS[variant])
     if (path.endsWith('/config')) return json(config)
     if (path === '/api/version') return json({ version: '1.4.0' })
@@ -1406,6 +1414,37 @@ if (!RENEWALS_ONLY && !ISSUES_ONLY && !COMPARE_ONLY && !SORT_ONLY) {
     searchedExpiry.hint.includes('7 天内到期 1 台'), searchedExpiry.text)
 }
 
+/* 记录真实开关动画，避免依赖某一帧截图的透明度。 */
+if (!RENEWALS_ONLY && !ISSUES_ONLY && !COMPARE_ONLY && !CUSTOM_ONLY) try {
+  for (const reduced of [false, true]) {
+    const mode = reduced ? 'reduce' : 'no-preference'
+    await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: mode }] })
+    await render({ listTop: 'bothBudget', globeOn: false }, 'motion-' + mode, 'overview')
+    await evalJS(`window.effects = []
+      document.addEventListener('animationstart', e => {
+        if (e.target.matches('[role=menu], [role=dialog]')) window.effects.push(e.animationName)
+      })`)
+    for (const trigger of ['.card-style-toggle', '[data-node-sort]', '[data-node-issues]', '[data-renewals]']) {
+      await evalJS('window.effects = []')
+      await click(trigger)
+      const opened = await evalJS("!!document.querySelector('[data-state=open]:is([role=menu],[role=dialog])')")
+      await press('Escape', 'Escape', 27)
+      await sleep(100)
+      const effects = await evalJS('window.effects.join()')
+      check(`动效：${mode} ${trigger} 打开和关闭`, opened && effects === (reduced ? '' : 'surface-in,surface-out') &&
+        await evalJS("!document.querySelector('[role=menu], [role=dialog]')"), effects)
+    }
+    check(`动效：${mode} 资源条、卡片、按钮和标记遵循系统偏好`, await evalJS(`[
+      '.usage-fill', '.summary-resource-fill', '[data-list-node]', '[data-node-sort]', '[data-node-mark] svg'
+    ].every(s => getComputedStyle(document.querySelector(s)).transitionDuration.split(',').every(v =>
+      ${reduced} ? parseFloat(v) === 0 : parseFloat(v) >= .12 && parseFloat(v) <= .25))`))
+  }
+} catch (error) {
+  check('动效专项执行完整', false, String(error.stack ?? error))
+} finally {
+  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] })
+}
+
 /* 节点收藏与置顶共用列表工具栏。测试只改当前临时浏览器的偏好。 */
 if (!RENEWALS_ONLY && !ISSUES_ONLY && !COMPARE_ONLY && !CUSTOM_ONLY) try {
   const mark = (id, key) => `[data-node-id="${id}"][data-node-mark="${key}"]`
@@ -1554,8 +1593,17 @@ if (!RENEWALS_ONLY && !ISSUES_ONLY && !COMPARE_ONLY && !CUSTOM_ONLY) try {
   await evalJS(`localStorage.setItem('jikasei:node_sort', 'expiry')`)
   await render(suite, 'sort-legacy', 'sorting')
   check('节点排序：从旧版升级保留原条件与原方向', await order() === '2,5,10,30,4' && (await label()).endsWith('到期优先，升序'))
+  await send('Emulation.setEmulatedMedia', { features: [
+    { name: 'prefers-color-scheme', value: 'light' }, { name: 'prefers-reduced-motion', value: 'no-preference' },
+  ] })
   await render(suite, 'sort-live', 'sorting')
   await pick('CPU占用')
+  await evalJS(`window.meterUpdates = []
+    document.addEventListener('transitionend', e => {
+      if (e.propertyName === 'width' && e.target.matches('[data-list-node="501"] .usage-fill')) {
+        window.meterUpdates.push([e.elapsedTime, e.target.style.width])
+      }
+    })`)
   await fetch(`http://127.0.0.1:${PORT}/__variant?name=sortlive`)
   const deadline = Date.now() + 18000
   let updated = false
@@ -1565,6 +1613,8 @@ if (!RENEWALS_ONLY && !ISSUES_ONLY && !COMPARE_ONLY && !CUSTOM_ONLY) try {
     if (!updated) await sleep(350)
   }
   check('节点排序：实时读数更新时 CPU 名次保持稳定', updated && await order() === '2,10,4,30,5')
+  await sleep(350)
+  check('动效：CPU 进度条在 240ms 到达最新读数', await evalJS("window.meterUpdates.some(([time,value]) => time === .24 && value === '95%')"))
   await reverse('切换为升序')
   check('节点排序：切换 CPU 方向沿用旧读数', await order() === '4,10,2,30,5')
   await click('[data-node-sort]')
@@ -1625,6 +1675,8 @@ if (!RENEWALS_ONLY && !ISSUES_ONLY && !COMPARE_ONLY && !CUSTOM_ONLY) try {
   }
 } catch (error) {
   check('节点排序专项执行完整', false, String(error.stack ?? error))
+} finally {
+  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] })
 }
 
 /* 横向对比：先验收选择、跨分组和实时读数，再检查独立时间桶与触屏滚动。 */

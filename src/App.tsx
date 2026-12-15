@@ -4,6 +4,7 @@ import { Globe as GlobeIcon, Moon, Star, Sun, Wrench } from "lucide-react"
 import { CardStyleMenu } from "@/components/CardStyleMenu"
 import { NodeCard } from "@/components/NodeCard"
 import { CompareButton, NodeCompare } from "@/components/NodeCompare"
+import { ListTransition, useListReturn, useNodeRoute, type ListPlace } from "@/components/NodeTransitions"
 import { NodeMapLink } from "@/components/NodeMapLink"
 import { IssueReasons, NodeIssueMenu, type IssueMenuProps } from "@/components/NodeIssues"
 import { issueLabel, issueView, type IssueFilter } from "@/lib/node-issues"
@@ -116,30 +117,6 @@ function DetailSkeleton({ hasRemarks = false }: { hasRemarks?: boolean }) {
       </div>
     </div>
   )
-}
-
-// `/node/{id}` is a real page: it survives a reload, can be linked to, and back
-// leaves the detail view rather than the site. The hub serves index.html for any
-// unknown path, so no server-side route is required.
-function useNodeRoute() {
-  const read = () => {
-    const match = location.pathname.match(/^\/node\/(\d+)/)
-    return match ? Number(match[1]) : null
-  }
-  const [id, setId] = useState(read)
-  useEffect(() => {
-    const sync = () => setId(read())
-    addEventListener("popstate", sync)
-    return () => removeEventListener("popstate", sync)
-  }, [])
-  return [
-    id,
-    (next: number | null) => {
-      history.pushState({}, "", next === null ? "/" : `/node/${next}`)
-      setId(next)
-      scrollTo(0, 0)
-    },
-  ] as const
 }
 
 const DARK_MEDIA = matchMedia("(prefers-color-scheme: dark)")
@@ -259,7 +236,7 @@ export default function App() {
     confirmed: confirmedLocations(config.mapNodeLocations),
     confirmedOnly: !configReady || config.mapConfirmedOnly,
   }), [config.mapNodeLocations, config.mapConfirmedOnly, configReady])
-  const [open, go] = useNodeRoute()
+  const [open, go, returnPlace] = useNodeRoute()
   const [nodeSort, setNodeSort] = useState<NodeSortPreference>(savedNodeSort)
   const marks = useNodeMarks()
   const [issueFilter, setIssueFilter] = useState<IssueFilter | null>(null)
@@ -288,7 +265,9 @@ export default function App() {
   // 顶栏那个搜索框：词与「窄屏那一行展开了没」都留在这儿 —— 进详情页再回来，
   // 搜到的那几台还在（与分组标签、地区选择同一套「看哪几台」的记忆）。
   const [query, setQuery] = useState("")
-  const [searchOpen, setSearchOpen] = useState(false)
+  const [searchOpen, setSearchOpen] = useState<boolean | "resume">(false)
+  // 返回时保留搜索行，避免再次自动唤起软键盘、挤压视口。
+  if (open !== null && searchOpen === true) setSearchOpen("resume")
   // 收起搜索（Esc 在空框上按的那一下）。**不清词**：收起是「让出顶栏那点宽度」，不是「别筛了」
   // —— 词留着，点开一台机器看清了再回来，那几台还在（收起态会看不见词，所以那枚放大镜会提色、
   // 悬停说明里带上词与命中数，见 SearchBox）。
@@ -568,7 +547,7 @@ export default function App() {
         {/* 窄屏点开搜索后在顶栏下面多出来的那一行：摆成 header 的直接子节点，
             于是它跟着这个 sticky 块一起吸顶（滚动时不会留在列表里被滚走）。 */}
         {open === null && searchOpen && (
-          <SearchRow value={query} onChange={setQuery} onClose={closeSearchRow} />
+          <SearchRow autoFocus={searchOpen === true} value={query} onChange={setQuery} onClose={closeSearchRow} />
         )}
       </header>
 
@@ -633,15 +612,20 @@ export default function App() {
               <p className="text-sm text-muted-foreground" role="status">该地区暂无节点</p>
             ) : null}
             <NodeCompare nodes={sorted} locations={locations} overrides={configReady ? config.exchangeRates : undefined} historyDays={me.history_days}>
-              <IssueReasons.Provider value={issueFilter ? issues.reasons : null}>
-                <NodeList view={listView} authed={me.authed} group={group} onGroup={setGroup} sort={nodeSort} onSort={chooseNodeSort} onReverseSort={reverseNodeSort} onOpen={go} onWarm={warmDetail}
-                  marks={marks} favoritesOnly={favoritesOnly} favoriteCount={favoriteCount} onFavoritesOnly={setFavoritesOnly}
-                  issues={{ filter: issueFilter, counts: issues.counts, onPick: setIssueFilter }}
-                  latencyLines={config.pingLines}
-                  cardStyle={cardStyle}
-                  historyDays={me.history_days}
-                  remarkPlacement={config.remarkPlacement} />
-              </IssueReasons.Provider>
+              <ListTransition layout={cardStyle} items={listView.shown}
+                controls={[group, mapFilter, query, activeSpecification, overviewFilter, favoritesOnly, issueFilter,
+                  nodeSort, marks.pin, favoritesOnly && marks.favorite]}>
+                <IssueReasons.Provider value={issueFilter ? issues.reasons : null}>
+                  <NodeList view={listView} authed={me.authed} group={group} onGroup={setGroup} sort={nodeSort} onSort={chooseNodeSort} onReverseSort={reverseNodeSort}
+                    returnPlace={returnPlace} onOpen={(id) => go(id, true)} onWarm={warmDetail}
+                    marks={marks} favoritesOnly={favoritesOnly} favoriteCount={favoriteCount} onFavoritesOnly={setFavoritesOnly}
+                    issues={{ filter: issueFilter, counts: issues.counts, onPick: setIssueFilter }}
+                    latencyLines={config.pingLines}
+                    cardStyle={cardStyle}
+                    historyDays={me.history_days}
+                    remarkPlacement={config.remarkPlacement} />
+                </IssueReasons.Provider>
+              </ListTransition>
             </NodeCompare>
           </NodeMapLink>
         )}
@@ -720,9 +704,10 @@ function useProgressive(total: number, first = 24, step = 12): number {
   return limit
 }
 
-function NodeList({ view, issues, authed, group, onGroup, sort, onSort, onReverseSort, marks, favoritesOnly, favoriteCount, onFavoritesOnly, onOpen, onWarm, latencyLines, cardStyle, historyDays, remarkPlacement }: {
+function NodeList({ view, returnPlace, issues, authed, group, onGroup, sort, onSort, onReverseSort, marks, favoritesOnly, favoriteCount, onFavoritesOnly, onOpen, onWarm, latencyLines, cardStyle, historyDays, remarkPlacement }: {
   /** 保留分组信息，shown 为筛选并排序后的列表。 */
   view: ReturnType<typeof groupView>
+  returnPlace?: ListPlace
   issues: IssueMenuProps
   authed: boolean
   /** 原始选中值（null = 全部，"" = 未分组）：只在归一化后回写时用，见下面的 effect。 */
@@ -751,6 +736,9 @@ function NodeList({ view, issues, authed, group, onGroup, sort, onSort, onRevers
   const ipv4AOf = (node: Node) => nodeIpv4A(node, authed)
   // 首屏先画一屏的量，剩下的分帧补上（见 useProgressive）。
   const list = shown.slice(0, useProgressive(shown.length))
+  useListReturn(returnPlace, list.length, shown.length)
+  const [initialOpen, setInitialOpen] = useState(returnPlace?.anchor?.expanded ? returnPlace.anchor.id : null)
+  if (initialOpen !== null && cardStyle !== "compact") setInitialOpen(null)
   // 归一化后的值回写给 App（悬空的选中态被回落时纠正一次，见 groupView 的注释）。
   useEffect(() => {
     if (current !== group) onGroup(current)
@@ -804,7 +792,7 @@ function NodeList({ view, issues, authed, group, onGroup, sort, onSort, onRevers
           <Button variant="link" onClick={() => onFavoritesOnly(false)}>取消只看收藏</Button>
         </div>
       ) : cardStyle === "compact" ? (
-        <CompactList nodes={list} marks={marks} ipv4AOf={ipv4AOf} onOpen={onOpen} onWarm={onWarm} historyDays={historyDays} remarkPlacement={remarkPlacement} />
+        <CompactList initialOpen={initialOpen} nodes={list} marks={marks} ipv4AOf={ipv4AOf} onOpen={onOpen} onWarm={onWarm} historyDays={historyDays} remarkPlacement={remarkPlacement} />
       ) : (
         <div data-card-style={cardStyle} className={`grid items-start gap-3 sm:grid-cols-2 lg:grid-cols-3 ${cardStyle === "detailed" ? "" : "xl:grid-cols-4"}`}>
           {list.map((n) => (

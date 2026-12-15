@@ -224,6 +224,10 @@ const VARIANTS = { mixed: MIXED, down: ALL_DOWN, tied: TIED, free: NO_PRICE, exo
   // 概览卡片在「全部」档切到某个分组时的数字，必须与「站点里只有这几台」时逐字相同。
   gusa: { nodes: [MIXED.nodes[0]] }, geu: { nodes: [MIXED.nodes[1], MIXED.nodes[2]] }, gnone: { nodes: [MIXED.nodes[3]] } }
 
+VARIANTS.longlist = { nodes: Array.from({ length: 72 }, (_, i) => {
+  const node = OVERVIEW.nodes[i % OVERVIEW.nodes.length]
+  return { ...node, id: 601 + i, sort: i, name: node.name + ' · ' + (i+1) }
+}) }
 const SORT_NODES = [
   base(501, 'Node 10', { online: true, group: '亚太日常监控', month_used: Math.round(1.2 * TB),
     price: 120, currency: 'USD', billing_cycle: 'yearly', expires_in: 2,
@@ -1445,6 +1449,110 @@ if (!RENEWALS_ONLY && !ISSUES_ONLY && !COMPARE_ONLY && !CUSTOM_ONLY) try {
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] })
 }
 
+/* 列表重排与路由复位：走真实点击、键盘和浏览器历史，包含超过首批 24 台的节点。 */
+if (!RENEWALS_ONLY && !ISSUES_ONLY && !COMPARE_ONLY && !CUSTOM_ONLY) try {
+  const row = '[data-list-node="637"]'
+  const top = () => evalJS(`document.querySelector('${row}')?.getBoundingClientRect().top`)
+  const waitUntil = async (expression) => {
+    for (let i = 0; i < 80; i++) {
+      if (await evalJS(expression)) return true
+      await sleep(50)
+    }
+    return false
+  }
+  const selectStyle = async (style, touch) => {
+    await click('.card-style-toggle', null, touch)
+    await click(`[data-style-option="${style}"]`, null, touch)
+    await sleep(120)
+  }
+  for (const [width, reduced] of [[1240,false],[390,false],[320,true]]) {
+    const touch = width < 640
+    const label = `列表过渡 ${width}px`
+    await send('Emulation.setDeviceMetricsOverride', { width, height: 810, deviceScaleFactor: 1, mobile: touch })
+    await send('Emulation.setTouchEmulationEnabled', { enabled: touch })
+    await send('Emulation.setEmulatedMedia', { features: [{ name:'prefers-reduced-motion', value:reduced?'reduce':'no-preference' }] })
+    await render({ listTop: 'bothBudget', cardStyle: 'detailed' }, 'return-' + width, 'longlist')
+    await waitUntil("document.querySelectorAll('[data-list-node]').length === 72")
+    await evalJS(`window.moves = []
+      const animate = Element.prototype.animate
+      Element.prototype.animate = function (frames, timing) {
+        const motion = animate.call(this, frames, timing)
+        if (motion.id.startsWith('node-')) window.moves.push(motion.id)
+        return motion
+      }
+      scrollBy(0,document.querySelector('[data-node-toolbar]').getBoundingClientRect().top-84)`)
+    await click('[data-node-id="602"][data-node-mark="pin"]', null, touch)
+    check(label+' 置顶移动且无横向溢出', await evalJS(`document.querySelector('[data-list-node]').dataset.listNode==='602' &&
+      moves.includes('node-move')===${!reduced} && document.documentElement.scrollWidth<=innerWidth`))
+    await click('[data-node-id="602"][data-node-mark="pin"]', null, touch)
+    await evalJS('moves.length=0')
+    check(label+' 连续切换只保留最终顺序', await evalJS(`(async()=>{
+      const pin = document.querySelector('[data-node-id="603"][data-node-mark="pin"]')
+      pin.click()
+      await new Promise(requestAnimationFrame)
+      pin.click()
+      await new Promise(r=>setTimeout(r,300))
+      return document.querySelector('[data-list-node]').dataset.listNode==='601' &&
+        !document.getAnimations().some(a=>a.id.startsWith('node-'))
+    })()`))
+    await evalJS('moves.length=0')
+    await click('[data-node-sort]', null, touch)
+    await click('[role=menuitemradio]', '节点名称', touch)
+    check(label+' 排序',await evalJS(`moves.includes('node-move')===${!reduced}`))
+    await click('[data-node-sort]', null, touch)
+    await click('[role=menuitemradio]', '后台顺序', touch)
+    await evalJS('moves.length=0')
+    await click('[data-node-issues]', null, touch)
+    await click('[data-issue-option="offline"]',null,touch)
+    check(label+' 离线筛选',await evalJS(`document.querySelectorAll('[data-list-node]').length===6 && moves.includes('node-move')===${!reduced}`))
+    await click('[data-node-issues]', null, touch)
+    await click('[role=menuitem]',null,touch)
+    await waitUntil("document.querySelectorAll('[data-list-node]').length === 72")
+    await evalJS(`scrollBy(0,document.querySelector('${row}').getBoundingClientRect().top-100)`)
+    await sleep(250)
+    await selectStyle('plain', touch)
+    check(label+' 切换布局保留可见节点',Math.abs(await top()-100)<3 && await evalJS(`moves.includes('node-layout')===${!reduced}`),String(await top()))
+    const at = await top()
+    await evalJS(`window.sawSkeleton = false
+      const observeDetail = new MutationObserver(() => {
+        if (document.querySelector('.detail-skeleton')) window.sawSkeleton = true
+      })
+      observeDetail.observe(document.querySelector('main'), { childList: true, subtree: true })`)
+    if (touch) await click(row+' h3',null,true)
+    else {
+      await evalJS(`document.querySelector('${row}').focus({preventScroll:true})`)
+      await press('Enter','Enter',13)
+    }
+    check(label+' 详情从顶部进入',await waitUntil("location.pathname==='/node/637' && !!document.querySelector('main h2') && scrollY===0"))
+    check(label+' 预热完成后直接进入详情',await evalJS('observeDetail.disconnect(); !window.sawSkeleton'))
+    await evalJS('history.back()')
+    await waitUntil(`!!document.querySelector('${row}')`)
+    await sleep(450)
+    check(label+' 浏览器后退恢复第 37 台的位置及页面动效偏好',Math.abs(await top()-at)<3 &&
+      await evalJS(`moves.filter(id=>id==='node-page').length===${reduced?0:2}`),String(await top()))
+    if (!touch) check(label+' 键盘焦点回到原节点',await evalJS(`document.activeElement.matches('${row}')`))
+    await selectStyle('compact', touch)
+    await click(row+' td:first-child .truncate',null,touch)
+    const full = row+' + tr button'
+    if (!await waitUntil(`[...document.querySelectorAll('${full}')].some(b=>b.textContent.trim()==='完整详情 ›')`)) throw new Error('紧凑展开没有完整详情入口')
+    const compactTop = await top()
+    await click(full,'完整详情 ›',touch)
+    await waitUntil("location.pathname==='/node/637'")
+    await click('header button',null,touch)
+    await waitUntil(`!!document.querySelector('${full}')`)
+    await sleep(400)
+    check(label+' 站名返回保留紧凑展开及位置',Math.abs(await top()-compactTop)<3 &&
+      await evalJS(`document.querySelector('${row}').getAttribute('aria-expanded')==='true'`),String(await top()))
+    await selectStyle('detailed',touch)
+  }
+} catch (error) {
+  check('列表过渡与路由专项执行完整', false, String(error.stack ?? error))
+} finally {
+  await send('Emulation.setTouchEmulationEnabled', { enabled:false })
+  await send('Emulation.setDeviceMetricsOverride', WIDE)
+  await send('Emulation.setEmulatedMedia', { features: [{ name:'prefers-color-scheme', value:'light' }] })
+}
+
 /* 节点收藏与置顶共用列表工具栏。测试只改当前临时浏览器的偏好。 */
 if (!RENEWALS_ONLY && !ISSUES_ONLY && !COMPARE_ONLY && !CUSTOM_ONLY) try {
   const mark = (id, key) => `[data-node-id="${id}"][data-node-mark="${key}"]`
@@ -1599,6 +1707,12 @@ if (!RENEWALS_ONLY && !ISSUES_ONLY && !COMPARE_ONLY && !CUSTOM_ONLY) try {
   await render(suite, 'sort-live', 'sorting')
   await pick('CPU占用')
   await evalJS(`window.meterUpdates = []
+    window.listMoved = false
+    const animate = Element.prototype.animate
+    Element.prototype.animate = function (frames, timing) {
+      if (timing?.id === 'node-move') window.listMoved = true
+      return animate.call(this, frames, timing)
+    }
     document.addEventListener('transitionend', e => {
       if (e.propertyName === 'width' && e.target.matches('[data-list-node="501"] .usage-fill')) {
         window.meterUpdates.push([e.elapsedTime, e.target.style.width])
@@ -1615,6 +1729,7 @@ if (!RENEWALS_ONLY && !ISSUES_ONLY && !COMPARE_ONLY && !CUSTOM_ONLY) try {
   check('节点排序：实时读数更新时 CPU 名次保持稳定', updated && await order() === '2,10,4,30,5')
   await sleep(350)
   check('动效：CPU 进度条在 240ms 到达最新读数', await evalJS("window.meterUpdates.some(([time,value]) => time === .24 && value === '95%')"))
+  check('动效：实时刷新不触发列表过渡', await evalJS('window.listMoved === false'))
   await reverse('切换为升序')
   check('节点排序：切换 CPU 方向沿用旧读数', await order() === '4,10,2,30,5')
   await click('[data-node-sort]')

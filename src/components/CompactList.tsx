@@ -263,8 +263,9 @@ function Row({ node, marks, ipv4A, span, open, onToggle, onOpenDetail, onWarm, h
 }
 
 /** 紧凑形态的外壳：一张带边框的表，表头一行。展开的行由 CompactList 统一管开合。 */
-export function CompactList({ nodes, marks, ipv4AOf, onOpen, onWarm, historyDays, remarkPlacement }: {
+export function CompactList({ nodes, initialOpen, marks, ipv4AOf, onOpen, onWarm, historyDays, remarkPlacement }: {
   nodes: Node[]
+  initialOpen: number | null
   marks: NodeMarks
   ipv4AOf: (node: Node) => string | undefined
   onOpen: (id: number) => void
@@ -274,7 +275,7 @@ export function CompactList({ nodes, marks, ipv4AOf, onOpen, onWarm, historyDays
 }) {
   const span = useSpan()
   // 一次只摊开一行：表格本来就密，同时摊开两块会把上下文冲散。
-  const [open, setOpen] = useState<number | null>(null)
+  const [open, setOpen] = useState(initialOpen)
 
   return (
     <div data-card-style="compact" className="overflow-hidden rounded-xl border bg-card text-card-foreground shadow-sm">

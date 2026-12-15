@@ -24,6 +24,7 @@
 | 模块 | 文件入口 |
 |---|---|
 | 页面、筛选、排序与详情入口 | `src/App.tsx`；`src/components/DetailLoader.tsx`；`src/lib/search.ts`；`src/lib/node-sort.ts`；`src/lib/node-marks.ts` |
+| 列表过渡、详情路由与返回定位 | `src/components/NodeTransitions.tsx` |
 | 异常节点筛选 | `src/lib/node-issues.ts`；`src/components/NodeIssues.tsx` |
 | 节点横向对比 | `src/components/NodeCompare.tsx`；`src/components/ComparePanel.tsx`；`src/components/CompareHistory.tsx` |
 | 公开接口、实时更新与降级 | `src/lib/api.ts`；`src/lib/transport.ts` |
@@ -127,7 +128,7 @@
   预算专项可用 `node tools/verify_summary.mjs 5321 --custom-only`，不能省略前面的端口参数。
   异常专项可用 `node tools/verify_summary.mjs 5321 --issues-only`，覆盖分类、叠加筛选、实时恢复和五种布局。
   对比专项可用 `node tools/verify_summary.mjs 5321 --compare-only`，覆盖选择、费用、历史曲线与手机横滑。
-  排序专项可用 `node tools/verify_summary.mjs 5321 --sort-only`，覆盖收藏、置顶、实时读数、筛选、持久化、菜单动效及减少动态效果设置。
+  排序专项可用 `node tools/verify_summary.mjs 5321 --sort-only`，覆盖收藏、置顶、实时读数、筛选、持久化、菜单与列表动效、长列表返回定位及减少动态效果设置。
   图表工具可用 `SHOT_DIR` 指定新的证据目录；汇率工具的第一个参数可指定证据父目录。
   Summary 的浏览器覆盖变量为 `CHROME`，汇率工具为 `CHROME_PATH`；图表工具自动查找已列出的浏览器路径。
 - 地图配色改动运行 `MAP_CHECK_GROUP=colors node tools/verify_map_controls.mjs`，覆盖四套主题的

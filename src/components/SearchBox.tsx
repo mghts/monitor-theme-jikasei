@@ -54,7 +54,8 @@ export function SearchBox({ value, onChange, onActivate, onClose, hits }: {
  * `autoFocus`：点开就是为了打字，不该再让访客点第二下。
  * 它**不收** onActivate：那一行刚挂上就自动聚焦，接上 onActivate 会当场又把自己关掉。
  */
-export function SearchRow({ value, onChange, onClose }: {
+export function SearchRow({ value, onChange, onClose, autoFocus }: {
+  autoFocus: boolean
   value: string
   onChange: (next: string) => void
   /** 收起这一行。 */
@@ -62,7 +63,7 @@ export function SearchRow({ value, onChange, onClose }: {
 }) {
   return (
     <div className="search-row border-t px-4 py-2 sm:hidden">
-      <Field value={value} onChange={onChange} onClose={onClose} autoFocus variant="row" className="search-field-row flex w-full" />
+      <Field value={value} onChange={onChange} onClose={onClose} autoFocus={autoFocus} variant="row" className="search-field-row flex w-full" />
     </div>
   )
 }

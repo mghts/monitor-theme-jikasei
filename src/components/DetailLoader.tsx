@@ -1,11 +1,11 @@
-import { lazy, type ComponentProps, type ComponentType } from "react"
+import { createElement, use, type ComponentProps, type ComponentType } from "react"
 
 import { Button } from "@/components/ui/button"
 
 type DetailProps = ComponentProps<typeof import("@/components/NodeDetail").NodeDetail> & {
   onLoadFailureBack: () => void
 }
-type DetailModule = { default: ComponentType<DetailProps> }
+type DetailView = ComponentType<DetailProps>
 
 function DetailLoadFailure({ embedded, onLoadFailureBack }: DetailProps) {
   return (
@@ -21,11 +21,15 @@ function DetailLoadFailure({ embedded, onLoadFailureBack }: DetailProps) {
 
 // 首页预热、整页详情与紧凑展开共用一次加载。只处理动态 import 失败；不捕获详情渲染错误。
 // 浏览器可能缓存失败的模块请求，同页再次 import 无法可靠恢复，因此失败入口提供整页刷新。
-let request: Promise<DetailModule> | undefined
-function loadDetail(): Promise<DetailModule> {
+let request: Promise<DetailView> | undefined
+let loaded: DetailView | undefined
+function loadDetail(): Promise<DetailView> {
   return request ??= import("@/components/NodeDetail")
-    .then((module) => ({ default: module.NodeDetail }))
-    .catch(() => ({ default: DetailLoadFailure }))
+    .then((module) => module.NodeDetail, () => DetailLoadFailure)
+    .then((view) => {
+      loaded = view
+      return view
+    })
 }
 
 export function warmNodeDetail(): void {
@@ -33,4 +37,7 @@ export function warmNodeDetail(): void {
   void loadDetail()
 }
 
-export const DetailLoader = lazy(loadDetail)
+export function DetailLoader(props: DetailProps) {
+  // 预热已完成时直接渲染。只有脚本仍在加载时才交给外层 Suspense 显示骨架。
+  return createElement(loaded ?? use(loadDetail()), props)
+}

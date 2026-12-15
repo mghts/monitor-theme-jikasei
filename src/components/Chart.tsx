@@ -30,6 +30,8 @@ export type ChartSeries = {
   /** 区间（band）：这一列的值是 `[低, 高]`，画成两条边之间的一块淡色（Smokeping 那种「烟」）。 */
   band?: boolean
   dash?: string
+  /** 跨节点对比时使用各自的桶宽。0 表示 Hub 未返回桶宽。 */
+  sampleStep?: number
 }
 
 export type ChartRow = { ts: number } & Record<string, number | [number, number] | null | undefined>
@@ -214,7 +216,8 @@ export function TimeChart({
   }
 
   const lineOf = (s: ChartSeries) => linePath(
-    display.map((row) => {
+    // 对比表里其他节点独有的时间戳不算本节点的缺测。保留显式 null 与整桶缺口。
+    (s.sampleStep === undefined ? display : withTimeGaps(view.filter((row) => row[s.key] !== undefined), s.sampleStep)).map((row) => {
       if (row === null) return null
       const v = num(row[s.key])
       return v === null ? null : { x: x(row.ts), y: y(v) }

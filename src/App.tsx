@@ -3,6 +3,7 @@ import { Globe as GlobeIcon, Moon, Star, Sun, Wrench } from "lucide-react"
 
 import { CardStyleMenu } from "@/components/CardStyleMenu"
 import { NodeCard } from "@/components/NodeCard"
+import { CompareButton, NodeCompare } from "@/components/NodeCompare"
 import { NodeMapLink } from "@/components/NodeMapLink"
 import { NodeSortMenu } from "@/components/NodeSortMenu"
 import { CompactList } from "@/components/CompactList"
@@ -623,12 +624,14 @@ export default function App() {
             ) : globeOn && regions.shown.length === 0 && view.shown.length > 0 ? (
               <p className="text-sm text-muted-foreground" role="status">该地区暂无节点</p>
             ) : null}
-            <NodeList view={listView} authed={me.authed} group={group} onGroup={setGroup} sort={nodeSort} onSort={chooseNodeSort} onReverseSort={reverseNodeSort} onOpen={go} onWarm={warmDetail}
-              marks={marks} favoritesOnly={favoritesOnly} favoriteCount={favorites.length} onFavoritesOnly={setFavoritesOnly}
-              latencyLines={config.pingLines}
-              cardStyle={cardStyle}
-              historyDays={me.history_days}
-              remarkPlacement={config.remarkPlacement} />
+            <NodeCompare nodes={sorted} locations={locations} overrides={configReady ? config.exchangeRates : undefined} historyDays={me.history_days}>
+              <NodeList view={listView} authed={me.authed} group={group} onGroup={setGroup} sort={nodeSort} onSort={chooseNodeSort} onReverseSort={reverseNodeSort} onOpen={go} onWarm={warmDetail}
+                marks={marks} favoritesOnly={favoritesOnly} favoriteCount={favorites.length} onFavoritesOnly={setFavoritesOnly}
+                latencyLines={config.pingLines}
+                cardStyle={cardStyle}
+                historyDays={me.history_days}
+                remarkPlacement={config.remarkPlacement} />
+            </NodeCompare>
           </NodeMapLink>
         )}
       </main>
@@ -770,6 +773,7 @@ function NodeList({ view, authed, group, onGroup, sort, onSort, onReverseSort, m
             <span className="hidden sm:inline">只看收藏</span>
             <span className="tnum">{favoriteCount}</span>
           </Button>
+          <CompareButton />
           <NodeSortMenu choice={sort} onPick={onSort} onReverse={onReverseSort} />
         </div>
       )}

@@ -1,5 +1,5 @@
 // 验收节点概览的两种模式、统计口径、筛选、主题与响应式排版。
-// 用法：node tools/verify_summary.mjs [port] [--custom-only | --sort-only | --preview]
+// 用法：node tools/verify_summary.mjs [port] [--custom-only | --sort-only | --compare-only | --preview]
 import { createServer } from 'node:http'
 import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { extname, join, normalize } from 'node:path'
@@ -11,6 +11,7 @@ import { ISO_FIAT_CODES } from '../src/lib/currency-codes.ts'
 const PORT = Number(process.argv[2] || 5321)
 const CUSTOM_ONLY = process.argv.includes('--custom-only')
 const SORT_ONLY = process.argv.includes('--sort-only')
+const COMPARE_ONLY = process.argv.includes('--compare-only')
 const PREVIEW = process.argv.includes('--preview')
 const CDP_PORT = PORT + 4000
 const OUTPUT = PREVIEW ? null : mkdtempSync(join(tmpdir(), 'monitor-summary-'))
@@ -190,7 +191,7 @@ const OVERVIEW = {
 }
 
 const VARIANTS = { mixed: MIXED, down: ALL_DOWN, tied: TIED, free: NO_PRICE, exotic: EXOTIC, rare: RARE_CURRENCY_FLEET, unknownonly: { nodes: [EXOTIC.nodes[0]] }, once: ONCE_ONLY, long: LONG_KB, maxkb: MAX_KB, maxmb: MAX_MB, bigmoney: BIG_MONEY,
-  overview: OVERVIEW,
+  overview: OVERVIEW, compare: OVERVIEW,
   expiry: { nodes: EXPIRY_NODES }, expiredonly: { nodes: [EXPIRY_NODES[0]] }, noexpiry: { nodes: [EXPIRY_NODES[6]] },
   ...Object.fromEntries([0, 2, 3, 6, 7, 8].map((days) => [`expiry${days}`, { nodes: [base(200, '边界节点', { expires_in: days })] }])),
   customcycles: CUSTOM_CYCLES, cycle2: { nodes: [CUSTOM_CYCLES.nodes[0]] }, cycle60: { nodes: [CUSTOM_CYCLES.nodes[1]] }, cycle1200: { nodes: [CUSTOM_CYCLES.nodes[2]] }, cycle12: { nodes: [CUSTOM_CYCLES.nodes[3]] }, cycleyear: { nodes: [CUSTOM_CYCLES.nodes[4]] },
@@ -215,6 +216,21 @@ const SORT_NODES = [
 VARIANTS.sorting = { nodes: SORT_NODES }
 VARIANTS.sortlive = { nodes: SORT_NODES.map((node) => node.id === 501 ? { ...node, metrics: { ...node.metrics, cpu: 95 } } : node) }
 
+// 演示与横向对比专项使用相同的合成序列。独立的缺桶、时钟偏移及同名探测任务用于检查对齐。
+const historyEnd = Math.floor(Date.now() / 1000)
+let compareRequests = 0
+function compareHistory(id, hours, series) {
+  const step = hours * 30
+  const samples = Array.from({ length: 121 }, (_, i) => {
+    const ts = historyEnd - (120 - i) * step + (id === 604 ? 10 : 0)
+    const wave = Math.sin(i / 9 + id) * 4 + Math.sin(i / 3 + id) * 2 + Math.sin(i * 13 + id) * 1.7
+    const level = 12 + (id % 12) * 5 + wave + Math.exp(-(((i - 52 - id % 10) / 5) ** 2)) * 21
+    if (series === 'ping') return { ts, task_id: id === 603 ? 2 : 1, latency: i === 60 ? null : Math.round(level * 10) / 10, loss: i === 60 ? 100 : 0 }
+    return { ts, cpu: level, mem_used: level * GB / 8, disk_used: level * GB, net_rx: level * MB, net_tx: level * MB / 4 }
+  }).filter((_, i) => id !== 602 || i !== 40)
+  return { [series]: samples, step, probes: { 1: '上海电信', 2: '上海电信' } }
+}
+
 let config = PREVIEW ? { listTop: 'bothBudget' } : {}
 let variant = PREVIEW ? 'overview' : 'mixed'
 
@@ -232,10 +248,17 @@ const server = createServer((req, res) => {
     return json({ variant })
   }
   if (path.startsWith('/api/')) {
-    if (path === '/api/me') return json({ authed: false, github: false, public_page: true, site: `http://127.0.0.1:${PORT}`, site_name: PREVIEW || variant === 'overview' ? 'Monitor M · 演示' : '概览校验' })
+    if (path === '/api/me') return json({ authed: false, github: false, public_page: true, site: `http://127.0.0.1:${PORT}`, site_name: PREVIEW || variant === 'overview' || variant === 'compare' ? 'Monitor M · 演示' : '概览校验' })
     if (path === '/api/nodes') return json(VARIANTS[variant])
     if (path.endsWith('/config')) return json(config)
     if (path === '/api/version') return json({ version: '1.4.0' })
+    const history = path.match(/^\/api\/nodes\/(\d+)\/metrics$/)
+    if (history && (PREVIEW || variant === 'compare') && url.searchParams.get('points') !== '40') {
+      compareRequests++
+      const id = Number(history[1])
+      if (!PREVIEW && id === 605) return json({ error: 'unavailable' })
+      return json(compareHistory(id, Number(url.searchParams.get('hours')), url.searchParams.get('series')))
+    }
     // 从筛选结果进入详情时，资源和延迟都返回有效的空序列。
     if (/^\/api\/nodes\/\d+\/metrics/.test(path)) return json({ metrics: [], ping: [], probes: {}, loss: {} })
     return json({})
@@ -623,7 +646,7 @@ const click = async (selector, text, touch = false) => {
 }
 
 /* 概览快捷筛选：鼠标、键盘、触屏与空结果。 */
-if (!CUSTOM_ONLY && !SORT_ONLY) try {
+if (!COMPARE_ONLY && !CUSTOM_ONLY && !SORT_ONLY) try {
   const quick = (kind) => `[data-quick-filter="${kind}"]`
   const reset = '[data-overview-result] button'
   const summaryConfig = { listTop: 'bothBudget', themeMode: 'light', cardStyle: 'detailed' }
@@ -678,7 +701,7 @@ if (!CUSTOM_ONLY && !SORT_ONLY) try {
   await send('Emulation.setDeviceMetricsOverride', WIDE)
 }
 
-if (!CUSTOM_ONLY && !SORT_ONLY) {
+if (!COMPARE_ONLY && !CUSTOM_ONLY && !SORT_ONLY) {
 /* 1) 默认（后台没存过：GET config 回 {}）→ 出厂默认「两个都显示·概览卡片价值版」 */
 {
   const dom = await render({}, 'default')
@@ -1227,7 +1250,7 @@ let classicNet = null
 }
 
 /* 14) Hub 自定义月数：真实 DOM 的月摊、最近到期、标准别名与当前分组。 */
-if (!SORT_ONLY) {
+if (!COMPARE_ONLY && !SORT_ONLY) {
   const texts = (dom) => ['月度预算', '最近到期'].map((title) => block(dom, title).text)
   const solo = new Map()
   for (const [name, v, monthly, days, nodeName] of [
@@ -1300,7 +1323,7 @@ if (!SORT_ONLY) {
 }
 
 /* 15) 到期提醒：真实边界、四套配色、价格/汇率独立、过期、长名称与搜索筛选。 */
-if (!SORT_ONLY) {
+if (!COMPARE_ONLY && !SORT_ONLY) {
   for (const gruvbox of [false, true]) {
     for (const dark of [false, true]) {
       const cpuColors = gruvbox ? ["rgb(80, 72, 64)", "rgb(182, 170, 145)"] : ["rgb(72, 74, 71)", "rgb(170, 166, 154)"]
@@ -1360,7 +1383,7 @@ if (!SORT_ONLY) {
 }
 
 /* 节点收藏与置顶共用列表工具栏。测试只改当前临时浏览器的偏好。 */
-if (!CUSTOM_ONLY) try {
+if (!COMPARE_ONLY && !CUSTOM_ONLY) try {
   const mark = (id, key) => `[data-node-id="${id}"][data-node-mark="${key}"]`
   const only = '[data-favorites-only]'
   const active = (selector) => evalJS(`document.querySelector('${selector}')?.getAttribute('aria-pressed') === 'true'`)
@@ -1453,7 +1476,7 @@ if (!CUSTOM_ONLY) try {
 }
 
 /* 16) 列表排序：各条件、实时数据、筛选、持久化及触屏菜单。 */
-if (!CUSTOM_ONLY) try {
+if (!COMPARE_ONLY && !CUSTOM_ONLY) try {
   const label = () => evalJS(`document.querySelector('[data-node-sort]')?.getAttribute('aria-label')`)
   const openMenu = () => evalJS(`document.querySelector('[data-node-sort]')?.getAttribute('aria-expanded') === 'true'`)
   const pick = async (text) => {
@@ -1580,6 +1603,136 @@ if (!CUSTOM_ONLY) try {
   check('节点排序专项执行完整', false, String(error.stack ?? error))
 }
 
+/* 横向对比：先验收选择、跨分组和实时读数，再检查独立时间桶与触屏滚动。 */
+if (!CUSTOM_ONLY && !SORT_ONLY) try {
+  const suite = { listTop: 'bothBudget', cardStyle: 'detailed', themeMode: 'light', exchangeRates: 'USD=7.5' }
+  const toggle = '[data-compare-mode]'
+  const view = '[data-compare-view]'
+  const panel = '[data-compare-panel]'
+  const columns = () => evalJS(`[...document.querySelectorAll('[data-compare-column]')].map(el => el.dataset.compareColumn).join()`)
+  const chosen = () => evalJS(`[...document.querySelectorAll('[data-compare-remove]')].map(el => el.dataset.compareRemove).join()`)
+  const showList = () => evalJS(`window.scrollBy(0, document.querySelector('[data-node-toolbar]').getBoundingClientRect().top - 85)`)
+  const pick = async (id, touch = false) => {
+    const sel = `[data-list-node="${id}"]`
+    await evalJS(`document.querySelector('${sel}').scrollIntoView({block:'center'})`)
+    await click(sel, null, touch)
+  }
+  const metric = async (key) => {
+    await evalJS(`(() => {const el = document.querySelector('select[aria-label="对比指标"]'); el.value='${key}'; el.dispatchEvent(new Event('change',{bubbles:true}))})()`)
+    await sleep(350)
+  }
+  const ready = async (selector) => {
+    for (let attempt = 0; attempt < 50; attempt++) {
+      if (await evalJS(`!!document.querySelector('${selector}')`)) return
+      await sleep(100)
+    }
+    throw new Error('对比超时 ' + selector)
+  }
+  await send('Emulation.setDeviceMetricsOverride', { ...WIDE, width: 1280, height: 980 })
+  if (!COMPARE_ONLY) await evalJS("localStorage.removeItem('jikasei:node_sort')")
+  await render(suite, 'compare', 'compare')
+  await showList()
+  await click(toggle)
+  await pick(601)
+  check('对比：选一台时不能打开', await chosen() === '601' && await evalJS(`document.querySelector('${view}').disabled`))
+  await evalJS(`document.querySelector('[data-list-node="602"]').focus()`)
+  await press('Enter','Enter',13)
+  await clickGroup('欧洲')
+  await pick(606)
+  check('对比：键盘和跨分组选取按点击顺序保留', await chosen() === '601,602,606')
+  await clickGroup('全部')
+  await pick(603)
+  await pick(604)
+  check('对比：最多四台，未跳转详情', await chosen() === '601,602,606,603' && await evalJS("location.pathname === '/'"))
+  await click('[data-compare-remove="606"]')
+  await showList()
+  await capture('compare-select')
+  const before = compareRequests
+  await click(view)
+  await ready('[data-compare-column]')
+  check('对比：实时表不额外加载历史，移除后保持列序', await columns() === '601,602,603' && before === compareRequests)
+  await capture('compare-desktop')
+  await click(panel + ' button','历史趋势')
+  await ready('[data-series="0"]')
+  const paths = () => evalJS(`[...document.querySelectorAll('${panel} [data-series]')].map(el=>el.getAttribute('d'))`)
+  const cpu = await paths()
+  check('对比：CPU 三台三条线，单节点整桶缺口独立断开', cpu.length === 3 && cpu.map(d => d.split('M').length - 1).join() === '1,2,1')
+  await capture('compare-history')
+  const loaded = compareRequests
+  await metric('net_rx')
+  check('对比：切换资源复用历史请求', compareRequests === loaded && (await paths())[0] !== cpu[0])
+  await metric('ping')
+  await ready('select[aria-label="对比线路"]')
+  check('对比：同名不同任务不混合，超时留空', await evalJS(`document.querySelector('select[aria-label="对比线路"]').options.length === 2`)
+    && (await paths()).map(d => d.split('M').length - 1).join() === '2,3,0')
+  await press('Escape','Escape',27)
+  check('对比：Esc 关闭后保留选择并还原焦点', await chosen() === '601,602,603' && await evalJS(`document.activeElement.matches('${view}')`))
+  await click('[data-compare-remove="603"]')
+  await pick(604)
+  await pick(605)
+  await click(view)
+  await click(panel + ' button','历史趋势')
+  await ready('[data-series="0"]')
+  check('对比：时间错开的节点连线正常，部分请求失败保留其余序列', (await paths()).map(d => d.split('M').length - 1).join() === '1,2,1,0'
+    && await evalJS(`document.querySelector('${panel}').innerText.includes('加载失败')`))
+  await press('Escape','Escape',27)
+  await click('[data-compare-exit]')
+  check('对比：退出清空选择，原排序和收藏不变', await chosen() === '' && await order() === OVERVIEW.nodes.map(n=>n.name).join()
+    && await evalJS(`!document.querySelector('[data-node-mark][aria-pressed=true]')`))
+  await render(suite, 'compare-money', 'sorting')
+  await showList()
+  await click(toggle)
+  for (const id of [501,502,503,504]) await pick(id)
+  await click(view)
+  await ready('[data-compare-column]')
+  const values = (label) => evalJS(`[...[...document.querySelectorAll('.compare-table tbody tr')].find(tr=>tr.firstChild.textContent==='${label}').querySelectorAll('td')].map(td=>td.textContent).join()`)
+  check('对比：年付和自定义周期、一次性和缺价', await values('月均费用') === '≈¥75.00,¥70.00,—,缺少汇率', await values('月均费用'))
+  check('对比：离线旧值隐藏，零读数与缺容量分开', await values('CPU 占用') === '5.0%,80.0%,—,0.0%' && (await values('硬盘占用')).endsWith(',—,—'))
+  await fetch(`http://127.0.0.1:${PORT}/__variant?name=sortlive`)
+  const deadline = Date.now() + 18000
+  while (Date.now() < deadline && !(await values('CPU 占用'))?.startsWith('95.0%')) await sleep(300)
+  check('对比：实时读数更新，列顺序稳定', (await values('CPU 占用'))?.startsWith('95.0%') && await columns() === '501,502,503,504')
+  await fetch(`http://127.0.0.1:${PORT}/__variant?name=overview`)
+  const removed = Date.now() + 18000
+  while (Date.now() < removed && await chosen()) await sleep(300)
+  check('对比：节点撤回时清空失效选择和面板', await chosen() === '' && !await evalJS(`!!document.querySelector('${panel}')`))
+  for (const [width,cardStyle] of [[1024,'classic'],[768,'plain'],[390,'latency'],[320,'compact']]) {
+    const touch = width < 600
+    await send('Emulation.setDeviceMetricsOverride', {width,height:844,mobile:touch,deviceScaleFactor:touch ? 2 : 1})
+    await send('Emulation.setTouchEmulationEnabled',{enabled:touch})
+    await render({ ...suite, cardStyle, themeMode:'dark', gruvboxOn:width===320 },'compare-'+width,'compare')
+    await showList()
+    await click(toggle,null,touch)
+    for (const id of [601,602,603,604]) await pick(id,touch)
+    check(`对比：${cardStyle} 可选四台且不误展开，页面无横向溢出`,await chosen()==='601,602,603,604' && await evalJS(`!document.querySelector('tr[aria-expanded=true]') && document.documentElement.scrollWidth <= innerWidth`))
+    await click(view,null,touch)
+    await ready('[data-compare-column]')
+    if (touch) {
+      check(`对比：${width}px 并排可看两台`, await evalJS(`document.querySelectorAll('[data-compare-column]')[1].getBoundingClientRect().right <= document.querySelector('[data-compare-scroll]').getBoundingClientRect().right + 1`))
+      await capture('compare-'+width)
+      check(`对比：${width}px 表内横滑，指标列固定，最后一台可达`,await evalJS(`(() => {
+        const el=document.querySelector('[data-compare-scroll]'), label=el.querySelector('th')
+        const start=label.getBoundingClientRect().left
+        el.scrollLeft=el.scrollWidth
+        return el.scrollLeft>0 && label.getBoundingClientRect().left===start &&
+          el.querySelector('thead th:last-child').getBoundingClientRect().right <= innerWidth && document.documentElement.scrollWidth <= innerWidth
+      })()`))
+    }
+    if (width === 390) {
+      await click(panel + ' button','历史趋势',true)
+      await ready('[data-series="0"]')
+      await capture('compare-history-mobile')
+    }
+    await click('[aria-label="关闭节点对比"]',null,touch)
+    await click('[data-compare-exit]',null,touch)
+  }
+} catch (error) {
+  check('对比专项执行完整', false, String(error.stack ?? error))
+} finally {
+  await send('Emulation.setTouchEmulationEnabled', { enabled: false })
+  await send('Emulation.setDeviceMetricsOverride', WIDE)
+}
+
 ws.close()
 chrome.kill()
 server.close()
@@ -1587,7 +1740,7 @@ server.close()
 const failed = results.filter((r) => !r.ok)
 const reportPath = join(OUTPUT, 'report.json')
 writeFileSync(reportPath, JSON.stringify({
-  startedAt, finishedAt: new Date().toISOString(), workspace: process.cwd(), port: PORT, customOnly: CUSTOM_ONLY, sortOnly: SORT_ONLY,
+  startedAt, finishedAt: new Date().toISOString(), workspace: process.cwd(), port: PORT, customOnly: CUSTOM_ONLY, sortOnly: SORT_ONLY, compareOnly: COMPARE_ONLY,
   fixtureDate: FIXTURE_DATE, customCycleConfig: CUSTOM_CYCLE_CONFIG, customCycleNodes: CUSTOM_CYCLES.nodes,
   passed: results.length - failed.length, failed: failed.length, results, evidence,
 }, null, 2))

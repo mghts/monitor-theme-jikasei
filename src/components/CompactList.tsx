@@ -2,6 +2,7 @@ import { Suspense, useEffect, useState } from "react"
 import { ArrowDown, ArrowUp, ChevronRight } from "lucide-react"
 
 import { deployed, NodeLocation, NodeMarkButtons } from "@/components/NodeCard"
+import { useCompareNode } from "@/components/NodeCompare"
 import { useLinkedNode } from "@/components/NodeMapLink"
 import { DetailLoader } from "@/components/DetailLoader"
 import { NodeOsIcon } from "@/components/NodeOsIcon"
@@ -179,15 +180,15 @@ function Row({ node, marks, ipv4A, span, open, onToggle, onOpenDetail, onWarm, h
   // 续费价与计费周期：与「详细」卡片同一套读法（金额 + 周期），只是压在一个格子里。
   const cycle = CYCLES[node.billing_cycle] ?? (node.billing_cycle || null)
 
+  const compare = useCompareNode(node.id, onToggle)
   return (
     <>
       <tr
         {...useLinkedNode(node.id)}
         role="button"
-        aria-expanded={open}
+        aria-expanded={compare.box ? undefined : open}
         tabIndex={0}
-        onClick={onToggle}
-        onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), onToggle())}
+        {...compare.props}
         onPointerOver={onWarm}
         onFocus={onWarm}
         onTouchStart={onWarm}
@@ -197,7 +198,7 @@ function Row({ node, marks, ipv4A, span, open, onToggle, onOpenDetail, onWarm, h
         <td className="px-3 py-2 align-middle max-[360px]:px-1.5">
           <div className="@container">
             <div className="grid grid-cols-[1.5rem_1fr_auto] items-center gap-y-1 @[13rem]:flex @[13rem]:gap-2">
-              <ChevronRight className={`size-3.5 shrink-0 text-muted-foreground/60 transition-transform ${open ? "rotate-90" : ""}`} />
+              {compare.box || <ChevronRight className={`size-3.5 shrink-0 text-muted-foreground/60 transition-transform ${open ? "rotate-90" : ""}`} />}
               <span className="col-start-1 row-start-2 shrink-0 @[13rem]:contents"><NodeLocation node={node} /></span>
               <span className="col-span-2 col-start-2 row-start-1 min-w-0 grow">
                 <span className="block truncate text-sm font-medium" title={node.name}>{node.name}</span>

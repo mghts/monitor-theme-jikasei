@@ -24,6 +24,7 @@
 | 模块 | 文件入口 |
 |---|---|
 | 页面、筛选、排序与详情入口 | `src/App.tsx`；`src/components/DetailLoader.tsx`；`src/lib/search.ts`；`src/lib/node-sort.ts`；`src/lib/node-marks.ts` |
+| 节点横向对比 | `src/components/NodeCompare.tsx`；`src/components/ComparePanel.tsx`；`src/components/CompareHistory.tsx` |
 | 公开接口、实时更新与降级 | `src/lib/api.ts`；`src/lib/transport.ts` |
 | 3D / 2D 地图、流向、信标与地区 | `src/components/Globe.tsx`；`src/components/NodeMapLink.tsx`；`src/lib/globe.ts`；`src/lib/map.ts`；`src/lib/map-flow.ts`；`src/lib/world.ts` |
 | 首页节点卡片与延迟图 | `src/components/NodeCard.tsx`；`src/components/Latency.tsx` |
@@ -82,6 +83,7 @@
   不能仅凭取整的 `scrollWidth/clientWidth` 判定未裁切。
 - 收藏与置顶按节点 ID 分别保存在访客浏览器，五种布局共用。只看收藏可与其他筛选叠加，刷新后关闭，空结果仍可退出。
   置顶只影响排序后的列表，两区内部各自保留原顺序。
+- 五种布局可跨分组按选取顺序对比 2～4 台节点。完整快照移除的节点不可继续显示。历史按时间戳对齐，各自按桶宽保留断点，延迟按任务 ID 匹配。
 - 排序作用于筛选后的节点列表，五种布局共用入口。首次及并列沿用后台顺序，条件和方向保存在访客浏览器。
   八种排序支持双向切换，缺值在两个方向都置底。CPU、内存、磁盘切换方向沿用选中时的读数，「重新排序」更新读数。
   流量按卡片本周期已用字节数，月均费用与预算共用折算口径。
@@ -117,6 +119,7 @@
   详情脚本加载或地图关闭时地区筛选修改选第四项；延迟线形与缺桶修改还需运行 `node tools/verify_latency_options.mjs`。
   Summary 从当前目录的 `dist/` 读取，HTTP 端口默认 5321、CDP 为端口 + 4000；占用时换一个同时可用的端口。
   预算专项可用 `node tools/verify_summary.mjs 5321 --custom-only`，不能省略前面的端口参数。
+  对比专项可用 `node tools/verify_summary.mjs 5321 --compare-only`，覆盖选择、费用、历史曲线与手机横滑。
   排序专项可用 `node tools/verify_summary.mjs 5321 --sort-only`，覆盖收藏、置顶、实时读数、筛选、持久化和桌面与手机菜单。
   图表工具可用 `SHOT_DIR` 指定新的证据目录；汇率工具的第一个参数可指定证据父目录。
   Summary 的浏览器覆盖变量为 `CHROME`，汇率工具为 `CHROME_PATH`；图表工具自动查找已列出的浏览器路径。

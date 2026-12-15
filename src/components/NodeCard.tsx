@@ -8,6 +8,7 @@ import { Card } from "@/components/ui/card"
 import { LatencyPanel, PeekLatency } from "@/components/Latency"
 import { Meter } from "@/components/Meter"
 import { NodeOsIcon } from "@/components/NodeOsIcon"
+import { useCompareNode } from "@/components/NodeCompare"
 import { useLinkedNode, useMapLink } from "@/components/NodeMapLink"
 import type { Node } from "@/lib/api"
 import type { NodeMarks } from "@/lib/node-marks"
@@ -302,10 +303,11 @@ export function NodeCard({ node, marks, ipv4A, onOpen, onWarm, latencyLines, car
     </div>
   )
 
+  const compare = useCompareNode(node.id, onOpen)
   return (
     <Card
       {...useLinkedNode(node.id)}
-      onClick={onOpen}
+      {...compare.props}
       // 摸到卡片（悬停 / 键盘 Tab 到它 / 手指按下）就先取详情那块 chunk：真要打开的人，
       // 鼠标按下去之前多半已经碰过这张卡了。见 App 的 warmDetail。
       onPointerOver={onWarm}
@@ -318,10 +320,10 @@ export function NodeCard({ node, marks, ipv4A, onOpen, onWarm, latencyLines, car
       className="min-w-0 cursor-pointer gap-0 p-4 transition-colors hover:border-foreground/25"
       role="button"
       tabIndex={0}
-      onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), onOpen())}
     >
       {/* 旗子和名字在左，单色系统标志固定在标题行右端。 */}
       <div className="flex min-w-0 items-center gap-2">
+        {compare.box}
         <NodeLocation node={node} />
         {/* 简约档只把名字加粗一档（参考站是 600），文字与位置照旧。 */}
         <h3 title={node.name} className={`min-w-0 truncate ${plain ? "font-semibold" : "font-medium"}`}>{node.name}</h3>

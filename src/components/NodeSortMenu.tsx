@@ -32,9 +32,9 @@ export function NodeSortMenu({ choice, onPick, onReverse }: {
           title={current}
         >
           <SortIcon aria-hidden="true" className="text-muted-foreground" />
-          <span>排序</span>
+          <span className="hidden sm:inline">排序</span>
           {value !== "default" && <span className="hidden border-l border-border pl-1.5 sm:inline">{label}</span>}
-          <ChevronDown aria-hidden="true" className="size-3 text-muted-foreground" />
+          <ChevronDown aria-hidden="true" className="hidden size-3 text-muted-foreground sm:block" />
         </Button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>

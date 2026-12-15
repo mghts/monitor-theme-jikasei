@@ -1,5 +1,5 @@
 // 验收节点概览的两种模式、统计口径、筛选、主题与响应式排版。
-// 用法：node tools/verify_summary.mjs [port] [--custom-only | --sort-only | --compare-only | --preview]
+// 用法：node tools/verify_summary.mjs [port] [--custom-only | --sort-only | --compare-only | --issues-only | --preview]
 import { createServer } from 'node:http'
 import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { extname, join, normalize } from 'node:path'
@@ -12,6 +12,7 @@ const PORT = Number(process.argv[2] || 5321)
 const CUSTOM_ONLY = process.argv.includes('--custom-only')
 const SORT_ONLY = process.argv.includes('--sort-only')
 const COMPARE_ONLY = process.argv.includes('--compare-only')
+const ISSUES_ONLY = process.argv.includes('--issues-only')
 const PREVIEW = process.argv.includes('--preview')
 const CDP_PORT = PORT + 4000
 const OUTPUT = PREVIEW ? null : mkdtempSync(join(tmpdir(), 'monitor-summary-'))
@@ -190,8 +191,18 @@ const OVERVIEW = {
   }),
 }
 
+const ISSUES = { nodes: OVERVIEW.nodes.map(node => {
+  switch (node.id) {
+    case 601: return { ...node, metrics: { ...node.metrics, cpu: 94, disk_used: 120 * GB } }
+    case 602: return { ...node, metrics: { ...node.metrics, mem_used: 15 * GB } }
+    case 603: return { ...node, traffic_limit: 1000 * GB, month_rx: 680 * GB, month_tx: 240 * GB }
+    case 605: return { ...node, metrics: { ...node.metrics, disk_used: 116 * GB } }
+    default: return node
+  }
+}) }
+
 const VARIANTS = { mixed: MIXED, down: ALL_DOWN, tied: TIED, free: NO_PRICE, exotic: EXOTIC, rare: RARE_CURRENCY_FLEET, unknownonly: { nodes: [EXOTIC.nodes[0]] }, once: ONCE_ONLY, long: LONG_KB, maxkb: MAX_KB, maxmb: MAX_MB, bigmoney: BIG_MONEY,
-  overview: OVERVIEW, compare: OVERVIEW,
+  overview: OVERVIEW, compare: OVERVIEW, issues: ISSUES,
   expiry: { nodes: EXPIRY_NODES }, expiredonly: { nodes: [EXPIRY_NODES[0]] }, noexpiry: { nodes: [EXPIRY_NODES[6]] },
   ...Object.fromEntries([0, 2, 3, 6, 7, 8].map((days) => [`expiry${days}`, { nodes: [base(200, '边界节点', { expires_in: days })] }])),
   customcycles: CUSTOM_CYCLES, cycle2: { nodes: [CUSTOM_CYCLES.nodes[0]] }, cycle60: { nodes: [CUSTOM_CYCLES.nodes[1]] }, cycle1200: { nodes: [CUSTOM_CYCLES.nodes[2]] }, cycle12: { nodes: [CUSTOM_CYCLES.nodes[3]] }, cycleyear: { nodes: [CUSTOM_CYCLES.nodes[4]] },
@@ -232,7 +243,7 @@ function compareHistory(id, hours, series) {
 }
 
 let config = PREVIEW ? { listTop: 'bothBudget' } : {}
-let variant = PREVIEW ? 'overview' : 'mixed'
+let variant = PREVIEW ? (ISSUES_ONLY ? 'issues' : 'overview') : 'mixed'
 
 /* ------------------------------------------------------------------ 伺服 */
 
@@ -248,7 +259,7 @@ const server = createServer((req, res) => {
     return json({ variant })
   }
   if (path.startsWith('/api/')) {
-    if (path === '/api/me') return json({ authed: false, github: false, public_page: true, site: `http://127.0.0.1:${PORT}`, site_name: PREVIEW || variant === 'overview' || variant === 'compare' ? 'Monitor M · 演示' : '概览校验' })
+    if (path === '/api/me') return json({ authed: false, github: false, public_page: true, site: `http://127.0.0.1:${PORT}`, site_name: PREVIEW || variant === 'overview' || variant === 'compare' || variant === 'issues' ? 'Monitor M · 演示' : '概览校验' })
     if (path === '/api/nodes') return json(VARIANTS[variant])
     if (path.endsWith('/config')) return json(config)
     if (path === '/api/version') return json({ version: '1.4.0' })
@@ -646,7 +657,7 @@ const click = async (selector, text, touch = false) => {
 }
 
 /* 概览快捷筛选：鼠标、键盘、触屏与空结果。 */
-if (!COMPARE_ONLY && !CUSTOM_ONLY && !SORT_ONLY) try {
+if (!ISSUES_ONLY && !COMPARE_ONLY && !CUSTOM_ONLY && !SORT_ONLY) try {
   const quick = (kind) => `[data-quick-filter="${kind}"]`
   const reset = '[data-overview-result] button'
   const summaryConfig = { listTop: 'bothBudget', themeMode: 'light', cardStyle: 'detailed' }
@@ -701,7 +712,7 @@ if (!COMPARE_ONLY && !CUSTOM_ONLY && !SORT_ONLY) try {
   await send('Emulation.setDeviceMetricsOverride', WIDE)
 }
 
-if (!COMPARE_ONLY && !CUSTOM_ONLY && !SORT_ONLY) {
+if (!ISSUES_ONLY && !COMPARE_ONLY && !CUSTOM_ONLY && !SORT_ONLY) {
 /* 1) 默认（后台没存过：GET config 回 {}）→ 出厂默认「两个都显示·概览卡片价值版」 */
 {
   const dom = await render({}, 'default')
@@ -1250,7 +1261,7 @@ let classicNet = null
 }
 
 /* 14) Hub 自定义月数：真实 DOM 的月摊、最近到期、标准别名与当前分组。 */
-if (!COMPARE_ONLY && !SORT_ONLY) {
+if (!ISSUES_ONLY && !COMPARE_ONLY && !SORT_ONLY) {
   const texts = (dom) => ['月度预算', '最近到期'].map((title) => block(dom, title).text)
   const solo = new Map()
   for (const [name, v, monthly, days, nodeName] of [
@@ -1323,7 +1334,7 @@ if (!COMPARE_ONLY && !SORT_ONLY) {
 }
 
 /* 15) 到期提醒：真实边界、四套配色、价格/汇率独立、过期、长名称与搜索筛选。 */
-if (!COMPARE_ONLY && !SORT_ONLY) {
+if (!ISSUES_ONLY && !COMPARE_ONLY && !SORT_ONLY) {
   for (const gruvbox of [false, true]) {
     for (const dark of [false, true]) {
       const cpuColors = gruvbox ? ["rgb(80, 72, 64)", "rgb(182, 170, 145)"] : ["rgb(72, 74, 71)", "rgb(170, 166, 154)"]
@@ -1383,7 +1394,7 @@ if (!COMPARE_ONLY && !SORT_ONLY) {
 }
 
 /* 节点收藏与置顶共用列表工具栏。测试只改当前临时浏览器的偏好。 */
-if (!COMPARE_ONLY && !CUSTOM_ONLY) try {
+if (!ISSUES_ONLY && !COMPARE_ONLY && !CUSTOM_ONLY) try {
   const mark = (id, key) => `[data-node-id="${id}"][data-node-mark="${key}"]`
   const only = '[data-favorites-only]'
   const active = (selector) => evalJS(`document.querySelector('${selector}')?.getAttribute('aria-pressed') === 'true'`)
@@ -1476,7 +1487,7 @@ if (!COMPARE_ONLY && !CUSTOM_ONLY) try {
 }
 
 /* 16) 列表排序：各条件、实时数据、筛选、持久化及触屏菜单。 */
-if (!COMPARE_ONLY && !CUSTOM_ONLY) try {
+if (!ISSUES_ONLY && !COMPARE_ONLY && !CUSTOM_ONLY) try {
   const label = () => evalJS(`document.querySelector('[data-node-sort]')?.getAttribute('aria-label')`)
   const openMenu = () => evalJS(`document.querySelector('[data-node-sort]')?.getAttribute('aria-expanded') === 'true'`)
   const pick = async (text) => {
@@ -1604,7 +1615,7 @@ if (!COMPARE_ONLY && !CUSTOM_ONLY) try {
 }
 
 /* 横向对比：先验收选择、跨分组和实时读数，再检查独立时间桶与触屏滚动。 */
-if (!CUSTOM_ONLY && !SORT_ONLY) try {
+if (!ISSUES_ONLY && !CUSTOM_ONLY && !SORT_ONLY) try {
   const suite = { listTop: 'bothBudget', cardStyle: 'detailed', themeMode: 'light', exchangeRates: 'USD=7.5' }
   const toggle = '[data-compare-mode]'
   const view = '[data-compare-view]'
@@ -1733,6 +1744,96 @@ if (!CUSTOM_ONLY && !SORT_ONLY) try {
   await send('Emulation.setDeviceMetricsOverride', WIDE)
 }
 
+if (!CUSTOM_ONLY && !SORT_ONLY && !COMPARE_ONLY) try {
+  const suite = { listTop: 'bothBudget', cardStyle: 'detailed', themeMode: 'light' }
+  const showList = () => evalJS("window.scrollBy(0, document.querySelector('[data-node-toolbar]').getBoundingClientRect().top - 82)")
+  const pick = async (kind, touch = false) => {
+    await showList()
+    await click('[data-node-issues]', null, touch)
+    await click(`[data-issue-option="${kind}"]`, null, touch)
+  }
+  const names = (...indexes) => indexes.map(i => ISSUES.nodes[i].name).join()
+  const reset = 'main [data-node-toolbar] + div [data-issue-reset]'
+  await send('Emulation.setDeviceMetricsOverride', { ...WIDE, width: 1280, height: 880 })
+  await render(suite, 'issues', 'issues')
+  await showList()
+  check('异常：默认不改变列表与节点卡片', await order() === ISSUES.nodes.map(n => n.name).join()
+    && await evalJS("!document.querySelector('[data-issue-reasons]')"))
+  await click('[data-node-issues]')
+  check('异常：分类独立计数，全部异常按台数去重', await evalJS(`[...document.querySelectorAll('[data-issue-option]')].map(el=>el.lastElementChild.textContent).join() === '5,1,1,1,2,1'`))
+  await capture('issues-menu')
+  await press('Escape', 'Escape', 27)
+  check('异常：Esc 关闭菜单并返回工具栏', await evalJS("document.activeElement.matches('[data-node-issues]') && !document.querySelector('[role=menu]')"))
+  await press('Enter', 'Enter', 13)
+  await click('[data-issue-option=all]')
+  const dom = JSON.parse(await evalJS(PROBE))
+  check('异常：筛选同步概览预算，保留地图，标注全部原因', await order() === names(0,1,2,4,11)
+    && block(dom, '月度预算').text.includes('188.00') && dom.mapSidebar.total === 12
+    && await evalJS(`document.querySelectorAll('[data-issue-reasons]').length === 5 && document.querySelector('[data-issue-reasons]').textContent.includes('硬盘 94%')`))
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 4, y: 4 })
+  await showList()
+  await capture('issues-desktop')
+  await click('[data-list-node="601"]')
+  await click('header button', 'Monitor M · 演示')
+  check('异常：详情返回后保留筛选', await order() === names(0,1,2,4,11))
+  await showList()
+  await click('[data-node-id="601"][data-node-mark="favorite"]')
+  await click('[data-favorites-only]')
+  check('异常：叠加收藏', await order() === names(0))
+  await pick('memory')
+  check('异常：空结果保留退出入口', await order() === '' && await evalJS(`!!document.querySelector('${reset}')`))
+  await click(reset)
+  check('异常：清除保留只看收藏', await order() === names(0))
+  await click('[data-favorites-only]')
+  await click('[data-node-id="601"][data-node-mark="favorite"]')
+  await pick('disk')
+  check('异常：硬盘占用', await order() === names(0,4))
+  await clickGroup('欧洲')
+  check('异常：分组收窄后为空', await order() === '')
+  await clickGroup('全部')
+  await pick('traffic')
+  check('异常：本周期计费流量', await order() === names(2))
+  await pick('offline')
+  check('异常：离线', await order() === names(11))
+  await evalJS('scrollTo(0,0)')
+  await click('.summary-heading [data-issue-reset]')
+  check('异常：从概览清除', JSON.parse(await evalJS(PROBE)).nodeCards === 12)
+  await pick('cpu')
+  check('异常：CPU 占用', await order() === names(0))
+  await fetch(`http://127.0.0.1:${PORT}/__variant?name=overview`)
+  for (let i = 0; i < 60 && await order(); i++) await sleep(300)
+  check('异常：读数恢复自动移出，筛选可清除', await order() === '' && await evalJS(`!!document.querySelector('${reset}')`))
+  for (const [width, cardStyle] of [[1280,'plain'], [1024,'classic'], [390,'detailed'], [375,'latency'], [320,'compact']]) {
+    const mobile = width < 640
+    await send('Emulation.setDeviceMetricsOverride', { width, height: 844, mobile, deviceScaleFactor: mobile ? 2 : 1 })
+    await send('Emulation.setTouchEmulationEnabled', { enabled: mobile })
+    await render({ ...suite, cardStyle, ...(width === 1024 ? { listTop: 'none', globeOn: false } : {}), gruvboxOn: width === 320, themeMode: width === 320 || width === 1024 ? 'dark' : 'light' }, 'issues-'+width, 'issues')
+    await showList()
+    await click('[data-node-issues]', null, mobile)
+    const fits = await evalJS(`(() => {
+      const rect = document.querySelector('[role=menu]').getBoundingClientRect()
+      const group = document.querySelector('[data-node-toolbar] [role=group]')
+      const tabsFit = ${width === 1024} ? !group && !document.querySelector('[data-home-panel]')
+        : group && group.clientWidth >= group.querySelector("button").offsetWidth + 4
+      return rect.left >= 0 && rect.top >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight && tabsFit
+    })()`)
+    if (width === 390) await capture('issues-mobile-menu')
+    await click('[data-issue-option=all]', null, mobile)
+    await showList()
+    check(`异常：${width}px ${cardStyle} 可操作，无横向溢出`, fits && await order() === names(0,1,2,4,11) &&
+      await evalJS(`document.querySelectorAll('[data-issue-reasons]').length === 5 && document.documentElement.scrollWidth <= innerWidth`))
+    if (width === 390 || width === 320) await capture(width === 390 ? 'issues-mobile' : 'issues-compact')
+    await pick('memory', mobile)
+    check(`异常：${width}px ${cardStyle} 切换内存占用`, await order() === names(1))
+    await click(reset, null, mobile)
+  }
+} catch (error) {
+  check('异常专项执行完整', false, String(error.stack ?? error))
+} finally {
+  await send('Emulation.setTouchEmulationEnabled', { enabled: false })
+  await send('Emulation.setDeviceMetricsOverride', WIDE)
+}
+
 ws.close()
 chrome.kill()
 server.close()
@@ -1740,7 +1841,7 @@ server.close()
 const failed = results.filter((r) => !r.ok)
 const reportPath = join(OUTPUT, 'report.json')
 writeFileSync(reportPath, JSON.stringify({
-  startedAt, finishedAt: new Date().toISOString(), workspace: process.cwd(), port: PORT, customOnly: CUSTOM_ONLY, sortOnly: SORT_ONLY, compareOnly: COMPARE_ONLY,
+  startedAt, finishedAt: new Date().toISOString(), workspace: process.cwd(), port: PORT, customOnly: CUSTOM_ONLY, sortOnly: SORT_ONLY, compareOnly: COMPARE_ONLY, issuesOnly: ISSUES_ONLY,
   fixtureDate: FIXTURE_DATE, customCycleConfig: CUSTOM_CYCLE_CONFIG, customCycleNodes: CUSTOM_CYCLES.nodes,
   passed: results.length - failed.length, failed: failed.length, results, evidence,
 }, null, 2))

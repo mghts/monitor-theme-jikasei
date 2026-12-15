@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ComponentType, type ReactNode } from "react"
+import { useContext, useEffect, useRef, useState, type ComponentType, type ReactNode } from "react"
 import {
   ArrowDown, ArrowDownUp, ArrowUp, CalendarClock, Cpu, HardDrive, Info, Lock, MemoryStick, Pin, Star,
 } from "lucide-react"
@@ -8,6 +8,7 @@ import { Card } from "@/components/ui/card"
 import { LatencyPanel, PeekLatency } from "@/components/Latency"
 import { Meter } from "@/components/Meter"
 import { NodeOsIcon } from "@/components/NodeOsIcon"
+import { IssueReasons, NodeIssueLine } from "@/components/NodeIssues"
 import { useCompareNode } from "@/components/NodeCompare"
 import { useLinkedNode, useMapLink } from "@/components/NodeMapLink"
 import type { Node } from "@/lib/api"
@@ -107,7 +108,11 @@ function expiryText(node: Node): string | null {
  * （改版前它会把价格挤进第三枚读数盒、把到期日藏起来；现在这两样都留在原位）。
  */
 function MetaRow({ node }: { node: Node }) {
-  const online = onlineText(node)
+  const issues = useContext(IssueReasons)
+  const showLastSeen = !node.online && issues?.has(node.id)
+  const ago = showLastSeen ? offlineSeconds(node) : null
+  const online = !showLastSeen ? onlineText(node) : ago === null ? null
+    : `上次上报 ${ago < 60 ? "不到 1 分钟" : uptime(ago)}前`
   const price = priceText(node)
   const cycle = cycleText(node)
   if (!online && !price) return null
@@ -426,6 +431,7 @@ export function NodeCard({ node, marks, ipv4A, onOpen, onWarm, latencyLines, car
         )}
         <NodeOsIcon os={node.os} kernel={node.kernel} />
       </div>
+      <NodeIssueLine id={node.id} />
       {ipv4A && <div data-node-ipv4-a title="IPv4 A 段" className="tnum mt-1 font-mono text-xs text-muted-foreground">{ipv4A}</div>}
 
       {/* One layout for both states: a disconnected node still knows its

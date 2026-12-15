@@ -5,6 +5,8 @@ import { CardStyleMenu } from "@/components/CardStyleMenu"
 import { NodeCard } from "@/components/NodeCard"
 import { CompareButton, NodeCompare } from "@/components/NodeCompare"
 import { NodeMapLink } from "@/components/NodeMapLink"
+import { IssueReasons, NodeIssueMenu, type IssueMenuProps } from "@/components/NodeIssues"
+import { issueLabel, issueView, type IssueFilter } from "@/lib/node-issues"
 import { NodeSortMenu } from "@/components/NodeSortMenu"
 import { CompactList } from "@/components/CompactList"
 import { DetailLoader, warmNodeDetail } from "@/components/DetailLoader"
@@ -260,6 +262,7 @@ export default function App() {
   const [open, go] = useNodeRoute()
   const [nodeSort, setNodeSort] = useState<NodeSortPreference>(savedNodeSort)
   const marks = useNodeMarks()
+  const [issueFilter, setIssueFilter] = useState<IssueFilter | null>(null)
   const [favoritesOnly, setFavoritesOnly] = useState(false)
   // The list's group tab, held here so it survives a visit to a node's page.
   const [group, setGroup] = useState<string | null>(null)
@@ -336,6 +339,7 @@ export default function App() {
     setSpecification(null)
     setOverviewFilter(null)
     setFavoritesOnly(false)
+    setIssueFilter(null)
     setQuery("")
     setNodeSort((sort) => ({ ...sort, readings: undefined }))
     void loadMe()
@@ -410,7 +414,10 @@ export default function App() {
   }
   const matches = overviewFilter ? filterByOverview(specified, overviewFilter) : specified
   const favorites = matches.filter((node) => marks.favorite.has(node.id))
-  const shown = favoritesOnly ? favorites : matches
+  const issues = issueView(favoritesOnly ? favorites : matches, issueFilter)
+  const shown = issues.shown
+  const favoriteCount = issueFilter ? shown.filter(node => marks.favorite.has(node.id)).length : favorites.length
+  const issueReset = issueFilter && <OverviewReset filter={{ issue: issueLabel(issueFilter) }} count={shown.length} onClear={() => setIssueFilter(null)} />
   const billingRates = useBillingRates(shown, config.exchangeRates, configReady && !!(me?.public_page || me?.authed) && open === null && (finance || nodeSort.mode === "monthly"))
   if (!nodeSort.readings && nodes?.length && isResourceSort(nodeSort.mode)) {
     // 刷新页面后，用首批节点重建已保存的资源排序。
@@ -605,7 +612,8 @@ export default function App() {
                 {overviewOn && <NodeOverview nodes={shown} specificationNodes={found.shown} specification={activeSpecification}
                   onSpecification={setSpecification} finance={finance} filter={overviewFilter} onFilter={pickOverview}
                   onClearFavorites={favoritesOnly ? () => setFavoritesOnly(false) : undefined}
-                  searching={found.active || activeSpecification !== null || overviewFilter !== null || favoritesOnly} billingRates={billingRates} />}
+                  issueReset={issueReset}
+                  searching={found.active || activeSpecification !== null || overviewFilter !== null || favoritesOnly || issueFilter !== null} billingRates={billingRates} />}
                 {globeOn && (
                   <Globe nodes={view.shown} locations={locations} flowCenterId={flowCenterId} region={regions.current} regionGroup={regions.group} resultCount={shown.length}
                     onRegion={(region, group) => setMapFilter(region === null && group === null ? null : { region, group })} onOpen={go} onWarm={warmDetail} />
@@ -615,9 +623,9 @@ export default function App() {
             {overviewFilter ? (
               <div ref={filterResult} data-overview-result="" className="flex scroll-mt-32 items-center gap-3 text-sm">
                 <OverviewReset filter={overviewFilter} count={shown.length} onClear={() => setOverviewFilter(null)} />
-                {!favoritesOnly && matches.length === 0 && <span role="status" className="text-muted-foreground">当前范围内没有匹配的节点</span>}
+                {!issueFilter && !favoritesOnly && matches.length === 0 && <span role="status" className="text-muted-foreground">当前范围内没有匹配的节点</span>}
               </div>
-            ) : favoritesOnly ? null : found.active && found.shown.length === 0 ? (
+            ) : favoritesOnly || issueFilter ? null : found.active && found.shown.length === 0 ? (
               <p className="text-sm text-muted-foreground" role="status">没有匹配「{found.query.trim()}」的节点</p>
             ) : activeSpecification && specified.length === 0 ? (
               <p className="text-sm text-muted-foreground" role="status">没有匹配「{activeSpecification.label}」的节点</p>
@@ -625,12 +633,15 @@ export default function App() {
               <p className="text-sm text-muted-foreground" role="status">该地区暂无节点</p>
             ) : null}
             <NodeCompare nodes={sorted} locations={locations} overrides={configReady ? config.exchangeRates : undefined} historyDays={me.history_days}>
-              <NodeList view={listView} authed={me.authed} group={group} onGroup={setGroup} sort={nodeSort} onSort={chooseNodeSort} onReverseSort={reverseNodeSort} onOpen={go} onWarm={warmDetail}
-                marks={marks} favoritesOnly={favoritesOnly} favoriteCount={favorites.length} onFavoritesOnly={setFavoritesOnly}
-                latencyLines={config.pingLines}
-                cardStyle={cardStyle}
-                historyDays={me.history_days}
-                remarkPlacement={config.remarkPlacement} />
+              <IssueReasons.Provider value={issueFilter ? issues.reasons : null}>
+                <NodeList view={listView} authed={me.authed} group={group} onGroup={setGroup} sort={nodeSort} onSort={chooseNodeSort} onReverseSort={reverseNodeSort} onOpen={go} onWarm={warmDetail}
+                  marks={marks} favoritesOnly={favoritesOnly} favoriteCount={favoriteCount} onFavoritesOnly={setFavoritesOnly}
+                  issues={{ filter: issueFilter, counts: issues.counts, onPick: setIssueFilter }}
+                  latencyLines={config.pingLines}
+                  cardStyle={cardStyle}
+                  historyDays={me.history_days}
+                  remarkPlacement={config.remarkPlacement} />
+              </IssueReasons.Provider>
             </NodeCompare>
           </NodeMapLink>
         )}
@@ -709,9 +720,10 @@ function useProgressive(total: number, first = 24, step = 12): number {
   return limit
 }
 
-function NodeList({ view, authed, group, onGroup, sort, onSort, onReverseSort, marks, favoritesOnly, favoriteCount, onFavoritesOnly, onOpen, onWarm, latencyLines, cardStyle, historyDays, remarkPlacement }: {
+function NodeList({ view, issues, authed, group, onGroup, sort, onSort, onReverseSort, marks, favoritesOnly, favoriteCount, onFavoritesOnly, onOpen, onWarm, latencyLines, cardStyle, historyDays, remarkPlacement }: {
   /** 保留分组信息，shown 为筛选并排序后的列表。 */
   view: ReturnType<typeof groupView>
+  issues: IssueMenuProps
   authed: boolean
   /** 原始选中值（null = 全部，"" = 未分组）：只在归一化后回写时用，见下面的 effect。 */
   group: string | null
@@ -745,7 +757,7 @@ function NodeList({ view, authed, group, onGroup, sort, onSort, onReverseSort, m
   }, [current, group, onGroup])
   return (
     <>
-      {(total > 0 || favoritesOnly) && (
+      {(total > 0 || favoritesOnly || issues.filter) && (
         <div data-node-toolbar className="-mt-2 mb-3 flex items-start justify-end gap-3">
           {showTabs && groups.length > 0 && (
             <div role="group" aria-label="分组" className="-ml-1 mr-auto flex min-w-0 gap-1 overflow-x-auto p-1">
@@ -756,7 +768,7 @@ function NodeList({ view, authed, group, onGroup, sort, onSort, onReverseSort, m
                   aria-pressed={current === value}
                   size="sm"
                   variant={current === value ? "secondary" : "ghost"}
-                  className="group-tab shrink-0"
+                  className="group-tab shrink-0 max-sm:px-2"
                   onClick={() => onGroup(value)}
                 >
                   {label}
@@ -765,8 +777,9 @@ function NodeList({ view, authed, group, onGroup, sort, onSort, onReverseSort, m
               ))}
             </div>
           )}
+          <NodeIssueMenu {...issues} />
           <Button type="button" size="sm" variant={favoritesOnly ? "secondary" : "outline"}
-            className="tap tap-8 mt-1" data-favorites-only="" aria-pressed={favoritesOnly}
+            className="tap tap-8 mt-1 max-sm:gap-1 max-sm:has-[>svg]:px-2" data-favorites-only="" aria-pressed={favoritesOnly}
             aria-label={`只看收藏，当前范围 ${favoriteCount} 台`}
             title={favoritesOnly ? "取消只看收藏" : "只看收藏"} onClick={() => onFavoritesOnly(!favoritesOnly)}>
             <Star aria-hidden="true" className={favoritesOnly ? "fill-current text-[var(--chart-8)]" : "text-muted-foreground"} />
@@ -777,7 +790,13 @@ function NodeList({ view, authed, group, onGroup, sort, onSort, onReverseSort, m
           <NodeSortMenu choice={sort} onPick={onSort} onReverse={onReverseSort} />
         </div>
       )}
-      {total === 0 ? (
+      {issues.filter && (
+        <div className="mb-3 flex flex-wrap items-center gap-3">
+          <OverviewReset filter={{ issue: issueLabel(issues.filter) }} count={shown.length} onClear={() => issues.onPick(null)} />
+          {!shown.length && <span role="status" className="text-sm text-muted-foreground">当前范围内没有符合该条件的节点</span>}
+        </div>
+      )}
+      {issues.filter && !shown.length ? null : total === 0 ? (
         <p className="py-16 text-center text-sm text-muted-foreground">还没有节点</p>
       ) : favoritesOnly && !shown.length ? (
         <div className="py-10 text-center text-sm text-muted-foreground">

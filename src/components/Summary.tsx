@@ -25,13 +25,14 @@ function QuickAction({ filter, onPick, children, hint }: {
 }
 
 export function OverviewReset({ filter, count, onClear }: {
-  filter: OverviewFilter | "favorites"
+  filter: OverviewFilter | "favorites" | { issue: string }
   count: number
   onClear: () => void
 }) {
-  const label = filter === "favorites" ? "只看收藏" : overviewLabels[filter.kind]
+  const label = filter === "favorites" ? "只看收藏" : "issue" in filter ? filter.issue : overviewLabels[filter.kind]
   return (
     <button type="button" className="tap tap-8 inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-secondary px-2 py-1 text-xs font-medium text-secondary-foreground hover:bg-accent focus-visible:outline-2"
+      data-issue-reset={typeof filter === "object" && "issue" in filter ? "" : undefined}
       aria-label={`清除概览筛选，${label} ${count} 台`} onClick={onClear}>
       {label}{filter !== "favorites" && ` · ${count} 台`}<X aria-hidden="true" className="size-3.5" />
     </button>
@@ -210,7 +211,7 @@ function BusiestBlock({ fleet, onPick }: { fleet: Fleet; onPick?: PickOverview }
 const specificationHeadings = { arch: "架构", virt: "虚拟化", os: "操作系统", cpu: "CPU" } as const
 const specificationFields = Object.keys(specificationHeadings) as SpecificationFilter["field"][]
 
-export function NodeOverview({ nodes, specificationNodes, specification, onSpecification, filter, onFilter, onClearFavorites, finance, searching, billingRates }: {
+export function NodeOverview({ nodes, specificationNodes, specification, onSpecification, filter, onFilter, onClearFavorites, issueReset, finance, searching, billingRates }: {
   nodes: Node[]
   specificationNodes: Node[]
   specification: SpecificationFilter | null
@@ -218,6 +219,7 @@ export function NodeOverview({ nodes, specificationNodes, specification, onSpeci
   filter: OverviewFilter | null
   onFilter: (filter: OverviewFilter | null) => void
   onClearFavorites?: () => void
+  issueReset?: ReactNode
   finance: boolean
   searching: boolean
   billingRates: ReturnType<typeof useBillingRates>
@@ -247,10 +249,11 @@ export function NodeOverview({ nodes, specificationNodes, specification, onSpeci
   return (
     <section className="summary-cards" aria-labelledby="summary-overview-title" data-summary-overview="">
       <div className="summary-top">
-        {filter || onClearFavorites ? (
+        {filter || onClearFavorites || issueReset ? (
           <div className="summary-heading flex flex-wrap items-center gap-3">
             <h2 id="summary-overview-title">节点概览</h2>
             {filter && <OverviewReset filter={filter} count={nodes.length} onClear={() => onFilter(null)} />}
+            {issueReset}
             {onClearFavorites && <OverviewReset filter="favorites" count={nodes.length} onClear={onClearFavorites} />}
           </div>
         ) : <h2 id="summary-overview-title" className="summary-heading">节点概览</h2>}

@@ -24,6 +24,7 @@
 | 模块 | 文件入口 |
 |---|---|
 | 页面、筛选、排序与详情入口 | `src/App.tsx`；`src/components/DetailLoader.tsx`；`src/lib/search.ts`；`src/lib/node-sort.ts`；`src/lib/node-marks.ts` |
+| 异常节点筛选 | `src/lib/node-issues.ts`；`src/components/NodeIssues.tsx` |
 | 节点横向对比 | `src/components/NodeCompare.tsx`；`src/components/ComparePanel.tsx`；`src/components/CompareHistory.tsx` |
 | 公开接口、实时更新与降级 | `src/lib/api.ts`；`src/lib/transport.ts` |
 | 3D / 2D 地图、流向、信标与地区 | `src/components/Globe.tsx`；`src/components/NodeMapLink.tsx`；`src/lib/globe.ts`；`src/lib/map.ts`；`src/lib/map-flow.ts`；`src/lib/world.ts` |
@@ -72,7 +73,7 @@
 - Monitor 1.4.1 增加 `swap_used`、`tcp`、`udp`、`procs` 历史字段。新增序列是区间均值，
   计数由 Hub 取整；零值有效，缺失或非法值保留断点，旧 Hub 缺字段时隐藏对应图并提示。
   TCP / UDP 独立处理缺测、共用一图；计数轴使用整数，Swap 量程覆盖当前容量和历史峰值。
-- 概览读数、预算和节点列表共用顶部分组 → 地图筛选 → 搜索 → 系统条目 → 概览快捷筛选 → 只看收藏后的结果；地图保留当前顶部分组的全部节点与地区。
+- 概览读数、预算和节点列表共用顶部分组 → 地图筛选 → 搜索 → 系统条目 → 概览快捷筛选 → 只看收藏 → 异常筛选后的结果；地图保留当前顶部分组的全部节点与地区。
   离线、已过期随状态更新，最忙节点、最近到期锁定点击时的节点 ID。空结果也要保留快捷筛选清除入口。
   系统条目按前三层筛选结果计数，筛选与计数共用分类规则。预算排除零价和一次性买断；最近到期独立于价格和汇率，
   排除无有效到期信息及一次性买断。7 天内到期台数在悬停提示中显示，包含今天及第 7 天。
@@ -83,6 +84,7 @@
   不能仅凭取整的 `scrollWidth/clientWidth` 判定未裁切。
 - 收藏与置顶按节点 ID 分别保存在访客浏览器，五种布局共用。只看收藏可与其他筛选叠加，刷新后关闭，空结果仍可退出。
   置顶只影响排序后的列表，两区内部各自保留原顺序。
+- 异常按离线、在线 CPU / 内存 / 硬盘占用及有效本周期流量使用率判断，用量阈值为 90%。总台数去重，读数恢复自动移出，空结果可清除。
 - 五种布局可跨分组按选取顺序对比 2～4 台节点。完整快照移除的节点不可继续显示。历史按时间戳对齐，各自按桶宽保留断点，延迟按任务 ID 匹配。
 - 排序作用于筛选后的节点列表，五种布局共用入口。首次及并列沿用后台顺序，条件和方向保存在访客浏览器。
   八种排序支持双向切换，缺值在两个方向都置底。CPU、内存、磁盘切换方向沿用选中时的读数，「重新排序」更新读数。
@@ -119,6 +121,7 @@
   详情脚本加载或地图关闭时地区筛选修改选第四项；延迟线形与缺桶修改还需运行 `node tools/verify_latency_options.mjs`。
   Summary 从当前目录的 `dist/` 读取，HTTP 端口默认 5321、CDP 为端口 + 4000；占用时换一个同时可用的端口。
   预算专项可用 `node tools/verify_summary.mjs 5321 --custom-only`，不能省略前面的端口参数。
+  异常专项可用 `node tools/verify_summary.mjs 5321 --issues-only`，覆盖分类、叠加筛选、实时恢复和五种布局。
   对比专项可用 `node tools/verify_summary.mjs 5321 --compare-only`，覆盖选择、费用、历史曲线与手机横滑。
   排序专项可用 `node tools/verify_summary.mjs 5321 --sort-only`，覆盖收藏、置顶、实时读数、筛选、持久化和桌面与手机菜单。
   图表工具可用 `SHOT_DIR` 指定新的证据目录；汇率工具的第一个参数可指定证据父目录。

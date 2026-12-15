@@ -2,6 +2,7 @@ import { Suspense, useEffect, useState } from "react"
 import { ArrowDown, ArrowUp, ChevronRight } from "lucide-react"
 
 import { deployed, NodeLocation, NodeMarkButtons } from "@/components/NodeCard"
+import { NodeIssueLine } from "@/components/NodeIssues"
 import { useCompareNode } from "@/components/NodeCompare"
 import { useLinkedNode } from "@/components/NodeMapLink"
 import { DetailLoader } from "@/components/DetailLoader"
@@ -207,6 +208,7 @@ function Row({ node, marks, ipv4A, span, open, onToggle, onOpenDetail, onWarm, h
               <NodeOsIcon os={node.os} kernel={node.kernel} className="col-start-2 row-start-2 ml-0.5 xl:hidden" />
               <NodeMarkButtons node={node} marks={marks} className="col-start-3 row-start-2 -my-1 -mr-1" />
             </div>
+            <NodeIssueLine id={node.id} />
           </div>
         </td>
         <td className={`${colCls("os")} ${CELL} ${node.os ? "" : "text-muted-foreground"}`}>

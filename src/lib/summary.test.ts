@@ -2,6 +2,7 @@
 // 跑法同另外两个：`npm test`（Node 自己剥类型，不需要 runner）。
 // 没有任何东西 import 它，所以不进 bundle。
 import { expirationsOf, filterByOverview, filterBySpecification, nodeStatistics, summarize, type Fleet, type SpecificationFilter } from "./summary.ts"
+import { issueView } from "./node-issues.ts"
 import type { Node } from "./api.ts"
 
 let failed = 0
@@ -33,6 +34,22 @@ const metrics = (over: Partial<NonNullable<Node["metrics"]>> = {}) => ({
   swap_total: 0, swap_used: 0, disk_total: 1, disk_used: 0, net_rx: 0, net_tx: 0,
   total_rx: 0, total_tx: 0, month_rx: 0, month_tx: 0, tcp: 0, udp: 0, procs: 0, ...over,
 })
+
+// 阈值按原始读数判定。离线保留有效周期用量，忽略旧的资源读数。
+const hot = metrics({ cpu: 90, mem_total: 10, mem_used: 9, disk_total: 10, disk_used: 9 })
+const issueNodes = [
+  node(1, { online: true, metrics: hot, traffic_limit: 100, month_used: 90 }),
+  node(2, { metrics: hot, traffic_limit: 100, month_rx: 110 }),
+  node(3, { online: true, metrics: metrics({ cpu: 89.99, disk_total: 0, disk_used: 99 }), month_tx: 100 }),
+  node(4, { online: true, traffic_limit: 100, month_tx: 100, missingUsage: true }),
+  node(5, { online: true, traffic_limit: 100, month_tx: 100, month_rx: 80, traffic_mode: "down" }),
+  node(6, { online: true, traffic_limit: 100, month_tx: 100, month_used: 0 }),
+]
+const issues = issueView(issueNodes, "all")
+eq(issues.counts, { all: 2, offline: 1, cpu: 1, memory: 1, disk: 1, traffic: 2 }, "异常多项去重、缺测和无上限不误判")
+eq(issues.reasons.get(2), ["离线", "流量 110%"], "离线不使用旧资源，超额流量不截断")
+eq(issueView(issueNodes, "memory").shown.map(n => n.id), [1], "单项异常按最新读数匹配")
+eq(issueView(issueNodes, null).shown, issueNodes, "关闭异常筛选保留全部节点和顺序")
 
 const empty: Fleet = {
   total: 0, online: 0, dayRx: 0, dayTx: 0, totalRx: 0, totalTx: 0,

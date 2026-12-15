@@ -1,5 +1,5 @@
 // 验收节点概览的两种模式、统计口径、筛选、主题与响应式排版。
-// 用法：node tools/verify_summary.mjs [port] [--custom-only | --sort-only | --compare-only | --issues-only | --preview]
+// 用法：node tools/verify_summary.mjs [port] [--custom-only | --sort-only | --compare-only | --issues-only | --renewals-only | --preview]
 import { createServer } from 'node:http'
 import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { extname, join, normalize } from 'node:path'
@@ -13,6 +13,7 @@ const CUSTOM_ONLY = process.argv.includes('--custom-only')
 const SORT_ONLY = process.argv.includes('--sort-only')
 const COMPARE_ONLY = process.argv.includes('--compare-only')
 const ISSUES_ONLY = process.argv.includes('--issues-only')
+const RENEWALS_ONLY = process.argv.includes('--renewals-only')
 const PREVIEW = process.argv.includes('--preview')
 const CDP_PORT = PORT + 4000
 const OUTPUT = PREVIEW ? null : mkdtempSync(join(tmpdir(), 'monitor-summary-'))
@@ -191,6 +192,18 @@ const OVERVIEW = {
   }),
 }
 
+const RENEWALS = { nodes: OVERVIEW.nodes.map((node, index) => {
+  const [price, billing_cycle, expires_in, currency = 'CNY'] = [
+    [36, 'monthly', -2], [12, 'monthly', 0, 'USD'], [138, 'quarterly', 2], [348, 'yearly', 7],
+    [0, 'monthly', 7], [29, 'monthly', 12], [18, 'monthly', 30], [80, 'monthly', 31],
+    [120, '12m', 90], [33, 'monthly', null], [199, 'once', 3], [0, '', null],
+  ][index]
+  const now = new Date()
+  const expires_at = expires_in === null ? null :
+    new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate() + expires_in)).toISOString().slice(0, 10)
+  return { ...node, price, currency, billing_cycle, expires_in, expires_at }
+}) }
+
 const ISSUES = { nodes: OVERVIEW.nodes.map(node => {
   switch (node.id) {
     case 601: return { ...node, metrics: { ...node.metrics, cpu: 94, disk_used: 120 * GB } }
@@ -202,7 +215,7 @@ const ISSUES = { nodes: OVERVIEW.nodes.map(node => {
 }) }
 
 const VARIANTS = { mixed: MIXED, down: ALL_DOWN, tied: TIED, free: NO_PRICE, exotic: EXOTIC, rare: RARE_CURRENCY_FLEET, unknownonly: { nodes: [EXOTIC.nodes[0]] }, once: ONCE_ONLY, long: LONG_KB, maxkb: MAX_KB, maxmb: MAX_MB, bigmoney: BIG_MONEY,
-  overview: OVERVIEW, compare: OVERVIEW, issues: ISSUES,
+  overview: OVERVIEW, compare: OVERVIEW, issues: ISSUES, renewals: RENEWALS,
   expiry: { nodes: EXPIRY_NODES }, expiredonly: { nodes: [EXPIRY_NODES[0]] }, noexpiry: { nodes: [EXPIRY_NODES[6]] },
   ...Object.fromEntries([0, 2, 3, 6, 7, 8].map((days) => [`expiry${days}`, { nodes: [base(200, '边界节点', { expires_in: days })] }])),
   customcycles: CUSTOM_CYCLES, cycle2: { nodes: [CUSTOM_CYCLES.nodes[0]] }, cycle60: { nodes: [CUSTOM_CYCLES.nodes[1]] }, cycle1200: { nodes: [CUSTOM_CYCLES.nodes[2]] }, cycle12: { nodes: [CUSTOM_CYCLES.nodes[3]] }, cycleyear: { nodes: [CUSTOM_CYCLES.nodes[4]] },
@@ -242,8 +255,8 @@ function compareHistory(id, hours, series) {
   return { [series]: samples, step, probes: { 1: '上海电信', 2: '上海电信' } }
 }
 
-let config = PREVIEW ? { listTop: 'bothBudget' } : {}
-let variant = PREVIEW ? (ISSUES_ONLY ? 'issues' : 'overview') : 'mixed'
+let config = PREVIEW ? { listTop: 'bothBudget', exchangeRates: RENEWALS_ONLY ? 'USD=7' : '' } : {}
+let variant = PREVIEW ? (RENEWALS_ONLY ? 'renewals' : ISSUES_ONLY ? 'issues' : 'overview') : 'mixed'
 
 /* ------------------------------------------------------------------ 伺服 */
 
@@ -259,7 +272,7 @@ const server = createServer((req, res) => {
     return json({ variant })
   }
   if (path.startsWith('/api/')) {
-    if (path === '/api/me') return json({ authed: false, github: false, public_page: true, site: `http://127.0.0.1:${PORT}`, site_name: PREVIEW || variant === 'overview' || variant === 'compare' || variant === 'issues' ? 'Monitor M · 演示' : '概览校验' })
+    if (path === '/api/me') return json({ authed: false, github: false, public_page: true, site: `http://127.0.0.1:${PORT}`, site_name: PREVIEW || variant === 'overview' || variant === 'compare' || variant === 'issues' || variant === 'renewals' ? 'Monitor M · 演示' : '概览校验' })
     if (path === '/api/nodes') return json(VARIANTS[variant])
     if (path.endsWith('/config')) return json(config)
     if (path === '/api/version') return json({ version: '1.4.0' })
@@ -437,7 +450,7 @@ const PROBE = `JSON.stringify((() => {
     panelHeight: panelBounds?.height ?? null,
     panelBottom: panelBounds?.bottom ?? null,
     headings: panel ? [...panel.querySelectorAll('h2')].map((heading) => heading.innerText) : [],
-    overviewTitleAboveMetrics: !!overviewHeading && overviewHeading.nextElementSibling === metricGroup,
+    overviewTitleAboveMetrics: !!overviewHeading && overviewHeading.closest('.summary-heading')?.nextElementSibling === metricGroup && bounds(overviewHeading).bottom <= bounds(metricGroup).top,
     headingSpacing: [
       titleSpacing(overviewHeading, metricGroup, top),
       titleSpacing(systemHeading, resourceGroup, systemInfo, resourceGroup?.querySelector('.summary-resource-reading > span')),
@@ -657,7 +670,7 @@ const click = async (selector, text, touch = false) => {
 }
 
 /* 概览快捷筛选：鼠标、键盘、触屏与空结果。 */
-if (!ISSUES_ONLY && !COMPARE_ONLY && !CUSTOM_ONLY && !SORT_ONLY) try {
+if (!RENEWALS_ONLY && !ISSUES_ONLY && !COMPARE_ONLY && !CUSTOM_ONLY && !SORT_ONLY) try {
   const quick = (kind) => `[data-quick-filter="${kind}"]`
   const reset = '[data-overview-result] button'
   const summaryConfig = { listTop: 'bothBudget', themeMode: 'light', cardStyle: 'detailed' }
@@ -712,7 +725,7 @@ if (!ISSUES_ONLY && !COMPARE_ONLY && !CUSTOM_ONLY && !SORT_ONLY) try {
   await send('Emulation.setDeviceMetricsOverride', WIDE)
 }
 
-if (!ISSUES_ONLY && !COMPARE_ONLY && !CUSTOM_ONLY && !SORT_ONLY) {
+if (!RENEWALS_ONLY && !ISSUES_ONLY && !COMPARE_ONLY && !CUSTOM_ONLY && !SORT_ONLY) {
 /* 1) 默认（后台没存过：GET config 回 {}）→ 出厂默认「两个都显示·概览卡片价值版」 */
 {
   const dom = await render({}, 'default')
@@ -1261,7 +1274,7 @@ let classicNet = null
 }
 
 /* 14) Hub 自定义月数：真实 DOM 的月摊、最近到期、标准别名与当前分组。 */
-if (!ISSUES_ONLY && !COMPARE_ONLY && !SORT_ONLY) {
+if (!RENEWALS_ONLY && !ISSUES_ONLY && !COMPARE_ONLY && !SORT_ONLY) {
   const texts = (dom) => ['月度预算', '最近到期'].map((title) => block(dom, title).text)
   const solo = new Map()
   for (const [name, v, monthly, days, nodeName] of [
@@ -1334,7 +1347,7 @@ if (!ISSUES_ONLY && !COMPARE_ONLY && !SORT_ONLY) {
 }
 
 /* 15) 到期提醒：真实边界、四套配色、价格/汇率独立、过期、长名称与搜索筛选。 */
-if (!ISSUES_ONLY && !COMPARE_ONLY && !SORT_ONLY) {
+if (!RENEWALS_ONLY && !ISSUES_ONLY && !COMPARE_ONLY && !SORT_ONLY) {
   for (const gruvbox of [false, true]) {
     for (const dark of [false, true]) {
       const cpuColors = gruvbox ? ["rgb(80, 72, 64)", "rgb(182, 170, 145)"] : ["rgb(72, 74, 71)", "rgb(170, 166, 154)"]
@@ -1394,7 +1407,7 @@ if (!ISSUES_ONLY && !COMPARE_ONLY && !SORT_ONLY) {
 }
 
 /* 节点收藏与置顶共用列表工具栏。测试只改当前临时浏览器的偏好。 */
-if (!ISSUES_ONLY && !COMPARE_ONLY && !CUSTOM_ONLY) try {
+if (!RENEWALS_ONLY && !ISSUES_ONLY && !COMPARE_ONLY && !CUSTOM_ONLY) try {
   const mark = (id, key) => `[data-node-id="${id}"][data-node-mark="${key}"]`
   const only = '[data-favorites-only]'
   const active = (selector) => evalJS(`document.querySelector('${selector}')?.getAttribute('aria-pressed') === 'true'`)
@@ -1487,7 +1500,7 @@ if (!ISSUES_ONLY && !COMPARE_ONLY && !CUSTOM_ONLY) try {
 }
 
 /* 16) 列表排序：各条件、实时数据、筛选、持久化及触屏菜单。 */
-if (!ISSUES_ONLY && !COMPARE_ONLY && !CUSTOM_ONLY) try {
+if (!RENEWALS_ONLY && !ISSUES_ONLY && !COMPARE_ONLY && !CUSTOM_ONLY) try {
   const label = () => evalJS(`document.querySelector('[data-node-sort]')?.getAttribute('aria-label')`)
   const openMenu = () => evalJS(`document.querySelector('[data-node-sort]')?.getAttribute('aria-expanded') === 'true'`)
   const pick = async (text) => {
@@ -1615,7 +1628,7 @@ if (!ISSUES_ONLY && !COMPARE_ONLY && !CUSTOM_ONLY) try {
 }
 
 /* 横向对比：先验收选择、跨分组和实时读数，再检查独立时间桶与触屏滚动。 */
-if (!ISSUES_ONLY && !CUSTOM_ONLY && !SORT_ONLY) try {
+if (!RENEWALS_ONLY && !ISSUES_ONLY && !CUSTOM_ONLY && !SORT_ONLY) try {
   const suite = { listTop: 'bothBudget', cardStyle: 'detailed', themeMode: 'light', exchangeRates: 'USD=7.5' }
   const toggle = '[data-compare-mode]'
   const view = '[data-compare-view]'
@@ -1744,7 +1757,7 @@ if (!ISSUES_ONLY && !CUSTOM_ONLY && !SORT_ONLY) try {
   await send('Emulation.setDeviceMetricsOverride', WIDE)
 }
 
-if (!CUSTOM_ONLY && !SORT_ONLY && !COMPARE_ONLY) try {
+if (!RENEWALS_ONLY && !CUSTOM_ONLY && !SORT_ONLY && !COMPARE_ONLY) try {
   const suite = { listTop: 'bothBudget', cardStyle: 'detailed', themeMode: 'light' }
   const showList = () => evalJS("window.scrollBy(0, document.querySelector('[data-node-toolbar]').getBoundingClientRect().top - 82)")
   const pick = async (kind, touch = false) => {
@@ -1834,6 +1847,87 @@ if (!CUSTOM_ONLY && !SORT_ONLY && !COMPARE_ONLY) try {
   await send('Emulation.setDeviceMetricsOverride', WIDE)
 }
 
+if (!CUSTOM_ONLY && !SORT_ONLY && !COMPARE_ONLY && !ISSUES_ONLY) try {
+  const suite = { listTop: 'bothBudget', themeMode: 'light', exchangeRates: 'USD=7' }
+  const open = '[data-renewals]'
+  const close = '[aria-label="关闭费用与续费"]'
+  const toggle = '[data-renewal-node="602"] button'
+  const rowIds = () => evalJS(`[...document.querySelectorAll('[data-renewal-node]')].map(row => row.dataset.renewalNode).join()`)
+  const totals = () => evalJS(`[...document.querySelectorAll('[data-renewal-metric]')].map(m => m.children[1].textContent).join('|')`)
+  const pick = (key, touch = false) => click(`[data-renewal-filter="${key}"]`, null, touch)
+  const wide = { ...WIDE, width: 1320, height: 920 }
+  await send('Emulation.setDeviceMetricsOverride', wide)
+  await render(suite, 'renewals', 'renewals')
+  await capture('renewals-entry', '.summary-top')
+  await click(open)
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 4, y: 4 })
+  await capture('renewals-desktop')
+  check('续费：月度、年化与两档整期续费估算', await totals() === '≈¥365.00|≈¥4,380.00|≈¥570.00|≈¥617.00', await totals())
+  check('续费：一次性不提供处理按钮，未填价格仍可处理', await evalJS(`!document.querySelector('[data-renewal-node="611"] button') &&
+    !!document.querySelector('[data-renewal-node="605"] button') && document.querySelector('[data-renewal-metric="7 天内待续费"]').textContent.includes('1 台未计价')`))
+  await pick('expired')
+  check('续费：过期单列', await rowIds() === '601')
+  await pick('month')
+  check('续费：30 天内含边界，排除一次性、已过期和未定日期', await rowIds() === '602,603,604,605,606,607')
+  await pick('week')
+  check('续费：今天到第七天，含缺价与同日到期', await rowIds() === '602,603,604,605')
+  await click(toggle)
+  check('续费：标记后从待续费移出，预算不变', await rowIds() === '603,604,605' && await totals() === '≈¥365.00|≈¥4,380.00|≈¥486.00|≈¥533.00')
+  await press('Escape','Escape',27)
+  check('续费：Esc 关闭，焦点回到入口', await evalJS(`document.activeElement.matches('${open}')`))
+  await render(suite, 'renewals-saved', 'renewals')
+  await click(open)
+  await pick('done')
+  check('续费：刷新保留已处理记录', await rowIds() === '602')
+  await click(toggle)
+  check('续费：撤销恢复待处理，空清单禁用导出', await rowIds() === '' && await evalJS("document.querySelector('[data-renewal-export]').disabled"))
+  await pick('all')
+  await click('[aria-label="搜索节点或分组"]')
+  await send('Input.insertText', { text: '欧洲' })
+  await sleep(180)
+  check('续费：面板搜索不改变首页预算范围', await rowIds() === '606,607,608' && (await totals()).startsWith('≈¥365.00|'))
+  await send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: OUTPUT })
+  await click('[data-renewal-export]')
+  const csvPath = join(OUTPUT, 'Monitor-M-费用与续费.csv')
+  for (let i = 0; i < 20 && !existsSync(csvPath); i++) await sleep(100)
+  const csv = readFileSync(csvPath, 'utf8')
+  check('续费：CSV 仅导出匹配条目', csv.startsWith('\uFEFF') && csv.split('\r\n').length === 4 && csv.includes('Frankfurt') && !csv.includes('Tokyo'))
+  await click(close)
+  await clickGroup('亚太')
+  await click(open)
+  check('续费：跟随首页筛选范围', await rowIds() === '601,602,603,604,605' && (await totals()).startsWith('≈¥195.00|'))
+  await click(close)
+  await render({listTop:'both'}, 'renewals-basic', 'renewals')
+  check('续费：非预算版隐藏入口', await evalJS(`!document.querySelector('${open}')`))
+  for (const width of [1024, 390, 320]) {
+    const mobile = width < 640
+    await send('Emulation.setDeviceMetricsOverride', { width, height: 844, mobile, deviceScaleFactor: mobile ? 2 : 1 })
+    await send('Emulation.setTouchEmulationEnabled', { enabled: mobile })
+    await render({ ...suite, gruvboxOn: width === 320, themeMode: width === 390 ? 'light' : 'dark' }, 'renewals-'+width, 'renewals')
+    await click(open, null, mobile)
+    await pick('week', mobile)
+    await capture('renewals-'+width)
+    check(`续费：${width}px 读数、条目和操作完整`, await evalJS(`(() => {
+      const panel = document.querySelector('[data-renewal-panel]')
+      const r = panel.getBoundingClientRect()
+      const tabs = panel.querySelector('[aria-label="续费筛选"]')
+      return tabs.scrollWidth <= tabs.clientWidth && r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth &&
+        [...panel.querySelectorAll('[data-renewal-metric], [data-renewal-node], [data-renewal-node] button')].every(el=>el.scrollWidth <= el.clientWidth) &&
+        panel.scrollWidth <= panel.clientWidth && panel.children[1].scrollWidth <= panel.children[1].clientWidth
+    })()`))
+    await click(toggle, null, mobile)
+    await pick('done', mobile)
+    check(`续费：${width}px 处理与切换`, await rowIds() === '602')
+    await click(toggle, null, mobile)
+    await click(close, null, mobile)
+  }
+} catch (error) {
+  check('续费专项执行完整', false, String(error.stack ?? error))
+} finally {
+  await send('Emulation.setTouchEmulationEnabled', { enabled: false })
+  await send('Emulation.setDeviceMetricsOverride', WIDE)
+}
+
 ws.close()
 chrome.kill()
 server.close()
@@ -1841,7 +1935,7 @@ server.close()
 const failed = results.filter((r) => !r.ok)
 const reportPath = join(OUTPUT, 'report.json')
 writeFileSync(reportPath, JSON.stringify({
-  startedAt, finishedAt: new Date().toISOString(), workspace: process.cwd(), port: PORT, customOnly: CUSTOM_ONLY, sortOnly: SORT_ONLY, compareOnly: COMPARE_ONLY, issuesOnly: ISSUES_ONLY,
+  startedAt, finishedAt: new Date().toISOString(), workspace: process.cwd(), port: PORT, customOnly: CUSTOM_ONLY, sortOnly: SORT_ONLY, compareOnly: COMPARE_ONLY, issuesOnly: ISSUES_ONLY, renewalsOnly: RENEWALS_ONLY,
   fixtureDate: FIXTURE_DATE, customCycleConfig: CUSTOM_CYCLE_CONFIG, customCycleNodes: CUSTOM_CYCLES.nodes,
   passed: results.length - failed.length, failed: failed.length, results, evidence,
 }, null, 2))

@@ -104,10 +104,16 @@ function monthlyAtRate(node: Node, fx: number): number {
   return (node.price * fx) / cycleMonthsOf(node.billing_cycle)
 }
 
-export function monthlyCostOf(node: Node, rates: Record<string, number>): number | null {
+/** 单个完整计费周期的参考价。续费清单不使用已摊销或显示时取整的月费反推。 */
+export function periodCostOf(node: Node, rates: Record<string, number>): number | null {
   const currency = recurringCurrency(node)
   const fx = currency === null ? undefined : rateOf(currency, rates)
-  return fx === undefined ? null : monthlyAtRate(node, fx)
+  return fx === undefined ? null : node.price * fx
+}
+
+export function monthlyCostOf(node: Node, rates: Record<string, number>): number | null {
+  const cost = periodCostOf(node, rates)
+  return cost === null ? null : cost / cycleMonthsOf(node.billing_cycle)
 }
 
 export type Budget = {

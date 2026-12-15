@@ -30,6 +30,7 @@
 | 3D / 2D 地图、流向、信标与地区 | `src/components/Globe.tsx`；`src/components/NodeMapLink.tsx`；`src/lib/globe.ts`；`src/lib/map.ts`；`src/lib/map-flow.ts`；`src/lib/world.ts` |
 | 首页节点卡片与延迟图 | `src/components/NodeCard.tsx`；`src/components/Latency.tsx` |
 | 详情图表、路径与历史请求 | `src/components/NodeDetail.tsx`；`src/components/Chart.tsx`；`src/components/ChartTooltip.tsx`；`src/lib/chart-path.ts`；`src/lib/resource-history.ts`；`src/lib/history.ts`；`src/lib/ranges.ts` |
+| 费用与续费 | `src/components/RenewalDialog.tsx`；`src/lib/renewals.ts` |
 | 概览、预算与读数宽度 | `src/components/Summary.tsx`；`src/lib/summary.ts`；`src/lib/money.ts`；`src/lib/speed-history.ts` |
 | 自动汇率、离线报价与币种清单 | `src/lib/exchange-rates.ts`；`src/lib/use-exchange-rates.ts`；`src/lib/exchange-rates-snapshot.ts`；`src/lib/currency-codes.ts` |
 | 设置、默认值与校验 | `theme.json`；`src/lib/site-settings.ts`；`src/lib/theme-config.ts`；`scripts/check-config.mjs` |
@@ -82,6 +83,7 @@
 - 月度预算按周期月数摊销；支持 `1m`–`1200m`。最近到期优先使用 Hub 的 `expires_in`，
   缺少天数时兼容旧 Hub 的 `expires_at`。无效或空周期保留按月付回退。大额读数须检查真实文字宽度，
   不能仅凭取整的 `scrollWidth/clientWidth` 判定未裁切。
+- 计费版续费清单沿用首页预算范围，7 天、30 天含首尾，仅计未处理节点下一整期价格。处理标记按节点 ID 和到期日保存在访客浏览器，不改变首页预算和到期提醒。
 - 收藏与置顶按节点 ID 分别保存在访客浏览器，五种布局共用。只看收藏可与其他筛选叠加，刷新后关闭，空结果仍可退出。
   置顶只影响排序后的列表，两区内部各自保留原顺序。
 - 异常按离线、在线 CPU / 内存 / 硬盘占用及有效本周期流量使用率判断，用量阈值为 90%。总台数去重，读数恢复自动移出，空结果可清除。
@@ -120,6 +122,7 @@
   资源 / 延迟图修改选第一项，概览 / 预算 / 筛选 / 读数布局修改选第二项，汇率修改选第三项。
   详情脚本加载或地图关闭时地区筛选修改选第四项；延迟线形与缺桶修改还需运行 `node tools/verify_latency_options.mjs`。
   Summary 从当前目录的 `dist/` 读取，HTTP 端口默认 5321、CDP 为端口 + 4000；占用时换一个同时可用的端口。
+  续费专项可用 `node tools/verify_summary.mjs 5321 --renewals-only`，覆盖整期估算、标记撤销、搜索导出及窄屏操作。
   预算专项可用 `node tools/verify_summary.mjs 5321 --custom-only`，不能省略前面的端口参数。
   异常专项可用 `node tools/verify_summary.mjs 5321 --issues-only`，覆盖分类、叠加筛选、实时恢复和五种布局。
   对比专项可用 `node tools/verify_summary.mjs 5321 --compare-only`，覆盖选择、费用、历史曲线与手机横滑。

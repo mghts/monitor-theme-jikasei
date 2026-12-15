@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react"
 import { ArrowDown, ArrowDownRight, ArrowUp, X } from "lucide-react"
 
+import { RenewalDialog } from "@/components/RenewalDialog"
 import type { Node } from "@/lib/api"
 import { bytes, rate } from "@/lib/format"
 import { budgetOf, cny, fxNote } from "@/lib/money"
@@ -249,12 +250,13 @@ export function NodeOverview({ nodes, specificationNodes, specification, onSpeci
   return (
     <section className="summary-cards" aria-labelledby="summary-overview-title" data-summary-overview="">
       <div className="summary-top">
-        {filter || onClearFavorites || issueReset ? (
+        {finance || filter || onClearFavorites || issueReset ? (
           <div className="summary-heading flex flex-wrap items-center gap-3">
             <h2 id="summary-overview-title">节点概览</h2>
             {filter && <OverviewReset filter={filter} count={nodes.length} onClear={() => onFilter(null)} />}
             {issueReset}
             {onClearFavorites && <OverviewReset filter="favorites" count={nodes.length} onClear={onClearFavorites} />}
+            {finance && <RenewalDialog nodes={nodes} rates={rates} budget={budget} fxHint={showFx ? note + fxHint : ""} />}
           </div>
         ) : <h2 id="summary-overview-title" className="summary-heading">节点概览</h2>}
         <div className="summary-metrics" data-finance={finance ? "" : undefined}>

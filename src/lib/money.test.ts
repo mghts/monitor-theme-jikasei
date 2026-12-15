@@ -2,6 +2,7 @@
 // 跑法同另外几个：`npm test`（Node 自己剥类型，不需要 runner）。
 // 没有任何东西 import 它，所以不进 bundle。
 import { budgetOf, cny, cycleDaysOf, cycleMonthsOf, fxNote, parseRateOverrides, FX_CNY, FX_REFERENCES } from "./money.ts"
+import { matchesRenewal, pendingTotal, renewalCsv, renewalRows } from "./renewals.ts"
 import type { Node } from "./api.ts"
 
 let failed = 0
@@ -224,6 +225,32 @@ for (const invalid of ["USD=0", "USD=-1", "USD=Infinity", "USD=NaN", "USD=0x10",
 const longOverride = "#" + "x".repeat(16376) + "\nUSD=7.1234"
 eq([Object.keys(parseRateOverrides(longOverride).rates).length, parseRateOverrides(longOverride).invalid], [0, 1], "超长配置整项拒绝，不能截出错误的USD=7")
 eq(Object.getPrototypeOf(overrides.rates), null, "自定义表不读取继承键")
+
+// 待续费按单次整期价格估算。与月度预算和到期提醒共用口径，但本地处理状态只影响待办。
+const renewalNodes = [
+  node({ id: 1, expires_in: 0, price: 120, currency: "USD", billing_cycle: "yearly" }),
+  node({ id: 2, expires_in: 7, price: 75, billing_cycle: "5m" }),
+  node({ id: 3, expires_in: 30, price: 1, currency: "XYZ" }),
+  node({ id: 4, expires_in: -1, price: 16 }),
+  node({ id: 5, expires_in: 2, billing_cycle: "once", price: 89 }),
+  node({ id: 6, expires_in: 3, price: 0 }),
+  node({ id: 7, expires_in: 31, price: 20 }),
+  node({ id: 8, expires_in: null, price: 11, name: '=SUM(2,3)', group: 'a"b' }),
+]
+const renewalRates = { CNY: 1, USD: 7 }
+const renewals = renewalRows(renewalNodes, renewalRates, new Map(), new Date(2026, 11, 30))
+eq(renewals.map(r => r.node.id), [4, 1, 6, 2, 3, 7, 5, 8], "按到期排序，买断和无到期日置底")
+eq(renewals.map(r => r.monthly), [16, 70, null, 15, null, 20, null, 11], "月费与整期价格分开，缺汇率不补零")
+eq(pendingTotal(renewals, "week"), { count: 3, omitted: 1, amount: 915 }, "今天和第七天按整期计入")
+eq(pendingTotal(renewals, "month"), { count: 4, omitted: 2, amount: 915 }, "第 30 天含缺汇率，排除过期、无日期、买断和第 31 天")
+eq(pendingTotal([renewals[2]], "week"), { count: 1, omitted: 1, amount: null }, "全部缺价不显示零元")
+eq(renewals[3].date, "2027-01-06", "仅有天数时按本地日历跨年估算")
+const processed = new Map([[2, "2027-01-06"]])
+const nextDay = renewalRows([node({id: 2, expires_in: 6}), node({id: 9, expires_in: 6})], renewalRates, processed, new Date(2026, 11, 31))
+eq(nextDay.map(r => matchesRenewal(r, "week")), [false, true], "同一到期日跨日保留处理状态，同名节点互不影响")
+eq(renewalRows([node({id: 2, expires_at: "2027-02-06", expires_in: 37})], renewalRates, processed)[0].done, false, "换期后自动恢复未处理")
+const exported = renewalCsv(renewals)
+eq(exported.includes(String.raw`"'=SUM(2,3)","a""b"`), true, "导出时文本防公式并转义双引号")
 
 if (failed) {
   console.error(`\n${failed} 处不符`)

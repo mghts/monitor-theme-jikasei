@@ -1,5 +1,6 @@
-import { useId, useLayoutEffect, useRef, useState } from "react"
+import { memo, useId, useLayoutEffect, useMemo, useRef, useState, type SVGProps } from "react"
 
+import { useLinkedChart } from "@/components/DetailTimeline"
 import { ChartTooltip } from "@/components/ChartTooltip"
 import { linePath } from "@/lib/chart-path"
 import { clockFor, quarters, timeTicks } from "@/lib/format"
@@ -154,19 +155,6 @@ export function TimeChart({
 
   // 用提示框的实际尺寸防止越界；线路显示状态或屏宽变化时也要重新测量。
   useLayoutEffect(() => {
-    const el = tip.current
-    if (!el) return
-    const read = () => {
-      const next = { w: el.offsetWidth, h: el.offsetHeight }
-      setTipSize((previous) => previous.w === next.w && previous.h === next.h ? previous : next)
-    }
-    const ro = new ResizeObserver(read)
-    ro.observe(el)
-    read()
-    return () => ro.disconnect()
-  }, [hover])
-
-  useLayoutEffect(() => {
     const el = box.current
     if (!el) return
     const read = () => setSize({ w: el.clientWidth, h: el.clientHeight })
@@ -179,22 +167,24 @@ export function TimeChart({
   const last = Math.max(0, rows.length - 1)
   const a = Math.min(Math.max(Math.round(from), 0), last)
   const b = Math.min(Math.max(to ?? last, a), last)
-  const view = rows.slice(a, b + 1)
-  const display = withTimeGaps(view, step)
+  const link = useLinkedChart(clipId, rows, setPointerY, step)
+  const range = link?.zoom
+  const view = useMemo(() => range ? rows.filter(row => row.ts >= range[0] && row.ts <= range[1])
+    : rows.slice(a, b + 1), [rows, a, b, range])
 
   const w = size.w
   const h = size.h
   const plotW = Math.max(1, w - left - RIGHT)
   const plotH = Math.max(1, h - TOP - BOTTOM)
-  const t0 = view.length ? view[0].ts : 0
-  const t1 = view.length ? view[view.length - 1].ts : 1
+  const t0 = range?.[0] ?? (view.length ? view[0].ts : 0)
+  const t1 = range?.[1] ?? (view.length ? view[view.length - 1].ts : 1)
   const span = Math.max(1, t1 - t0)
 
   // 刻度：零起点用 quarters(top)，自动档用数据量程取整齐步长。
-  const scale =
+  const scale = useMemo(() =>
     domain === "auto"
       ? niceScale(...(extentOf(view, series.map((s) => s.key)) ?? [0, 1]))
-      : { lo: 0, hi: top > 0 ? top : 1, ticks: quarters(top) }
+      : { lo: 0, hi: top > 0 ? top : 1, ticks: quarters(top) }, [domain, view, series, top])
   const yRange = Math.max(1e-9, scale.hi - scale.lo)
 
   const x = (ts: number) => left + ((ts - t0) / span) * plotW
@@ -202,7 +192,7 @@ export function TimeChart({
 
   const yLabel = yFormat ?? ((value: number) => String(Math.round(value * 10) / 10))
   const xTicks = view.length > 1 ? timeTicks(t0, t1).filter((t) => t >= t0 && t <= t1) : []
-  const clock = clockFor(hours)
+  const clock = clockFor(range ? span / 3_600_000 : hours)
   // 撞在一起的刻度标签直接丢掉（原来靠 recharts 的 minTickGap，这里自己算）：
   // 按 11px 的近似字宽排一遍，与前一个标签的右沿重叠就不画。
   const keptX: number[] = []
@@ -215,6 +205,206 @@ export function TimeChart({
     edge = cx + half
   }
 
+  const indexAt = (clientX: number, el: Element) => {
+    const rect = el.getBoundingClientRect()
+    const ratio = (clientX - rect.left) / Math.max(1, rect.width)
+    return timeIndexAtRatio(view, ratio)
+  }
+
+  // 悬停和正在拖选的两端也记时间；后台刷新替换数组时不会跳桶或越界。
+  const time = link ? link.cursor?.ts ?? null : hover
+  const sample = time === null || !view.length ? null : view[nearestTimeIndex(view, time)]
+  const hovered = link && sample?.ts !== time ? null : sample
+  const active = !link || link.cursor?.source === clipId || !!renderTooltip
+  const showTip = active && hovered && !link?.brush
+  useLayoutEffect(() => {
+    const el = tip.current
+    if (!el) return
+    const read = () => {
+      const next = { w: el.offsetWidth, h: el.offsetHeight }
+      setTipSize((previous) => previous.w === next.w && previous.h === next.h ? previous : next)
+    }
+    const ro = new ResizeObserver(read)
+    ro.observe(el)
+    read()
+    return () => ro.disconnect()
+  }, [showTip])
+
+
+  const payload = hovered
+    ? series.map((s) => ({
+        dataKey: s.key,
+        name: s.name,
+        color: s.color,
+        value: num(Array.isArray(hovered[s.key]) ? null : hovered[s.key]),
+        payload: hovered as unknown as Record<string, unknown>,
+      }))
+    : []
+  const zoomed = !!onZoom && (a > 0 || b < last)
+  const sel = link?.brush ?? (drag ? [Math.min(drag.from, drag.to), Math.max(drag.from, drag.to)] : null)
+
+  const localHandlers: SVGProps<SVGRectElement> = {
+    // `pan-y`：手机上竖着划仍然滚页面，只有横向拖才被这里接走。
+    style: onZoom ? { touchAction: "pan-y" } : undefined,
+    onMouseMove: (e) => {
+      if (view.length === 0) return
+      setHover(view[indexAt(e.clientX, e.currentTarget)].ts)
+      // 卡片要跟着鼠标走，所以纵坐标也记下来（原来是钉在图表顶端的）。
+      const rect = (e.currentTarget as SVGRectElement).getBoundingClientRect()
+      setPointerY(Math.min(Math.max(e.clientY - rect.top, 0), rect.height))
+    },
+    onMouseLeave: () => {
+      setHover(null)
+      setPointerY(null)
+    },
+    onPointerDown: (e) => {
+      if (!onZoom || view.length < 3) return
+      // 捕获失败不该让整段拖选失效（指针已经消失、或合成事件没有有效 id 时会抛）。
+      try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* 无所谓 */ }
+      const at = view[indexAt(e.clientX, e.currentTarget)].ts
+      setDrag({ from: at, to: at })
+    },
+    onPointerMove: (e) => {
+      if (!drag || view.length === 0) return
+      setDrag({ ...drag, to: view[indexAt(e.clientX, e.currentTarget)].ts })
+    },
+    onPointerUp: () => {
+      if (!drag || !onZoom) return
+      const lo = nearestTimeIndex(view, Math.min(drag.from, drag.to))
+      const hi = nearestTimeIndex(view, Math.max(drag.from, drag.to))
+      setDrag(null)
+      // 只是点了一下（没拖开）就不动：重置交给那枚「重置」。
+      if (hi - lo >= 2) onZoom(a + lo, a + hi)
+    },
+    onPointerCancel: () => setDrag(null),
+  }
+
+  return (
+    // `data-chart`：给护栏一个稳定锚点（仓库里 `data-latency` / `data-card-style` 同一套做法）。
+    // 换实现（recharts → 自绘）时，按 `.recharts-surface` 那种类名找的判据会静默变成 0。
+    <div ref={box} data-chart="" data-connect-gaps={connectGaps} data-smooth-lines={smoothLines}
+      style={link ? { touchAction: "pan-y pinch-zoom" } : undefined} className="relative h-full w-full">
+      {w > 0 && h > 0 && (
+        <svg width={w} height={h} role="img" aria-label={label} className="overflow-visible">
+          <defs>
+            <clipPath id={clipId}>
+              <rect x={left} y={TOP} width={plotW} height={plotH} />
+            </clipPath>
+          </defs>
+          {/* 网格：只画横线（原来 `vertical={false}`），虚线、用边框色。 */}
+          {scale.ticks.map((v) => (
+            <line
+              key={`g${v}`}
+              x1={left}
+              x2={left + plotW}
+              y1={y(v)}
+              y2={y(v)}
+              className="stroke-border"
+              strokeDasharray="3 3"
+              strokeWidth={1}
+              shapeRendering="crispEdges"
+            />
+          ))}
+          {/* Y 轴刻度 */}
+          {scale.ticks.map((v) => (
+            <text
+              key={`y${v}`}
+              x={left - 6}
+              y={y(v)}
+              textAnchor="end"
+              dominantBaseline="middle"
+              fontSize={FONT}
+              fill="currentColor"
+            >
+              {`${yLabel(v)}${unit}`}
+            </text>
+          ))}
+          {/* X 轴刻度 */}
+          {keptX.map((t) => (
+            <text key={`x${t}`} x={x(t)} y={TOP + plotH + 14} textAnchor="middle" fontSize={FONT} fill="currentColor">
+              {clock(t)}
+            </text>
+          ))}
+          <PlotPaths {...{ clipId, series, view, step, connectGaps, smoothLines, left, plotW, plotH, t0, span, scale }} />
+          {time !== null && time >= t0 && time <= t1 && !sel && (
+            <g data-chart-cursor={time}>
+              <line x1={x(time)} x2={x(time)} y1={TOP} y2={TOP + plotH}
+                className={link ? "stroke-muted-foreground/70" : "stroke-border"} strokeDasharray={link ? "3 3" : undefined} />
+              {link && hovered && series.map(s => {
+                const value = num(hovered[s.key])
+                return value === null || s.band ? null :
+                  <circle key={s.key} cx={x(time)} cy={y(value)} r={3} fill={s.color} className="stroke-background" strokeWidth={1.2} />
+              })}
+            </g>
+          )}
+          {sel && view.length > 1 && (
+            <rect data-chart-selection="" x={x(sel[0])} y={TOP} width={Math.max(1, x(sel[1]) - x(sel[0]))}
+              height={plotH} fill="currentColor" opacity={0.08} />
+          )}
+          {/* 命中层：整块绘图区接指针，按 x 找最近的那个点；给了 onZoom 就能横向拖选缩放。 */}
+          <rect
+            x={left}
+            y={TOP}
+            width={plotW}
+            height={plotH}
+            fill="transparent"
+            {...(link?.handlers ?? localHandlers)}
+          />
+        </svg>
+      )}
+      {/* 缩放着的时候给一枚重置（原来 recharts 的 Brush 是拖两端把手，这里改成图上拖选 + 这枚按钮）。 */}
+      {zoomed && onZoom && (
+        <button
+          type="button"
+          onClick={() => onZoom(0, last)}
+          className="tap tap-y-6 absolute top-0 right-1 rounded-md border bg-card px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
+        >
+          重置
+        </button>
+      )}
+      {link && time !== null && !active && !sel && (
+        <div data-linked-value="" className="tnum pointer-events-none absolute -top-6 right-0 flex gap-2 text-[11px]">
+          {series.map(s => {
+            const v = num(hovered?.[s.key])
+            return <span key={s.key}>{series.length > 1 && s.name + " "}{v === null ? "—" : format?.(v) ?? v}</span>
+          })}
+        </div>
+      )}
+      {showTip && hovered && (
+        <div
+          ref={tip}
+          className="pointer-events-none absolute z-30 w-max max-w-full"
+          // 纵向**跟着鼠标**走（原来是钉在图表顶端）：以光标为中心，再夹在绘图区里 ——
+          // 上下两头各留一点，别顶出图外，也别盖住 x 轴标签。
+          // 横向按真实宽度选择左右，并夹在画布内，避免手机上完整线路列表移出屏幕。
+          style={{
+            top: Math.min(Math.max((pointerY ?? plotH / 2) - tipSize.h / 2 + TOP, TOP), Math.max(TOP, TOP + plotH - tipSize.h)),
+            left: Math.max(0, Math.min(x(hovered.ts) + 8 + tipSize.w > w
+              ? x(hovered.ts) - tipSize.w - 8
+              : x(hovered.ts) + 8, w - tipSize.w)),
+          }}
+        >
+          {renderTooltip ? (
+            renderTooltip(hovered)
+          ) : (
+            <ChartTooltip active label={hovered.ts} payload={payload} format={format ?? ((v: number) => String(v))} />
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+
+// 光标与选区高频变化时复用原始路径，避免每次移动都重算整段历史。
+const PlotPaths = memo(function PlotPaths({ clipId, series, view, step, connectGaps, smoothLines, left, plotW, plotH, t0, span, scale }: {
+  clipId: string; series: ChartSeries[]; view: ChartRow[]; step?: number; connectGaps: boolean; smoothLines: boolean
+  left: number; plotW: number; plotH: number; t0: number; span: number; scale: { lo: number; hi: number }
+}) {
+  const display = withTimeGaps(view, step)
+  const yRange = Math.max(1e-9, scale.hi - scale.lo)
+  const x = (ts: number) => left + ((ts - t0) / span) * plotW
+  const y = (value: number) => TOP + plotH - ((value - scale.lo) / yRange) * plotH
   const lineOf = (s: ChartSeries) => linePath(
     // 对比表里其他节点独有的时间戳不算本节点的缺测。保留显式 null 与整桶缺口。
     (s.sampleStep === undefined ? display : withTimeGaps(view.filter((row) => row[s.key] !== undefined), s.sampleStep)).map((row) => {
@@ -282,188 +472,32 @@ export function TimeChart({
     return out
   }
 
-  const indexAt = (clientX: number, el: Element) => {
-    const rect = el.getBoundingClientRect()
-    const ratio = (clientX - rect.left) / Math.max(1, rect.width)
-    return timeIndexAtRatio(view, ratio)
-  }
-
-  // 悬停和正在拖选的两端也记时间；后台刷新替换数组时不会跳桶或越界。
-  const hovered = hover === null || view.length === 0 ? null : view[nearestTimeIndex(view, hover)]
-  const payload = hovered
-    ? series.map((s) => ({
-        dataKey: s.key,
-        name: s.name,
-        color: s.color,
-        value: num(Array.isArray(hovered[s.key]) ? null : hovered[s.key]),
-        payload: hovered as unknown as Record<string, unknown>,
-      }))
-    : []
-  const zoomed = !!onZoom && (a > 0 || b < last)
-  const sel = drag && view.length > 0
-    ? { lo: nearestTimeIndex(view, Math.min(drag.from, drag.to)), hi: nearestTimeIndex(view, Math.max(drag.from, drag.to)) }
-    : null
-
   return (
-    // `data-chart`：给护栏一个稳定锚点（仓库里 `data-latency` / `data-card-style` 同一套做法）。
-    // 换实现（recharts → 自绘）时，按 `.recharts-surface` 那种类名找的判据会静默变成 0。
-    <div ref={box} data-chart="" data-connect-gaps={connectGaps} data-smooth-lines={smoothLines} className="relative h-full w-full">
-      {w > 0 && h > 0 && (
-        <svg width={w} height={h} role="img" aria-label={label} className="overflow-visible">
-          <defs>
-            <clipPath id={clipId}>
-              <rect x={left} y={TOP} width={plotW} height={plotH} />
-            </clipPath>
-          </defs>
-          {/* 网格：只画横线（原来 `vertical={false}`），虚线、用边框色。 */}
-          {scale.ticks.map((v) => (
-            <line
-              key={`g${v}`}
-              x1={left}
-              x2={left + plotW}
-              y1={y(v)}
-              y2={y(v)}
-              className="stroke-border"
-              strokeDasharray="3 3"
-              strokeWidth={1}
-              shapeRendering="crispEdges"
-            />
-          ))}
-          {/* Y 轴刻度 */}
-          {scale.ticks.map((v) => (
-            <text
-              key={`y${v}`}
-              x={left - 6}
-              y={y(v)}
-              textAnchor="end"
-              dominantBaseline="middle"
-              fontSize={FONT}
-              fill="currentColor"
-            >
-              {`${yLabel(v)}${unit}`}
-            </text>
-          ))}
-          {/* X 轴刻度 */}
-          {keptX.map((t) => (
-            <text key={`x${t}`} x={x(t)} y={TOP + plotH + 14} textAnchor="middle" fontSize={FONT} fill="currentColor">
-              {clock(t)}
-            </text>
-          ))}
-          <g clipPath={`url(#${clipId})`}>
-          {series.map((s) =>
-            s.band
-              ? bandsOf(s).map((d, i) => <path key={`b${s.key}${i}`} d={d} fill={s.color} fillOpacity={0.16} stroke="none" />)
-              : null,
-          )}
-          {series.map((s) =>
-            s.area ? (
-              areasOf(s).map((d, i) => <path key={`a${s.key}${i}`} d={d} fill={s.color} fillOpacity={0.15} stroke="none" />)
-            ) : null,
-          )}
-          {/* 线：band 那一列没有线（它的值是 [低, 高]，画成一块区间），别给它生成空路径。 */}
-          {series.filter((s) => !s.band).map((s) => (
-            <path
-              key={`l${s.key}`}
-              data-series={s.key}
-              d={lineOf(s)}
-              fill="none"
-              stroke={s.color}
-              strokeWidth={1.5}
-              strokeDasharray={s.dash}
-              strokeLinejoin="round"
-              strokeLinecap="round"
-            />
-          ))}
-          </g>
-          {/* 悬停竖线（原来 `CURSOR` 那枚）。 */}
-          {hovered && !sel && (
-            <line x1={x(hovered.ts)} x2={x(hovered.ts)} y1={TOP} y2={TOP + plotH} className="stroke-border" strokeWidth={1} />
-          )}
-          {/* 拖选中的那一段（松手才真的缩放）。 */}
-          {sel && view.length > 1 && (
-            <rect
-              x={x(view[sel.lo].ts)}
-              y={TOP}
-              width={Math.max(1, x(view[sel.hi].ts) - x(view[sel.lo].ts))}
-              height={plotH}
-              fill="currentColor"
-              opacity={0.08}
-            />
-          )}
-          {/* 命中层：整块绘图区接指针，按 x 找最近的那个点；给了 onZoom 就能横向拖选缩放。 */}
-          <rect
-            x={left}
-            y={TOP}
-            width={plotW}
-            height={plotH}
-            fill="transparent"
-            // `pan-y`：手机上竖着划仍然滚页面，只有横向拖才被这里接走。
-            style={onZoom ? { touchAction: "pan-y" } : undefined}
-            onMouseMove={(e) => {
-              if (view.length === 0) return
-              setHover(view[indexAt(e.clientX, e.currentTarget)].ts)
-              // 卡片要跟着鼠标走，所以纵坐标也记下来（原来是钉在图表顶端的）。
-              const rect = (e.currentTarget as SVGRectElement).getBoundingClientRect()
-              setPointerY(Math.min(Math.max(e.clientY - rect.top, 0), rect.height))
-            }}
-            onMouseLeave={() => {
-              setHover(null)
-              setPointerY(null)
-            }}
-            onPointerDown={(e) => {
-              if (!onZoom || view.length < 3) return
-              // 捕获失败不该让整段拖选失效（指针已经消失、或合成事件没有有效 id 时会抛）。
-              try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* 无所谓 */ }
-              const at = view[indexAt(e.clientX, e.currentTarget)].ts
-              setDrag({ from: at, to: at })
-            }}
-            onPointerMove={(e) => {
-              if (!drag || view.length === 0) return
-              setDrag({ ...drag, to: view[indexAt(e.clientX, e.currentTarget)].ts })
-            }}
-            onPointerUp={() => {
-              if (!drag || !onZoom) return
-              const lo = nearestTimeIndex(view, Math.min(drag.from, drag.to))
-              const hi = nearestTimeIndex(view, Math.max(drag.from, drag.to))
-              setDrag(null)
-              // 只是点了一下（没拖开）就不动：重置交给那枚「重置」。
-              if (hi - lo >= 2) onZoom(a + lo, a + hi)
-            }}
-            onPointerCancel={() => setDrag(null)}
-          />
-        </svg>
-      )}
-      {/* 缩放着的时候给一枚重置（原来 recharts 的 Brush 是拖两端把手，这里改成图上拖选 + 这枚按钮）。 */}
-      {zoomed && onZoom && (
-        <button
-          type="button"
-          onClick={() => onZoom(0, last)}
-          className="tap tap-y-6 absolute top-0 right-1 rounded-md border bg-card px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
-        >
-          重置
-        </button>
-      )}
-      {hovered && (
-        <div
-          ref={tip}
-          className="pointer-events-none absolute z-30 w-max max-w-full"
-          // 纵向**跟着鼠标**走（原来是钉在图表顶端）：以光标为中心，再夹在绘图区里 ——
-          // 上下两头各留一点，别顶出图外，也别盖住 x 轴标签。
-          // 横向按真实宽度选择左右，并夹在画布内，避免手机上完整线路列表移出屏幕。
-          style={{
-            top: Math.min(Math.max((pointerY ?? plotH / 2) - tipSize.h / 2 + TOP, TOP), Math.max(TOP, TOP + plotH - tipSize.h)),
-            left: Math.max(0, Math.min(x(hovered.ts) + 8 + tipSize.w > w
-              ? x(hovered.ts) - tipSize.w - 8
-              : x(hovered.ts) + 8, w - tipSize.w)),
-          }}
-        >
-          {renderTooltip ? (
-            renderTooltip(hovered)
-          ) : (
-            <ChartTooltip active label={hovered.ts} payload={payload} format={format ?? ((v: number) => String(v))} />
-          )}
-        </div>
-      )}
-    </div>
+    <g clipPath={`url(#${clipId})`}>
+    {series.map((s) =>
+      s.band
+        ? bandsOf(s).map((d, i) => <path key={`b${s.key}${i}`} d={d} fill={s.color} fillOpacity={0.16} stroke="none" />)
+        : null,
+    )}
+    {series.map((s) =>
+      s.area ? (
+        areasOf(s).map((d, i) => <path key={`a${s.key}${i}`} d={d} fill={s.color} fillOpacity={0.15} stroke="none" />)
+      ) : null,
+    )}
+    {/* 线：band 那一列没有线（它的值是 [低, 高]，画成一块区间），别给它生成空路径。 */}
+    {series.filter((s) => !s.band).map((s) => (
+      <path
+        key={`l${s.key}`}
+        data-series={s.key}
+        d={lineOf(s)}
+        fill="none"
+        stroke={s.color}
+        strokeWidth={1.5}
+        strokeDasharray={s.dash}
+        strokeLinejoin="round"
+        strokeLinecap="round"
+      />
+    ))}
+    </g>
   )
-}
+})

@@ -92,6 +92,25 @@ function pingFor(hours) {
   }
   return PING
 }
+// 预览使用同一组模拟事件的资源与延迟样本。按选择的窗口生成固定数量的时间桶。
+const demoEnd = Math.floor(Date.now() / 60000) * 60
+function demoHistory(hours, series) {
+  const step = hours * 20
+  const MB = 1024 ** 2
+  const metrics = Array.from({length:181}, (_,i) => {
+    const load = Math.exp(-(((i-64)/9)**2)) + .72*Math.exp(-(((i-117)/14)**2))
+    const jitter = Math.sin(1.6*i)+Math.cos(.39*i)+Math.sin(.17*i)
+    return { ts:demoEnd-(180-i)*step, cpu:14+59*load+4*jitter, mem_used:MB*(886+i+401*load+9*jitter),
+      swap_used:MB*(130+30*Math.floor(i/40)+225*load), disk_used:MB*(10520+11*i),
+      net_rx:MB*(1.2+load*6+.38*jitter), net_tx:MB*(.6+load*2+.17*jitter),
+      tcp:Math.round(108+156*load+8*jitter), udp:12+i%8, procs:80+Math.floor(load*15) }
+  })
+  if (series === 'metrics') return { step, metrics }
+  const probes = {1:'东京电信',2:'香港联通',3:'新加坡移动'}
+  return { step, probes, loss:{}, ping:[1,2,3].flatMap(task_id => metrics.map(({ts,cpu},i) => ({
+    task_id, ts, latency:Math.round(13*task_id + cpu*.38 + 2*Math.sin(i*task_id)), loss:0,
+  }))) }
+}
 const serveFile = (res, path) => {
   const file = join(DIST, normalize(path === '/' ? '/index.html' : path).replace(/^(\.\.[/\\])+/, ''))
   if (!existsSync(file) || statSync(file).isDirectory()) { res.writeHead(200, { 'Content-Type': TYPES['.html'] }); return res.end(readFileSync(join(DIST, 'index.html'))) }
@@ -112,9 +131,10 @@ const server = createServer((req, res) => {
       proxied.on('error', (e) => { res.writeHead(502, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: String(e) })) })
       return req.pipe(proxied)
     }
-    const body = path === '/api/me' ? { authed: false, github: false, public_page: true, site: BASE, site_name: '图表', history_days: 7 }
+    const body = path === '/api/me' ? { authed: false, github: false, public_page: true, site: BASE, site_name: fixture === 'demo' ? 'Monitor M · 演示' : '图表', history_days: 7 }
       : path === '/api/nodes' ? NODES
         : path.endsWith('/config') ? { listTop: 'both', cardStyle, remarkPlacement: 'both', pingLines: '' }
+          : path.includes('/metrics') && fixture === 'demo' ? demoHistory(Number(url.searchParams.get('hours')) || 6, url.searchParams.get('series'))
           : path.includes('/metrics') ? (url.searchParams.get('series') === 'metrics' ? HISTORIES[fixture] : url.searchParams.get('series') === 'ping' ? pingFor(url.searchParams.get('hours')) : { metrics: [], ping: [], probes: {}, loss: {} }) : {}
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
     return res.end(JSON.stringify(body))
@@ -123,6 +143,12 @@ const server = createServer((req, res) => {
 })
 server.on('upgrade', (_req, socket) => socket.end('HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'))
 if (!REAL) { await new Promise((r) => server.listen(PORT, '127.0.0.1', r)); BASE = `http://127.0.0.1:${server.address().port}` }
+if (process.env.CHART_PREVIEW && !REAL && !UPSTREAM) {
+  fixture = 'demo'
+  console.log(`详情图表演示 ${BASE}/node/1`)
+  await new Promise(resolve => server.once('close', resolve))
+  process.exit(0)
+}
 const CHROME = ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', 'C:/Program Files/Google/Chrome/Application/chrome.exe', '/usr/bin/google-chrome', '/usr/bin/chromium'].find((p) => existsSync(p)) || 'chrome'
 const profile = join(SHOTS, 'chrome-profile')
 const chrome = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', '--remote-allow-origins=*', '--no-first-run',
@@ -274,8 +300,150 @@ function verifyMissing(name,state,names) {
   check(`${name}: 缺字段说明准确，不伪造零`, JSON.stringify(actual)===JSON.stringify(names),state.missing||'无缺字段说明')
 }
 
+async function checkTimeline() {
+  const shotScreen = async name => {
+    await sleep(200)
+    const res = await send('Page.captureScreenshot', {format:'png'})
+    writeFileSync(join(SHOTS,name+'.png'),Buffer.from(res.result.data,'base64'))
+  }
+  const plot = () => js(`(() => {
+    const r=document.querySelector('[data-chart] rect[fill="transparent"]').getBoundingClientRect()
+    return {x:r.left,y:r.top+r.height/2,w:r.width}
+  })()`)
+  const linked = () => js(`(() => {
+    const bar=document.querySelector('[data-timeline]')
+    const cursors=[...document.querySelectorAll('[data-chart-cursor]')]
+    return {locked:bar?.dataset.locked==='true', time:+cursors[0]?.dataset.chartCursor,
+      count:cursors.length, dots:document.querySelectorAll('[data-chart-cursor] circle').length,
+      same:new Set(cursors.map(el=>el.dataset.chartCursor)).size===1, text:bar?.innerText,
+      selected:document.querySelectorAll('[data-chart-selection]').length,
+      reset:!!document.querySelector('[data-zoom-reset]'), fits:document.documentElement.scrollWidth<=innerWidth && (!bar || bar.scrollWidth<=bar.clientWidth)}
+  })()`)
+  const button = async text => {
+    await js(`[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(text)}).click()`)
+    await sleep(370)
+  }
+  const mouse = async (type,ratio,pressed=false) => {
+    const p=await plot()
+    await send('Input.dispatchMouseEvent',{type,x:p.x+p.w*ratio,y:p.y,button:'left',buttons:pressed?1:0,clickCount:1})
+    await sleep(90)
+  }
+  const tap = async (type,ratio,dy=0) => {
+    const p=await plot()
+    await send('Input.dispatchTouchEvent',{type,touchPoints:type==='touchEnd'?[]:[{x:p.x+p.w*ratio,y:p.y+dy,id:1}]})
+    await sleep(100)
+  }
+  const escape = async () => {
+    for(const type of ['keyDown','keyUp']) await send('Input.dispatchKeyEvent',{type,key:'Escape',code:'Escape',windowsVirtualKeyCode:27})
+    await sleep(100)
+  }
+  await send('Emulation.setDeviceMetricsOverride',{width:1280,height:940,deviceScaleFactor:1,mobile:false})
+  await caseOpen('modern',7)
+  await js("scrollBy(0,document.querySelector('h4').getBoundingClientRect().top-100)")
+  await mouse('mouseMoved',20/39)
+  await sleep(350)
+  const first=await linked()
+  check('联动：七图同一时间，有效点和跨页签读数',first.count===7 && first.same && first.dots===9 && first.time===(START+20*300)*1000 &&
+    first.text.includes('30 ms') && first.text.includes('16.0%') && first.fits,JSON.stringify(first))
+  await mouse('mousePressed',20/39,true)
+  await mouse('mouseReleased',20/39)
+  await send('Input.dispatchMouseEvent',{type:'mouseMoved',x:4,y:4})
+  await sleep(150)
+  const pinned=await linked()
+  check('联动：点击锁定，移出后仍保留',pinned.locked&&pinned.time===first.time)
+  await shotScreen('timeline-desktop')
+  await button('网络延迟')
+  const cross=await linked()
+  check('联动：同窗口切换延迟仍保留时间和读数',cross.locked&&cross.time===first.time&&cross.text.includes('16.0%'),JSON.stringify(cross))
+  check('联动：锁定时读数条不遮住延迟图例', await js(`(() => {
+    const legend=document.querySelector('[data-detail-latency] button')
+    return legend && legend.getBoundingClientRect().bottom < document.querySelector('[data-timeline]').getBoundingClientRect().top
+  })()`))
+  await shotScreen('timeline-latency')
+  await button('资源')
+  await mouse('mousePressed',20/39,true)
+  await mouse('mouseReleased',20/39)
+  check('联动：再次点击解锁',!(await linked()).locked)
+  await mouse('mousePressed',30/39,true)
+  await mouse('mouseMoved',16/39,true)
+  check('联动：反向拖动显示七个选区',(await linked()).selected===7)
+  await mouse('mouseReleased',16/39)
+  await send('Input.dispatchMouseEvent',{type:'mouseMoved',x:4,y:4})
+  const zoomed=await inspect()
+  check('联动：资源图共享缩放区间', (await linked()).reset && zoomed.every(c=>coords(c.series[0].d).length===15))
+  await shotScreen('timeline-zoom')
+  await button('网络延迟')
+  check('联动：切换延迟继承缩放', (await linked()).reset && coords(await js("document.querySelector('path[data-series]').getAttribute('d')")).length===15)
+  await button('重置')
+  check('联动：一次重置恢复全图',!(await linked()).reset && coords(await js("document.querySelector('path[data-series]').getAttribute('d')")).length===40)
+  await caseOpen('omitted-buckets',7)
+  await mouse('mouseMoved',14/39)
+  await sleep(200)
+  const gap=await linked()
+  check('联动：省略桶保留时间线且不借用前后读数',gap.count===7 && !gap.dots && !gap.text.includes('%') && !gap.text.includes('ms'),JSON.stringify(gap))
+  for (const width of [390,320]) {
+    await viewport(width,width===320,true)
+    await send('Emulation.setDeviceMetricsOverride',{width,height:844,deviceScaleFactor:2,mobile:true})
+    await send('Emulation.setTouchEmulationEnabled',{enabled:true})
+    await caseOpen('modern',7)
+    await js("scrollBy(0,document.querySelector('h4').getBoundingClientRect().top-120)")
+    await tap('touchStart',.5)
+    await tap('touchEnd')
+    const viewed=await linked()
+    await tap('touchStart',.4)
+    await tap('touchMove',.53)
+    await tap('touchMove',.7)
+    await tap('touchEnd')
+    const moved=await linked()
+    check(`联动：${width}px 点按及横滑查看`, viewed.count===7 && moved.time>viewed.time && !moved.locked && !moved.reset && moved.fits,JSON.stringify(moved))
+    await tap('touchStart',.55)
+    await sleep(500)
+    await tap('touchEnd')
+    const held=await linked()
+    check(`联动：${width}px 长按锁定`,held.locked && held.count===7 && held.fits,JSON.stringify(held))
+    await shotScreen('timeline-'+width)
+    const y=await js('scrollY')
+    await tap('touchStart',.5)
+    await tap('touchMove',.5,-85)
+    await tap('touchEnd')
+    await sleep(250)
+    check(`联动：${width}px 竖向滑动浏览其他图表且不丢锁定`,await js('scrollY')>y && (await linked()).time===held.time)
+    await js("scrollBy(0,document.querySelector('h4').getBoundingClientRect().top-120)")
+    const selectButton = await js(`(() => {
+      const b=document.querySelector('[data-timeline] button[aria-pressed]').getBoundingClientRect()
+      return {x:b.left+b.width/2,y:b.top+b.height/2,id:1}
+    })()`)
+    await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[selectButton]})
+    await send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+    await sleep(220)
+    await tap('touchStart',.2)
+    await tap('touchMove',.5)
+    await tap('touchMove',.8)
+    check(`联动：${width}px 连续横拖选区`,(await linked()).selected===7)
+    await tap('touchEnd')
+    check(`联动：${width}px 触摸选区放大`,(await linked()).reset)
+    await escape()
+    check(`联动：${width}px Esc 恢复`,!(await linked()).reset)
+    await send('Emulation.setTouchEmulationEnabled',{enabled:false})
+  }
+  await send('Emulation.setDeviceMetricsOverride',{width:1280,height:940,deviceScaleFactor:1,mobile:false})
+  await caseOpen('demo',7)
+  await js("scrollBy(0,document.querySelector('h4').getBoundingClientRect().top-100)")
+  await mouse('mouseMoved',.36)
+  await mouse('mousePressed',.36,true)
+  await mouse('mouseReleased',.36)
+  await shotScreen('timeline-preview')
+  await button('网络延迟')
+  await shotScreen('timeline-preview-latency')
+  await button('1 小时')
+  check('联动：切换时间范围清除旧时间点', !(await linked()).locked)
+  await viewport()
+  fixture='modern'
+}
+
 try {
   console.log(`DETAIL dist=${DIST} evidence=${SHOTS}`)
+  if (!REAL && !UPSTREAM) await checkTimeline()
   const initial=await open(`${BASE}/node/1`,7)
   if (!REAL && !UPSTREAM) {
     check('架构显示物理机与进程数', await js('document.body.innerText.includes("x86_64 · Bare Metal · 75 processes")'))

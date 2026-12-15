@@ -29,7 +29,7 @@
 | 公开接口、实时更新与降级 | `src/lib/api.ts`；`src/lib/transport.ts` |
 | 3D / 2D 地图、流向、信标与地区 | `src/components/Globe.tsx`；`src/components/NodeMapLink.tsx`；`src/lib/globe.ts`；`src/lib/map.ts`；`src/lib/map-flow.ts`；`src/lib/world.ts` |
 | 首页节点卡片与延迟图 | `src/components/NodeCard.tsx`；`src/components/Latency.tsx` |
-| 详情图表、路径与历史请求 | `src/components/NodeDetail.tsx`；`src/components/Chart.tsx`；`src/components/ChartTooltip.tsx`；`src/lib/chart-path.ts`；`src/lib/resource-history.ts`；`src/lib/history.ts`；`src/lib/ranges.ts` |
+| 详情图表、路径与历史请求 | `src/components/NodeDetail.tsx`；`src/components/Chart.tsx`；`src/components/ChartTooltip.tsx`；`src/components/DetailTimeline.tsx`；`src/lib/chart-path.ts`；`src/lib/resource-history.ts`；`src/lib/history.ts`；`src/lib/ranges.ts` |
 | 费用与续费 | `src/components/RenewalDialog.tsx`；`src/lib/renewals.ts` |
 | 概览、预算与读数宽度 | `src/components/Summary.tsx`；`src/lib/summary.ts`；`src/lib/money.ts`；`src/lib/speed-history.ts` |
 | 自动汇率、离线报价与币种清单 | `src/lib/exchange-rates.ts`；`src/lib/use-exchange-rates.ts`；`src/lib/exchange-rates-snapshot.ts`；`src/lib/currency-codes.ts` |
@@ -68,6 +68,7 @@
   2D 默认以 2:1 比例居中铺满可用空间，最窄留白 3px。
   窄屏限制共用画布高度，3D 放大到画布边界为止。密集标签不压缩行距或撑高画布，放不下的文字与引线可省略，信标及点击区域保留。
   鼠标停在画布上可用滚轮缩放，两种模式可上下左右拖动；手机竖向触摸保留页面滚动。
+- 整页详情按真实时间戳联动资源与延迟。相同时间窗口切换页签保留锁定和缩放，缺测不补值。首次查看时按需获取另一类历史，紧凑展开和节点对比不共享状态。
 - 延迟线形由同一主题设置同步控制首页、浮层、紧凑展开及详情；连接断点和平滑只改变显示，
   不补造延迟值、不抹去丢包与无响应。削峰是独立选项。
   手机点按延迟图的提示框完整列出当前启用线路，不按屏宽限制条数；保留丢包率、无响应及图例隐藏行为。

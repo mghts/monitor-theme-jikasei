@@ -998,3 +998,8 @@
   .compare-table thead th[scope="col"]:not(:first-child) { vertical-align: top; }
   .compare-table tr > :first-child { border-right: 1px solid var(--border); }
 }
+
+/* 延迟页签的图例原本贴近视口底部。锁定或缩放后给读数条让位，悬停时不移动图表。 */
+@media (width >= 768px) {
+  [data-detail-latency]:has(~ [data-timeline][data-reserve]) { padding-bottom: 3rem; }
+}

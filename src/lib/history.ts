@@ -79,6 +79,15 @@ export function timeIndexAtRatio(rows: { ts: number }[], ratio: number): number 
   return nearestTimeIndex(rows, first + Math.min(1, Math.max(0, ratio)) * (last - first))
 }
 
+/** 详情按实际时间定位。已知桶宽时，缺口中央只显示时间线，不借用相邻桶的值。 */
+export function linkedTime(rows: { ts: number }[], ratio: number, range: [number, number] | null, step?: number) {
+  const start = range?.[0] ?? rows[0].ts
+  const end = range?.[1] ?? rows[rows.length - 1].ts
+  const ts = start + (end - start) * Math.min(1, Math.max(0, ratio))
+  const closest = rows[nearestTimeIndex(rows, ts)].ts
+  return closest < start || closest > end || (step && Math.abs(ts - closest) > step / 2) ? Math.round(ts) : closest
+}
+
 /** 用时间保留缩放；滚动窗口移出选区或只剩一个点时回到全图。 */
 export function timeRangeIndices(rows: { ts: number }[], range: [number, number] | null): [number, number] | null {
   if (!range || rows.length < 2 || range[1] < rows[0].ts || range[0] > rows[rows.length - 1].ts) return null

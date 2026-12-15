@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { createHistoryQueue, latestPing, parseHistory, PING_STALE_MS, timeIndexAtRatio, timeRangeIndices, withTimeGaps } from "./history.ts"
+import { createHistoryQueue, latestPing, linkedTime, parseHistory, PING_STALE_MS, timeIndexAtRatio, timeRangeIndices, withTimeGaps } from "./history.ts"
 import { linePath } from "./chart-path.ts"
 
 for (const raw of [null, {}, { metrics: {} }, { metrics: [null, { ts: "bad" }] }]) {
@@ -26,6 +26,11 @@ assert.equal(timeIndexAtRatio(irregular, -1), 0)
 assert.equal(timeIndexAtRatio(irregular, 2), 3)
 assert.equal(timeIndexAtRatio([], 0.5), -1)
 assert.equal(timeIndexAtRatio([{ ts: 100 }], 0.5), 0)
+
+assert.equal(linkedTime(irregular, 0.5, null, 60), 1830, "已知桶宽，缺测处不借用前一桶")
+assert.equal(linkedTime(irregular, 0.5, null), 60, "旧 Hub 无桶宽时按真实采样吸附")
+assert.equal(linkedTime(irregular, 0, [120, 3600], 60), 120, "缩放不吸附到窗口之外")
+assert.equal(linkedTime(irregular, 1, [120, 3600], 60), 3600, "缩放终点仍为真实样本")
 
 // 滚动刷新删去最早样本、增加最新样本，选区应锚定原来两端的时间。
 assert.deepEqual(timeRangeIndices([0, 60, 120, 180].map((ts) => ({ ts })), [60, 180]), [1, 3])

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react"
 
 import { Info } from "lucide-react"
 
+import { DetailTimeline } from "@/components/DetailTimeline"
 import { TimeChart } from "@/components/Chart"
 import { PingTooltip } from "@/components/ChartTooltip"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -555,6 +556,8 @@ export function NodeDetail({ node, ipv4A, embedded = false, onOpenDetail, histor
         )}
       </div>
 
+      <DetailTimeline key={node.id + ":" + hours} id={node.id} hours={hours} latency={tab === "latency"}
+        embedded={embedded} data={data} hidden={hiddenProbes} updatedAt={updatedAt} rows={tab === "latency" ? pingRows : metricRows}>
       {!data ? (
         <Skeleton className="h-40 w-full" />
       ) : failed && updatedAt === 0 ? (
@@ -581,6 +584,7 @@ export function NodeDetail({ node, ipv4A, embedded = false, onOpenDetail, histor
                 ? { height: `calc(100svh - ${Math.round(chartTop)}px - 1rem)` }
                 : undefined
             }
+            data-detail-latency={embedded ? undefined : ""}
             className={embedded ? "flex h-72 flex-col gap-3" : "flex min-h-72 flex-col gap-3"}>
             {/* `min-h-0` is what makes `flex-1` a real number rather than the
                 content's own height: ResponsiveContainer reads its parent, and
@@ -623,7 +627,7 @@ export function NodeDetail({ node, ipv4A, embedded = false, onOpenDetail, histor
                   to={zoomIndices?.[1] ?? pingRows.length - 1}
                   // 原来 recharts 的 Brush（22px 高的拖两端把手）换成「在图上横向拖选一段」+
                   // 一枚「重置」：手机上那对手指头太细，而且这样代码少一半。
-                  onZoom={(from, to) => setZoom(from === 0 && to === pingRows.length - 1 ? null : [pingRows[from].ts, pingRows[to].ts])}
+                  onZoom={embedded ? (from, to) => setZoom(from === 0 && to === pingRows.length - 1 ? null : [pingRows[from].ts, pingRows[to].ts]) : undefined}
                   label="节点延迟走势"
                   renderTooltip={(row) => (
                     <PingTooltip active label={row.ts} rowByTs={rowByTs} probes={shownProbes} smooth={smooth} style={style} />
@@ -806,6 +810,7 @@ export function NodeDetail({ node, ipv4A, embedded = false, onOpenDetail, histor
           )}
         </div>
       )}
+      </DetailTimeline>
     </div>
   )
 }

@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react"
-import { ArrowDownRight, ChevronLeft, ChevronRight, LocateFixed, Minus, Pause, Play, Plus, X } from "lucide-react"
+import { createPortal } from "react-dom"
+import { ArrowDownRight, ChevronLeft, ChevronRight, LocateFixed, Maximize, Minimize, Minus, Pause, Play, Plus, X } from "lucide-react"
 import { Dialog, Tooltip } from "radix-ui"
 
 import {
@@ -211,13 +212,17 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, res
   const choiceId = useId()
   const regionListId = useId()
   // 两种视图直接使用同一画布的 CSS 像素尺寸。
+  const [fullscreen, setFullscreen] = useState(false)
+  const fullButton = useRef<HTMLButtonElement>(null)
+  const [fullBox, setFullBox] = useState<{ w: number; h: number } | null>(null)
   const [box, setBox] = useState<{ w: number; h: number } | null>(null)
   const flowExtent = useMemo(() => globeFlowExtent(globeFlows), [globeFlows])
   const edgeInset = globeFlows.length ? FLOW_EDGE_INSET : GLOBE_EDGE_INSET
-  const width = box?.w ?? VIEW.w
+  const inlineWidth = box?.w ?? VIEW.w
+  const width = fullscreen ? fullBox?.w ?? inlineWidth : inlineWidth
   // 流向可用略高于 2:1 的画布，避免为抬高的弧线撑出大段空白。
-  const flowHeight = globeFlows.length ? Math.min(width * 9 / 16 + 2 * MAP_INSET, 330) : 0
-  const baseHeight = Math.max(width / 2 + MAP_INSET, narrow ? 0 : 260, flowHeight)
+  const flowHeight = globeFlows.length ? Math.min(inlineWidth * 9 / 16 + 2 * MAP_INSET, 330) : 0
+  const baseHeight = Math.max(inlineWidth / 2 + MAP_INSET, narrow ? 0 : 260, flowHeight)
   const measureLabel = useMemo(() => {
     const context = document.createElement("canvas").getContext("2d")
     if (!context) return undefined
@@ -229,23 +234,29 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, res
   // 保留默认球体大小与放大后的侧边留白，超出画布的文字由视口裁切。
   const shortLabelWidth = Math.min(longestLabel, inkWidthWith(measureLabel, "WWW"))
   const labelWidth = Math.min(longestLabel, width / 5, GLOBE_LABEL.fontSize * 6)
-  const compactHeight = width * 5 / 8 + 2 * MAP_INSET
+  const compactHeight = inlineWidth * 5 / 8 + 2 * MAP_INSET
   const labelHeight = globeLabelHeight(points.length)
   const labelSpace = narrow ? Math.min(compactHeight, labelHeight) : labelHeight
   const sharedHeight = Math.ceil(Math.max(baseHeight, labelSpace))
-  const viewport = useMemo(() => mapViewport(width, box?.h ?? sharedHeight), [width, box?.h, sharedHeight])
+  const height = (fullscreen ? fullBox : box)?.h ?? sharedHeight
+  const viewport = useMemo(() => mapViewport(width, height), [width, height])
   const frame = useMemo(() => {
     const { w, h, bounds } = viewport
     const cx = w / 2, cy = h / 2
+    // 手机全屏无需为两侧文字留白，仍给信标和空间弧留出边距。
+    if (fullscreen && narrow && mode === "3d") {
+      const room = Math.min(cx, cy) - edgeInset
+      return { w, h, cx, cy, r: Math.min(room, room / Math.max(1.2, flowExtent) * zoom / 100) }
+    }
     const horizontalRoom = cx - LABEL_EDGE_INSET - shortLabelWidth
     const horizontal = Math.max(1, horizontalRoom * 100 / GLOBE_ZOOM.max)
-    const vertical = (cy - edgeInset) / flowExtent
+    const vertical = (cy - edgeInset) / flowExtent * (fullscreen ? 0.92 : 1)
     // 极限倍率下，也给最外层弧线及两侧国家代码留出画布空间。
     const horizontalLimit = Math.max(1, Math.min(cx - LABEL_EDGE_INSET - labelWidth, horizontalRoom / flowExtent))
     const limit = narrow ? Math.min(horizontalLimit, cy - MAP_INSET) : horizontalLimit
     const r = mode === "2d" ? bounds.w / 2 : Math.min(Math.min(horizontal, vertical) * zoom / 100, limit)
     return { w, h, cx, cy, r }
-  }, [mode, viewport, shortLabelWidth, labelWidth, edgeInset, flowExtent, narrow, zoom])
+  }, [mode, fullscreen, viewport, shortLabelWidth, labelWidth, edgeInset, flowExtent, narrow, zoom])
   const mapBounds = viewport.bounds
   const pageVisible = useSyncExternalStore(subscribeVisibility, () => !document.hidden)
   const labelSides = useRef(new Map<string, "L" | "R">())
@@ -272,16 +283,19 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, res
   // 成员删除或筛选改变时取消失效交互，之后同一地区重新出现也不会自动重开窗口。
   if (choiceKey && choiceMembers.length < 2) setChoice(null)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = host.current
     if (!el || typeof ResizeObserver !== "function") return
-    const ro = new ResizeObserver(() => {
+    const measure = fullscreen ? setFullBox : setBox
+    const resize = () => {
       const r = el.getBoundingClientRect()
-      setBox((prev) => prev?.w === r.width && prev.h === r.height ? prev : { w: r.width, h: r.height })
-    })
+      measure((prev) => prev?.w === r.width && prev.h === r.height ? prev : { w: r.width, h: r.height })
+    }
+    resize()
+    const ro = new ResizeObserver(resize)
     ro.observe(el)
     return () => ro.disconnect()
-  }, [])
+  }, [fullscreen])
 
   useEffect(() => {
     const el = host.current
@@ -308,7 +322,7 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, res
     }
     el.addEventListener("wheel", onWheel, { passive: false })
     return () => el.removeEventListener("wheel", onWheel)
-  }, [])
+  }, [fullscreen])
 
   // 滚出视口就别再转了：列表很长时它一直在屏幕外空转，白烧 CPU。
   useEffect(() => {
@@ -317,7 +331,7 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, res
     const io = new IntersectionObserver(([entry]) => setInView(entry.isIntersecting), { rootMargin: "120px" })
     io.observe(el)
     return () => io.disconnect()
-  }, [])
+  }, [fullscreen])
 
   const rotationOn = rotating && !located && !targetPoint
   const spinning = mode === "3d" && rotationOn && inView && pageVisible && !dragging && !reduced && !hoveredPoint && !focusedPoint && !choosing
@@ -371,14 +385,14 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, res
     const isTouch = e.pointerType === "touch"
     if (!d.moved) {
       d.moved = true
-      d.scrolling = isTouch && Math.abs(dy) >= Math.abs(dx)
+      d.scrolling = isTouch && !fullscreen && Math.abs(dy) >= Math.abs(dx)
       // 指针按下到越过拖动阈值之间，定位可能还在转动。
       d.lon = view.lon
       d.lat = view.lat
     }
     if (d.scrolling) return
     if (target) setTarget(null)
-    const mapDy = isTouch ? 0 : dy
+    const mapDy = isTouch && !fullscreen ? 0 : dy
     setHoveredKey(null)
     setFocusedKey(null)
     if (document.activeElement instanceof SVGElement) document.activeElement.blur()
@@ -508,25 +522,20 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, res
   const flatHome = aim ? { lon: wrapLon(aim[0]), lat: 0 } : { lon: 0, lat: 0 }
   const zoomResetDisabled = zoom === GLOBE_ZOOM.default && (mode === "3d" || !!targetPoint || (view.lon === flatHome.lon && view.lat === flatHome.lat))
 
-  return (
-    <Tooltip.Provider delayDuration={0}>
-    <section className="globe-panel" aria-label="节点地图" data-map-mode={mode} data-map-spin={rotating ? "true" : "false"} data-map-spinning={spinning ? "true" : "false"} data-marker-pulse={inView && pageVisible && !reduced ? "true" : "false"} data-map-flow-playing={flowPoint ? flowPlaying : undefined}>
-      {targetNode && targetRegion && (
-        <div className="globe-location" data-map-location={targetNode.id}
-          onKeyDown={(event) => { if (event.key === "Escape") jumpToNode(targetNode.id) }}>
-          <LocateFixed className="size-4 shrink-0" aria-hidden="true" />
-          <span className="min-w-0 truncate font-medium" title={targetNode.name}>{targetNode.name}</span>
-          <span className="mr-auto max-w-[30%] truncate text-muted-foreground" title={targetRegion.label}>{targetRegion.label}</span>
-          <Button ref={returnButton} type="button" size="xs" variant="ghost" data-return-node=""
-            aria-label={`返回节点 ${targetNode.name} · ${targetRegion.label}`} onClick={() => jumpToNode(targetNode.id)}>
-            返回节点<ArrowDownRight aria-hidden="true" />
-          </Button>
-          <Button type="button" size="icon-xs" variant="ghost" aria-label="结束节点定位" title="结束节点定位"
-            onClick={() => { setTarget(null); controls.current?.querySelector("button")?.focus({ preventScroll: true }) }}>
-            <X aria-hidden="true" />
-          </Button>
-        </div>
-      )}
+  const focusFullButton = (event: Event) => {
+    event.preventDefault()
+    fullButton.current?.focus({ preventScroll: true })
+  }
+  const changeFullscreen = (next: boolean) => {
+    drag.current = null
+    setDragging(false)
+    setHoveredKey(null)
+    setFocusedKey(null)
+    setFullscreen(next)
+  }
+  // 两个容器共用一个相机和一套事件。切换时只挂载一张地图，首页保留原高度。
+  const map = (
+    <>
       <div className="globe-main" style={{ "--globe-shared-height": `${sharedHeight}px` } as CSSProperties}>
         <div
           ref={host}
@@ -642,6 +651,11 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, res
             <Button variant="ghost" size="sm" className="globe-spin-button" data-map-control="spin" disabled={mode === "2d" || reduced} aria-label={mode === "2d" ? "静态地图" : rotationOn ? "暂停旋转" : "开始旋转"} aria-pressed={mode === "3d" && rotationOn} title={mode === "2d" ? "2D 地图保持静止" : reduced ? "系统已开启减弱动态效果" : rotationOn ? "暂停地球自动旋转" : "开始地球自动旋转"} onClick={toggleRotation}>
               {mode === "2d" || rotationOn ? <Pause /> : <Play />}<span className="globe-spin-label">{mode === "2d" ? "静态地图" : rotationOn ? "暂停旋转" : "开始旋转"}</span>
             </Button>
+            <Button ref={fullButton} variant="ghost" size="icon-sm" className="globe-full-button" data-map-control="fullscreen"
+              aria-label={fullscreen ? "退出全屏" : "全屏地图"} title={fullscreen ? "退出全屏" : "全屏地图"}
+              onClick={() => changeFullscreen(!fullscreen)}>
+              {fullscreen ? <Minimize /> : <Maximize />}
+            </Button>
           </div>
           <div className="globe-controls" role="group" aria-label="地图缩放">
             <Button variant="ghost" size="icon-sm" className="globe-zoom-button" aria-label="缩小地球" title="缩小地球" disabled={zoom <= GLOBE_ZOOM.min} onClick={() => setZoom((value) => Math.max(GLOBE_ZOOM.min, value - 10))}>
@@ -696,6 +710,43 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, res
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>
+    </>
+  )
+
+  return (
+    <Tooltip.Provider delayDuration={0}>
+    <section className="globe-panel" aria-label="节点地图" data-map-mode={mode} data-map-spin={rotating ? "true" : "false"} data-map-spinning={spinning ? "true" : "false"} data-marker-pulse={inView && pageVisible && !reduced ? "true" : "false"} data-map-flow-playing={flowPoint ? flowPlaying : undefined}>
+      {targetNode && targetRegion && (
+        <div className="globe-location" data-map-location={targetNode.id}
+          onKeyDown={(event) => { if (event.key === "Escape") jumpToNode(targetNode.id) }}>
+          <LocateFixed className="size-4 shrink-0" aria-hidden="true" />
+          <span className="min-w-0 truncate font-medium" title={targetNode.name}>{targetNode.name}</span>
+          <span className="mr-auto max-w-[30%] truncate text-muted-foreground" title={targetRegion.label}>{targetRegion.label}</span>
+          <Button ref={returnButton} type="button" size="xs" variant="ghost" data-return-node=""
+            aria-label={`返回节点 ${targetNode.name} · ${targetRegion.label}`} onClick={() => jumpToNode(targetNode.id)}>
+            返回节点<ArrowDownRight aria-hidden="true" />
+          </Button>
+          <Button type="button" size="icon-xs" variant="ghost" aria-label="结束节点定位" title="结束节点定位"
+            onClick={() => { setTarget(null); controls.current?.querySelector("button")?.focus({ preventScroll: true }) }}>
+            <X aria-hidden="true" />
+          </Button>
+        </div>
+      )}
+      {fullscreen ? (
+        <>
+          <div className="globe-main" aria-hidden="true"><div style={{ height: sharedHeight }} /></div>
+          {createPortal(
+            <Dialog.Root open onOpenChange={changeFullscreen}>
+              <Dialog.Overlay className="fixed inset-0 z-40 bg-card" />
+              <Dialog.Content className="globe-fullscreen" aria-describedby={undefined}
+                data-marker-pulse={inView && pageVisible && !reduced} data-map-flow-playing={flowPoint ? flowPlaying : undefined}
+                onOpenAutoFocus={focusFullButton} onCloseAutoFocus={focusFullButton}>
+                <Dialog.Title className="sr-only">全屏地图</Dialog.Title>
+                {map}
+              </Dialog.Content>
+            </Dialog.Root>, document.body)}
+        </>
+      ) : map}
 
       <aside className="globe-side">
         <div ref={regionHost} className="globe-side-inner" style={{ "--globe-region-list-height": `${regionListHeight}px` } as CSSProperties}>

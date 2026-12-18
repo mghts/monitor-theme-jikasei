@@ -579,7 +579,7 @@ function dockChecks(tag, snapshot) {
   check(`${tag}：两组同底行且互不重叠`, Math.abs(modeGroup.bottom - zoomGroup.bottom) <= 1 && !overlap(modeGroup, zoomGroup), `bottomDifference=${(modeGroup.bottom - zoomGroup.bottom).toFixed(1)}`)
   const hidden = snapshot.controls.filter((r) => !r.visible).map((r) => r.name).sort()
   const expectedHidden = snapshot.viewportWidth < 360 ? ['放大地球', '缩小地球'].sort() : []
-  check(`${tag}：可见控件完整且启用项实际命中，无互相遮挡`, JSON.stringify(hidden) === JSON.stringify(expectedHidden) && controls.length === 7 - expectedHidden.length && controls.every((r) => (r.disabled || r.hittable) && r.w >= (snapshot.viewportWidth < 1200 ? 31 : 24) && r.h >= (snapshot.viewportWidth < 1200 ? 39 : 20) && within(r, toolbar)) && controls.every((a, i) => controls.slice(i + 1).every((b) => !overlap(a, b))), controls.filter((r) => (!r.disabled && !r.hittable) || !within(r, toolbar)).map((r) => r.name).join(' | '))
+  check(`${tag}：可见控件完整且启用项实际命中，无互相遮挡`, JSON.stringify(hidden) === JSON.stringify(expectedHidden) && controls.length === 8 - expectedHidden.length && controls.every((r) => (r.disabled || r.hittable) && r.w >= (snapshot.viewportWidth < 1200 ? 31 : 24) && r.h >= (snapshot.viewportWidth < 1200 ? 39 : 20) && within(r, toolbar)) && controls.every((a, i) => controls.slice(i + 1).every((b) => !overlap(a, b))), controls.filter((r) => (!r.disabled && !r.hittable) || !within(r, toolbar)).map((r) => r.name).join(' | '))
   check(`${tag}：控件不遮节点、名称与地图底注`, snapshot.controlObscures.length === 0, snapshot.controlObscures.slice(0, 4).join(' | '))
 }
 function growthChecks(tag, snapshot, width, selectedMode) {
@@ -824,6 +824,57 @@ async function chooseMember(tag, id, activation = 'mouse') {
   await waitFor((id, name) => location.pathname === `/node/${id}` && document.querySelector('h2')?.textContent === name, id, node.name)
   check(`${tag}：选择${node.online ? '非首在线' : '离线'}成员打开准确详情`, await evaluate((id) => location.pathname === `/node/${id}` && !!document.querySelector('main'), id), `${id}:${node.name}`)
 }
+async function fullscreenChecks() {
+  const button = '[data-map-control="fullscreen"]'
+  const cameraState = () => evaluate(() => {
+    const svg = document.querySelector('[data-map-canvas]')
+    return [svg.dataset.cameraLongitude, svg.dataset.cameraLatitude, document.querySelector('.globe-controls input').value, scrollY].join()
+  })
+  for (const width of [1280,390,360,320]) {
+    const mobile = width < 500
+    await viewport(width, 844)
+    await media(width === 1280 || width === 320, width === 320)
+    await preferences('3d','0')
+    await evaluate(() => document.querySelector('.globe-panel').scrollIntoView({block:'center'}))
+    await sleep(180)
+    dockChecks('首页 '+width, await state())
+    const entry = await actualTarget(button)
+    const before = await cameraState()
+    await clickAt(entry, mobile)
+    await sleep(250)
+    const fits = await evaluate(() => {
+      const panel = document.querySelector('.globe-fullscreen')
+      const box = panel?.getBoundingClientRect()
+      const svg = panel?.querySelector('svg[data-map-canvas]')
+      return box && box.width === innerWidth && box.height === innerHeight && svg.viewBox.baseVal.height > innerHeight - 65 &&
+        svg.viewBox.baseVal.width === innerWidth && panel.scrollWidth <= innerWidth &&
+        !!panel.querySelector('.globe-label') === (innerWidth > 720) && document.activeElement.getAttribute('aria-label') === '退出全屏'
+    })
+    check(width+' 全屏画布、标签、焦点及视角', fits && before === await cameraState(),before+' -> '+await cameraState())
+    await screenshot('full-'+width)
+    if (!mobile) {
+      await clickAt(await pinTarget(1,true))
+      await waitFor(() => !!document.querySelector('[data-map-node-dialog]'))
+      await keyPress('Escape')
+      check('Esc 先关闭同城选择',await evaluate(()=>!document.querySelector('[data-map-node-dialog]') && !!document.querySelector('.globe-fullscreen')))
+    }
+    await dragFrom({x:width/3,y:320},38,52,mobile)
+    const moved = await cameraState()
+    check(width+' 全屏可双轴拖动，页面不滚动',moved.split(',')[0]!==before.split(',')[0] && moved.split(',')[1]!==before.split(',')[1] && moved.split(',')[3]===before.split(',')[3])
+    await clickAt(await actualTarget('[data-map-control="mode-2d"]'),mobile)
+    await send('Input.dispatchMouseEvent',{type:'mouseWheel',x:width/2,y:350,deltaX:0,deltaY:-80})
+    await sleep(240)
+    const flat = await cameraState()
+    check(width+' 全屏平面地图切换与滚轮缩放',flat.split(',')[2]==='105' && await evaluate(()=>!!document.querySelector('.globe-fullscreen .hit') && !document.querySelector('.globe-label')))
+    if (mobile) await clickAt(await actualTarget(button),true)
+    else await keyPress('Escape')
+    await sleep(300)
+    check(width+' 退出保留模式、缩放和位置，焦点回到入口',flat===await cameraState() && await evaluate(()=>!document.querySelector('.globe-fullscreen') && document.activeElement.getAttribute('aria-label')==='全屏地图' && document.querySelector('.globe-panel').dataset.mapMode==='2d'),flat+' -> '+await cameraState())
+  }
+  await media(false)
+}
+
+
 async function nodeLinkChecks() {
   const original = nodes
   const click = async (selector, touch = false) => clickAt(await actualTarget(selector), touch)
@@ -2423,7 +2474,7 @@ try {
   await media(false)
   await navigate()
   console.log(`本地夹具 ${base}；输出 ${OUT}`)
-  if (LINKS_ONLY) await nodeLinkChecks()
+  if (LINKS_ONLY) { await fullscreenChecks(); await nodeLinkChecks() }
   if (FLOW_ONLY) await flowChecks()
   if (APPEARANCE_ONLY) {
     await appearanceChecks()

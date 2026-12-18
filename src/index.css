@@ -502,6 +502,17 @@
   :is([data-node-sort], [data-node-issues])[aria-expanded="true"] > svg:last-child { rotate: 180deg; }
   .usage-fill, .summary-resource-fill { transition: width 240ms var(--ease-detail); }
 
+  .globe-location, [data-timeline]:not([hidden]) { animation: reading-in 150ms var(--ease-detail); }
+  .globe-link-ring, .globe-selected-ring { animation: trace-in 160ms ease-out; }
+  .globe-reg, .node-location, [data-history-tab], [data-timeline] button {
+    transition: opacity 120ms ease, color 140ms ease, background-color 140ms ease;
+  }
+  /* 只淡入新窗口的曲线。坐标轴、悬停读数和实时刷新不跟着重播。 */
+  [data-detail-chart] > svg > g[clip-path] { animation: trace-in 180ms var(--ease-detail); }
+  [data-chart-hold] circle:last-child { animation: hold-progress linear both; }
+  [data-timeline][data-locked] svg[aria-label="已锁定"] { animation: trace-in 150ms ease-out; }
+  .history-loading { animation: surface-in 140ms ease-out 120ms backwards; }
+
   /* translate 叠加在弹窗原有的居中 transform 上。Radix 按动画名等待退场。 */
   [role="menu"] { --enter-y: -4px; }
   [role="menu"][data-side="top"] { --enter-y: 4px; }
@@ -514,6 +525,10 @@
     animation: surface-out 120ms ease-in forwards;
   }
 }
+@keyframes trace-in { from { opacity: .35; } }
+@keyframes reading-in { from { opacity: .5; transform: translateY(3px); } }
+@keyframes hold-progress { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+:is(.globe-reg, .node-location, [data-history-tab], [data-timeline] button):active { opacity: .72; }
 @keyframes surface-in {
   from { opacity: 0; translate: 0 var(--enter-y, 0px); }
 }
@@ -521,7 +536,8 @@
   to { opacity: 0; translate: 0 var(--enter-y, 0px); }
 }
 @media (prefers-reduced-motion: reduce) {
-  [data-list-node], [data-list-node] .transition-transform, [data-slot="button"], [data-node-mark] {
+  .history-loading { animation: none; }
+  [data-list-node], [data-list-node] .transition-transform, [data-slot="button"], [data-node-mark], [data-history-tab] {
     transition: none;
   }
 }
@@ -1049,6 +1065,12 @@
 }
 
 /* 延迟页签的图例原本贴近视口底部。锁定或缩放后给读数条让位，悬停时不移动图表。 */
+@media (width < 768px) {
+  [data-detail-latency]:has(~ [data-timeline][data-reserve]) {
+    min-height: 24rem;
+    padding-bottom: 6rem;
+  }
+}
 @media (width >= 768px) {
   [data-detail-latency]:has(~ [data-timeline][data-reserve]) { padding-bottom: 3rem; }
 }

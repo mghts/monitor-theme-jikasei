@@ -137,7 +137,7 @@
 - 国界和国家高亮改动运行 `MAP_CHECK_GROUP=countries node tools/verify_map_controls.mjs`。
 - 地图高度或地区分页改动运行 `MAP_CHECK_GROUP=compact node tools/verify_map_controls.mjs`，
   配合 `MAP_BASELINE_DIST` 对比旧面板高度；同时运行 `MAP_CHECK_GROUP=appearance` 检查缩放与信标。
-- 地图与节点联动改动运行 `MAP_CHECK_GROUP=links node tools/verify_map_controls.mjs`，验证双向高亮、临时定位、返回与筛选。
+- 地图与节点联动改动运行 `MAP_CHECK_GROUP=links node tools/verify_map_controls.mjs`，验证双向高亮、临时定位、跨日期变更线的转向、连续切换、减少动态效果、返回与筛选。
 - 地图鼠标与触摸交互改动运行 `MAP_CHECK_GROUP=gestures node tools/verify_map_controls.mjs`。
 - 自适应地区分页修改运行 `MAP_CHECK_GROUP=pagination node tools/verify_map_controls.mjs`，
   保持系统滚动条可见，检查四套主题下所有条目完整可达、无内部滚动，以及 2D/3D 画布尺寸一致。

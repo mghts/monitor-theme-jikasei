@@ -136,7 +136,7 @@ export function DetailTimeline({ embedded, children, rows, ...props }: Props & {
   return (
     <Timeline.Provider value={{ cursor, point, zoom, select, brush, preview, selecting }}>
       {children}
-      {actions && <div aria-hidden="true" className={props.latency ? "h-24 md:hidden" : "h-24 sm:h-12"} />}
+      {actions && !props.latency && <div aria-hidden="true" className="h-24 sm:h-12" />}
       <div data-timeline="" data-locked={cursor?.locked || undefined} data-reserve={actions ? "" : undefined} hidden={!cursor && !range}
         className="pointer-events-none fixed bottom-3 left-1/2 z-40 w-max max-w-[calc(100%-1.5rem)] -translate-x-1/2 rounded-xl border bg-popover px-3 py-2 text-popover-foreground shadow-md max-sm:w-full">
         <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5">
@@ -160,10 +160,12 @@ export function DetailTimeline({ embedded, children, rows, ...props }: Props & {
 }
 
 type Gesture = { id: number; start: number; x: number; y: number; moved: boolean; held: boolean; timer?: number }
+const HOLD_MS = 480
 
 export function useLinkedChart(source: string, rows: { ts: number }[], setY: (value: number | null) => void, step?: number) {
   const link = useContext(Timeline)
   const gesture = useRef<Gesture | null>(null)
+  const [press, setPress] = useState<{ x: number; y: number } | null>(null)
   useEffect(() => () => { window.clearTimeout(gesture.current?.timer) }, [])
   if (!link) return null
   const { cursor, point, preview, select, selecting } = link
@@ -174,6 +176,7 @@ export function useLinkedChart(source: string, rows: { ts: number }[], setY: (va
   const cancel = () => {
     window.clearTimeout(gesture.current?.timer)
     gesture.current = null
+    setPress(null)
     preview(null)
   }
   const handlers = {
@@ -199,18 +202,27 @@ export function useLinkedChart(source: string, rows: { ts: number }[], setY: (va
       const g: Gesture = { id: e.pointerId, start, x: e.clientX, y: e.clientY, moved: false, held: false }
       gesture.current = g
       if (e.pointerType === "touch" && !selecting) {
+        const rect = e.currentTarget.getBoundingClientRect()
+        setPress({ x: e.clientX - rect.left, y: e.clientY - rect.top })
         g.timer = window.setTimeout(() => {
           g.held = true
+          setPress(null)
           point({ ts: start, source, locked: true, touch: true })
-        }, 480)
+        }, HOLD_MS)
       }
     },
     onPointerMove(e: PointerEvent<SVGRectElement>) {
       const g = gesture.current
       if (!g || g.id !== e.pointerId || g.held || !rows.length) return
       if (!g.moved && Math.hypot(e.clientX - g.x, e.clientY - g.y) < 6) return
-      window.clearTimeout(g.timer)
-      if (!g.moved && Math.abs(e.clientY - g.y) > Math.abs(e.clientX - g.x)) return
+      if (!g.moved) {
+        window.clearTimeout(g.timer)
+        setPress(null)
+        if (Math.abs(e.clientY - g.y) > Math.abs(e.clientX - g.x)) {
+          if (e.pointerType === "touch") cancel()
+          return
+        }
+      }
       g.moved = true
       const ts = at(e)
       if (e.pointerType === "touch" && !selecting) {
@@ -234,5 +246,5 @@ export function useLinkedChart(source: string, rows: { ts: number }[], setY: (va
     onPointerCancel: cancel,
     onLostPointerCapture: () => { if (gesture.current) cancel() },
   }
-  return { ...link, handlers }
+  return { ...link, handlers, press, holdMs: HOLD_MS }
 }

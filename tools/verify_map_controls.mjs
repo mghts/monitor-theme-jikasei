@@ -847,6 +847,45 @@ async function nodeLinkChecks() {
   }
   await viewport(1280, 930)
   await preferences('3d', '0')
+  // 按绘制帧取经度，覆盖从亚洲向东越过日期变更线的路径。
+  const track = id => evaluate(async id => {
+    const lon = () => Number(document.querySelector('[data-map-canvas]').dataset.cameraLongitude)
+    const trace = [lon()]
+    document.querySelector('[data-locate-node="' + id + '"]').click()
+    const start = performance.now()
+    do {
+      await new Promise(resolve => requestAnimationFrame(resolve))
+      trace.push(lon())
+    } while (performance.now() - start < 450)
+    return [...new Set(trace)]
+  }, id)
+  const path = await track(4)
+  const east = path.map(x => x < 0 ? x + 360 : x)
+  check('3D 定位西雅图沿短弧转动且准确停靠', east.length > 2 && east[0] === 80 &&
+    east.at(-1) > 237 && east.at(-1) < 239 && east.every((x, i) => !i || x > east[i - 1]), JSON.stringify(path))
+  await click('[data-return-node]')
+  await mode('2d')
+  const pan = await track(2)
+  check('2D 平移定位东京', pan.length > 2 && pan[0] === 0 && pan.at(-1) > 139 && pan.at(-1) < 140, JSON.stringify(pan))
+  await click('[data-return-node]')
+  await media(false, true)
+  const instant = await track(2)
+  check('减少动态效果时直接定位', instant.length === 2 && instant.at(-1) === pan.at(-1) &&
+    await evaluate(() => getComputedStyle(document.querySelector('[data-map-location]')).animationName === 'none'))
+  await click('[data-return-node]')
+  await media(false)
+  await preferences('3d', '0')
+  await evaluate(async () => {
+    document.querySelector('[data-region-code="JP"]').click()
+    await new Promise(resolve => requestAnimationFrame(resolve))
+    document.querySelector('[data-region-code="DE"]').click()
+  })
+  await sleep(450)
+  check('快速切换地区只停在最后一次选择的法兰克福', await evaluate(() => {
+    const lon = Number(document.querySelector('[data-map-canvas]').dataset.cameraLongitude)
+    return lon > 8 && lon < 9 && document.querySelector('[data-region-code="DE"]').ariaPressed === 'true'
+  }))
+  await preferences('3d', '0')
   const initial = await list()
   const point = await pinTarget(1, true)
   await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: point.x, y: point.y })

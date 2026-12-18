@@ -194,9 +194,9 @@ ws.onmessage = (e) => {
   if (message.method === 'Fetch.requestPaused' && message.params.request.url.startsWith(BASE + '/')) { void send('Fetch.continueRequest', { requestId: message.params.requestId }).catch((e) => errors.push(String(e))); return }
   originalMessage(e)
 }
-async function viewport(width = 1000, dark = false, mobile = false) {
+async function viewport(width = 1000, dark = false, mobile = false, reduced = true) {
   await send('Emulation.setDeviceMetricsOverride', { width, height: 1200, deviceScaleFactor: 2, mobile })
-  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }, { name: 'prefers-reduced-motion', value: 'reduce' }] })
+  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }, { name: 'prefers-reduced-motion', value: reduced ? 'reduce' : 'no-preference' }] })
 }
 await viewport()
 const PROBE = `(() => {
@@ -323,6 +323,22 @@ async function checkTimeline() {
     await js(`[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(text)}).click()`)
     await sleep(370)
   }
+  const switchInPlace = async (name, text) => {
+    const tops = await js(`(async () => {
+      const tab=document.querySelector('[data-history-tab]')
+      tab.scrollIntoView({block:'start'})
+      scrollBy(0,tab.getBoundingClientRect().top-90)
+      const top=()=>tab.getBoundingClientRect().top
+      const start=performance.now(), positions=[top()]
+      ;[...document.querySelectorAll('[data-history-tab]')].find(b=>b.textContent.trim()===${JSON.stringify(text)}).click()
+      do {
+        await new Promise(r=>requestAnimationFrame(r))
+        positions.push(top())
+      } while(performance.now()-start < 480)
+      return [...new Set(positions)]
+    })()`)
+    check('图表切换：'+name+'加载期间及完成后页签原位',Math.abs(tops[0]-90)<=1 && Math.max(...tops)-Math.min(...tops)<=1,JSON.stringify(tops))
+  }
   const mouse = async (type,ratio,pressed=false) => {
     const p=await plot()
     await send('Input.dispatchMouseEvent',{type,x:p.x+p.w*ratio,y:p.y,button:'left',buttons:pressed?1:0,clickCount:1})
@@ -338,8 +354,12 @@ async function checkTimeline() {
     await sleep(100)
   }
   await send('Emulation.setDeviceMetricsOverride',{width:1280,height:940,deviceScaleFactor:1,mobile:false})
+  await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'no-preference'}]})
   await caseOpen('modern',7)
   await js("scrollBy(0,document.querySelector('h4').getBoundingClientRect().top-100)")
+  await js(`window.traceCount=0; document.addEventListener('animationstart', e => {
+    if (e.animationName==='trace-in' && e.target.matches('[data-detail-chart] g[clip-path]')) window.traceCount++
+  })`)
   await mouse('mouseMoved',20/39)
   await sleep(350)
   const first=await linked()
@@ -350,10 +370,12 @@ async function checkTimeline() {
   await send('Input.dispatchMouseEvent',{type:'mouseMoved',x:4,y:4})
   await sleep(150)
   const pinned=await linked()
+  check('图表动效：移动和锁定光标不重播曲线',await js('window.traceCount')===0)
   check('联动：点击锁定，移出后仍保留',pinned.locked&&pinned.time===first.time)
   await shotScreen('timeline-desktop')
   await button('网络延迟')
   const cross=await linked()
+  check('图表动效：切换页签只淡入新图一次',await js('window.traceCount')===1)
   check('联动：同窗口切换延迟仍保留时间和读数',cross.locked&&cross.time===first.time&&cross.text.includes('16.0%'),JSON.stringify(cross))
   check('联动：锁定时读数条不遮住延迟图例', await js(`(() => {
     const legend=document.querySelector('[data-detail-latency] button')
@@ -361,6 +383,7 @@ async function checkTimeline() {
   })()`))
   await shotScreen('timeline-latency')
   await button('资源')
+  const beforeZoom=await js('window.traceCount')
   await mouse('mousePressed',20/39,true)
   await mouse('mouseReleased',20/39)
   check('联动：再次点击解锁',!(await linked()).locked)
@@ -370,6 +393,7 @@ async function checkTimeline() {
   await mouse('mouseReleased',16/39)
   await send('Input.dispatchMouseEvent',{type:'mouseMoved',x:4,y:4})
   const zoomed=await inspect()
+  check('图表动效：同步缩放时七张图各更新一次',await js('window.traceCount')===beforeZoom+7)
   check('联动：资源图共享缩放区间', (await linked()).reset && zoomed.every(c=>coords(c.series[0].d).length===15))
   await shotScreen('timeline-zoom')
   await button('网络延迟')
@@ -382,22 +406,26 @@ async function checkTimeline() {
   const gap=await linked()
   check('联动：省略桶保留时间线且不借用前后读数',gap.count===7 && !gap.dots && !gap.text.includes('%') && !gap.text.includes('ms'),JSON.stringify(gap))
   for (const width of [390,320]) {
-    await viewport(width,width===320,true)
+    await viewport(width,width===320,true,false)
     await send('Emulation.setDeviceMetricsOverride',{width,height:844,deviceScaleFactor:2,mobile:true})
     await send('Emulation.setTouchEmulationEnabled',{enabled:true})
     await caseOpen('modern',7)
     await js("scrollBy(0,document.querySelector('h4').getBoundingClientRect().top-120)")
     await tap('touchStart',.5)
+    check(`图表动效：${width}px 仅触摸图显示长按进度`,await js(`document.querySelectorAll('[data-chart-hold]').length===1 &&
+      getComputedStyle(document.querySelector('[data-chart-hold] circle:last-child')).animationName==='hold-progress'`))
     await tap('touchEnd')
     const viewed=await linked()
     await tap('touchStart',.4)
     await tap('touchMove',.53)
+    check(`图表动效：${width}px 横滑立即取消进度`,await js(`!document.querySelector('[data-chart-hold]')`))
     await tap('touchMove',.7)
     await tap('touchEnd')
     const moved=await linked()
     check(`联动：${width}px 点按及横滑查看`, viewed.count===7 && moved.time>viewed.time && !moved.locked && !moved.reset && moved.fits,JSON.stringify(moved))
     await tap('touchStart',.55)
     await sleep(500)
+    check(`图表动效：${width}px 锁定后撤下进度`,await js(`!document.querySelector('[data-chart-hold]') && !!document.querySelector('[data-timeline][data-locked]')`))
     await tap('touchEnd')
     const held=await linked()
     check(`联动：${width}px 长按锁定`,held.locked && held.count===7 && held.fits,JSON.stringify(held))
@@ -424,6 +452,26 @@ async function checkTimeline() {
     check(`联动：${width}px 触摸选区放大`,(await linked()).reset)
     await escape()
     check(`联动：${width}px Esc 恢复`,!(await linked()).reset)
+    await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]})
+    await tap('touchStart',.6)
+    check(`图表动效：${width}px 减少动态效果时只显示静态反馈`,await js(`['[data-chart-hold] circle:last-child','[data-detail-chart] g[clip-path]'].every(s=>getComputedStyle(document.querySelector(s)).animationName==='none')`))
+    await send('Input.dispatchTouchEvent',{type:'touchCancel',touchPoints:[]})
+    await sleep(520)
+    check(`图表动效：${width}px 系统取消手势不残留进度或锁定`,await js(`!document.querySelector('[data-chart-hold], [data-timeline][data-locked]')`))
+    await send('Emulation.setEmulatedMedia',{features:[]})
+    await caseOpen('demo',7)
+    await js("scrollBy(0,document.querySelector('h4').getBoundingClientRect().top-120)")
+    await tap('touchStart',.36)
+    await sleep(500)
+    await tap('touchEnd')
+    await switchInPlace(width+'px 延迟','网络延迟')
+    check(`联动：${width}px 长按锁定切换到延迟后图例完整露出`,await js(`(() => {
+      const legend=[...document.querySelectorAll('[data-detail-latency] button')]
+      const bar=document.querySelector('[data-timeline][data-locked]')
+      return bar && legend.length===3 && legend.every(el=>el.getBoundingClientRect().bottom < bar.getBoundingClientRect().top)
+    })()`))
+    await switchInPlace(width+'px 时间范围','1 小时')
+    await switchInPlace(width+'px 资源','资源')
     await send('Emulation.setTouchEmulationEnabled',{enabled:false})
   }
   await send('Emulation.setDeviceMetricsOverride',{width:1280,height:940,deviceScaleFactor:1,mobile:false})
@@ -433,7 +481,7 @@ async function checkTimeline() {
   await mouse('mousePressed',.36,true)
   await mouse('mouseReleased',.36)
   await shotScreen('timeline-preview')
-  await button('网络延迟')
+  await switchInPlace('桌面延迟','网络延迟')
   await shotScreen('timeline-preview-latency')
   await button('1 小时')
   check('联动：切换时间范围清除旧时间点', !(await linked()).locked)

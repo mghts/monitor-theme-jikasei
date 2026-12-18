@@ -38,6 +38,36 @@ const MAP_MODE_KEY = "jikasei:map_mode"
 const MAP_SPIN_KEY = "jikasei:map_spin"
 const profile = globeProfile("medium")
 type MapMode = "3d" | "2d"
+type View = { lon: number; lat: number }
+
+// 只在主动定位时过渡。沿较短的经度方向重投影，底图、线路和命中区始终共用同一视角。
+function useLocationMotion(mode: MapMode, key: string | null, { lon, lat }: View, reduced: boolean) {
+  const last = useRef({ mode, key, lon, lat })
+  const [position, setPosition] = useState<View | null>(null)
+  useLayoutEffect(() => {
+    const from = last.current
+    if (!key && !from.key) return
+    const dx = wrapLon(lon - from.lon), dy = lat - from.lat
+    if (!key || key === from.key || mode !== from.mode || reduced || Math.hypot(dx, dy) < 1) {
+      setPosition(null)
+      return
+    }
+    const start = performance.now()
+    let raf = 0
+    const tick = (now: number) => {
+      const t = Math.max(0, (now - start) / 240)
+      if (t >= 1) { setPosition(null); return }
+      const k = t * t * (3 - 2 * t)
+      setPosition({ lon: wrapLon(from.lon + dx * k), lat: from.lat + dy * k })
+      raf = requestAnimationFrame(tick)
+    }
+    tick(start)
+    return () => cancelAnimationFrame(raf)
+  }, [mode, key, lon, lat, reduced])
+  const view = position ?? { lon, lat }
+  useLayoutEffect(() => { last.current = { mode, key, ...view } })
+  return view
+}
 
 function savedMode(): MapMode {
   try { return localStorage.getItem(MAP_MODE_KEY) === "2d" ? "2d" : "3d" } catch { return "3d" }
@@ -166,9 +196,13 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, res
   // 上下各可平移四分之一地图视口高度，完整世界视图也可以拖动。
   const flatLatLimit = 45 * GLOBE_ZOOM.default / zoom
   // 临时定位仅覆盖视角。返回节点时恢复原来的视角、地区筛选和旋转偏好。
-  const view = targetPoint ? { lon: wrapLon(targetPoint.ll[0]), lat: clampLat(targetPoint.ll[1]) } : freeView
-  const flatView = targetPoint ? { lon: wrapLon(targetPoint.ll[0]), lat: targetPoint.ll[1] } : freeFlatView
-  const flatLat = Math.max(-flatLatLimit, Math.min(flatLatLimit, flatView.lat))
+  const reduced = useReducedMotion()
+  const located = pinned && region !== null
+  const globeGoal = targetPoint ? { lon: wrapLon(targetPoint.ll[0]), lat: clampLat(targetPoint.ll[1]) } : freeView
+  const flatGoal = targetPoint ? { lon: wrapLon(targetPoint.ll[0]), lat: targetPoint.ll[1] } : freeFlatView
+  const destination = mode === "3d" ? globeGoal : { lon: flatGoal.lon, lat: Math.max(-flatLatLimit, Math.min(flatLatLimit, flatGoal.lat)) }
+  const locationKey = targetPoint ? `node:${targetPoint.key}` : located ? `region:${region}` : null
+  const view = useLocationMotion(mode, locationKey, destination, reduced)
   const zoomId = useId()
   const mapClipId = useId()
   const flowClipId = useId()
@@ -213,7 +247,6 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, res
     return { w, h, cx, cy, r }
   }, [mode, viewport, shortLabelWidth, labelWidth, edgeInset, flowExtent, narrow, zoom])
   const mapBounds = viewport.bounds
-  const reduced = useReducedMotion()
   const pageVisible = useSyncExternalStore(subscribeVisibility, () => !document.hidden)
   const labelSides = useRef(new Map<string, "L" | "R">())
   const host = useRef<HTMLDivElement>(null)
@@ -286,7 +319,6 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, res
     return () => io.disconnect()
   }, [])
 
-  const located = pinned && region !== null
   const rotationOn = rotating && !located && !targetPoint
   const spinning = mode === "3d" && rotationOn && inView && pageVisible && !dragging && !reduced && !hoveredPoint && !focusedPoint && !choosing
   const flowPlaying = inView && pageVisible && !reduced && !dragging && !choosing
@@ -318,7 +350,7 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, res
     // pointerup/cancel 仍负责点击与拖拽，地图空白区域仍可正常滚动页面。
     if (pressed && e.pointerType === "touch") e.preventDefault()
     drag.current = {
-      id: e.pointerId, x: e.clientX, y: e.clientY, lon: mode === "3d" ? view.lon : flatView.lon, lat: mode === "3d" ? view.lat : flatLat, moved: false,
+      id: e.pointerId, x: e.clientX, y: e.clientY, lon: view.lon, lat: view.lat, moved: false,
       scrolling: false, pressed: pressed?.dataset.pinKey ?? null, target: pressed,
     }
     setDragging(true)
@@ -340,6 +372,9 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, res
     if (!d.moved) {
       d.moved = true
       d.scrolling = isTouch && Math.abs(dy) >= Math.abs(dx)
+      // 指针按下到越过拖动阈值之间，定位可能还在转动。
+      d.lon = view.lon
+      d.lat = view.lat
     }
     if (d.scrolling) return
     if (target) setTarget(null)
@@ -428,7 +463,7 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, res
   }
   const toggleRotation = () => {
     const next = !rotationOn
-    if (targetPoint) { setView(view); setTarget(null) }
+    if (targetPoint || located) { setView(view); setTarget(null) }
     setRotating(next)
     if (next) setPinned(false)
     saveMapPreference(MAP_SPIN_KEY, next ? "1" : "0")
@@ -438,7 +473,7 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, res
 
   // 只在相机、画布或国家集合变化时重新投影底图。
   const cam = camera(view.lon, view.lat, frame)
-  const flat = useMemo(() => flatCamera(flatView.lon, flatLat, zoom, mapBounds), [flatView.lon, flatLat, zoom, mapBounds])
+  const flat = useMemo(() => flatCamera(view.lon, view.lat, zoom, mapBounds), [view.lon, view.lat, zoom, mapBounds])
   const projection = useMemo(() => mode === "3d"
     ? globeGeographyProjection(view.lon, view.lat, frame)
     : flatGeographyProjection(flat), [mode, view.lon, view.lat, frame, flat])
@@ -471,7 +506,7 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, res
   const projectedAim = aim ? (mode === "3d" ? cam.at(aim[0], aim[1]) : flat.at(aim[0], aim[1])) : null
   const marker = projectedAim && (!("visible" in projectedAim) || projectedAim.visible) ? projectedAim : null
   const flatHome = aim ? { lon: wrapLon(aim[0]), lat: 0 } : { lon: 0, lat: 0 }
-  const zoomResetDisabled = zoom === GLOBE_ZOOM.default && (mode === "3d" || !!targetPoint || (flatView.lon === flatHome.lon && flatLat === flatHome.lat))
+  const zoomResetDisabled = zoom === GLOBE_ZOOM.default && (mode === "3d" || !!targetPoint || (view.lon === flatHome.lon && view.lat === flatHome.lat))
 
   return (
     <Tooltip.Provider delayDuration={0}>

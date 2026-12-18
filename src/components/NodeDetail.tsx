@@ -53,6 +53,8 @@ function Panel({ title, children }: { title: string; children: React.ReactNode }
 function Tab({ active, onClick, children }: { active: boolean; onClick: () => void; children: string }) {
   return (
     <button
+      data-history-tab=""
+      aria-pressed={active}
       onClick={onClick}
       className={`tap tap-y-6 rounded-md px-2.5 py-1 text-xs transition-colors ${
         active ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"
@@ -168,6 +170,28 @@ export function NodeDetail({ node, ipv4A, embedded = false, onOpenDetail, histor
   const [zoom, setZoom] = useState<[number, number] | null>(null)
   // Where the chart begins on screen, so its height can occupy the remainder.
   const [chartTop, setChartTop] = useState(0)
+  // 只记切换当时的滚动量。后续滚动、刷新和光标移动不改变图高。
+  const [historyOffset, setHistoryOffset] = useState(0)
+  const changeWindow = (next: typeof tab, duration: number) => {
+    if (next === tab && duration === hours) return
+    if (!embedded) {
+      setHistoryOffset(Math.max(0, window.scrollY))
+      setChartTop(0)
+    }
+    if (next !== tab) setTab(next)
+    else setRanges((all) => ({ ...all, [tab]: duration }))
+  }
+
+  // 在切换的同一帧撤下旧曲线，避免新页签短暂显示上一窗口的样本。
+  const windowKey = node.id + ":" + tab + ":" + hours
+  const [previousWindow, setPreviousWindow] = useState(windowKey)
+  if (previousWindow !== windowKey) {
+    setPreviousWindow(windowKey)
+    setData(null)
+    setZoom(null)
+    setFailed("")
+    setUpdatedAt(0)
+  }
 
   useEffect(() => {
     let active = true
@@ -175,16 +199,6 @@ export function NodeDetail({ node, ipv4A, embedded = false, onOpenDetail, histor
     let hadData = false
     let attemptedAt = 0
     let controller: AbortController | null = null
-    // The charts must not continue drawing the old range while the new one is in
-    // flight.
-    // oxlint-disable-next-line react/set-state-in-effect
-    setData(null)
-    // oxlint-disable-next-line react/set-state-in-effect
-    setZoom(null)
-    // oxlint-disable-next-line react/set-state-in-effect
-    setFailed("")
-    // oxlint-disable-next-line react/set-state-in-effect
-    setUpdatedAt(0)
     // What this screen can resolve, in device pixels, which is the unit the line
     // is drawn in: a 1280-wide retina panel has 2560 of them for a day of minutes.
     // Read here rather than from a ref, since the hub only thins further, an
@@ -426,7 +440,7 @@ export function NodeDetail({ node, ipv4A, embedded = false, onOpenDetail, histor
         {!embedded && (
         <div className="flex gap-1">
           {TABS.map((t) => (
-            <Tab key={t.key} active={tab === t.key} onClick={() => setTab(t.key)}>
+            <Tab key={t.key} active={tab === t.key} onClick={() => changeWindow(t.key, ranges[t.key])}>
               {t.label}
             </Tab>
           ))}
@@ -438,7 +452,7 @@ export function NodeDetail({ node, ipv4A, embedded = false, onOpenDetail, histor
               <Tab
                 key={r.hours}
                 active={hours === r.hours}
-                onClick={() => setRanges((all) => ({ ...all, [tab]: r.hours }))}
+                onClick={() => changeWindow(tab, r.hours)}
               >
                 {r.label}
               </Tab>
@@ -559,7 +573,9 @@ export function NodeDetail({ node, ipv4A, embedded = false, onOpenDetail, histor
       <DetailTimeline key={node.id + ":" + hours} id={node.id} hours={hours} latency={tab === "latency"}
         embedded={embedded} data={data} hidden={hiddenProbes} updatedAt={updatedAt} rows={tab === "latency" ? pingRows : metricRows}>
       {!data ? (
-        <Skeleton className="h-40 w-full" />
+        <div className={historyOffset ? "min-h-svh" : undefined}>
+          <Skeleton className="history-loading h-40 w-full" />
+        </div>
       ) : failed && updatedAt === 0 ? (
         <p className="py-8 text-center text-sm text-destructive" role="alert">读取历史数据失败：{failed} <button className="underline" onClick={() => reload.current()}>重试</button></p>
       ) : tab === "latency" ? (
@@ -577,11 +593,11 @@ export function NodeDetail({ node, ipv4A, embedded = false, onOpenDetail, histor
             // height from a top that has moved.
             ref={(el) => {
               // 就地展开时高度写死，不再按视口撑满：它下面还压着别的行。
-              if (el && !embedded) setChartTop(el.getBoundingClientRect().top + scrollY)
+              if (el && !embedded) setChartTop(el.getBoundingClientRect().top + scrollY - historyOffset)
             }}
             style={
-              !embedded && chartTop
-                ? { height: `calc(100svh - ${Math.round(chartTop)}px - 1rem)` }
+              !embedded
+                ? { height: `calc(100svh - ${Math.max(0, Math.round(chartTop))}px - 1rem)` }
                 : undefined
             }
             data-detail-latency={embedded ? undefined : ""}

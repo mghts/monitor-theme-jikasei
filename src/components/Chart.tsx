@@ -282,7 +282,7 @@ export function TimeChart({
   return (
     // `data-chart`：给护栏一个稳定锚点（仓库里 `data-latency` / `data-card-style` 同一套做法）。
     // 换实现（recharts → 自绘）时，按 `.recharts-surface` 那种类名找的判据会静默变成 0。
-    <div ref={box} data-chart="" data-connect-gaps={connectGaps} data-smooth-lines={smoothLines}
+    <div ref={box} data-chart="" data-detail-chart={link ? "" : undefined} data-connect-gaps={connectGaps} data-smooth-lines={smoothLines}
       style={link ? { touchAction: "pan-y pinch-zoom" } : undefined} className="relative h-full w-full">
       {w > 0 && h > 0 && (
         <svg width={w} height={h} role="img" aria-label={label} className="overflow-visible">
@@ -325,7 +325,15 @@ export function TimeChart({
               {clock(t)}
             </text>
           ))}
-          <PlotPaths {...{ clipId, series, view, step, connectGaps, smoothLines, left, plotW, plotH, t0, span, scale }} />
+          <PlotPaths key={range?.join(":") ?? "full"} {...{ clipId, series, view, step, connectGaps, smoothLines, left, plotW, plotH, t0, span, scale }} />
+          {/* 长按进度跟随触点，独立于采样值，避免缺测位置出现数据点。 */}
+          {link?.press && (
+            <g data-chart-hold="" aria-hidden="true" pointerEvents="none" fill="none" strokeWidth={2}
+              transform={`translate(${left + Math.min(plotW - 10, Math.max(10, link.press.x))} ${TOP + Math.max(10, link.press.y - 38)}) rotate(-90)`}>
+              <circle r={8} className="stroke-border fill-background" />
+              <circle r={8} className="stroke-foreground" pathLength={1} strokeDasharray="1" style={{ animationDuration: link.holdMs + "ms" }} />
+            </g>
+          )}
           {time !== null && time >= t0 && time <= t1 && !sel && (
             <g data-chart-cursor={time}>
               <line x1={x(time)} x2={x(time)} y1={TOP} y2={TOP + plotH}

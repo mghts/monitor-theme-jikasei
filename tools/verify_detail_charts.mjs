@@ -368,6 +368,16 @@ async function checkTimeline() {
     for(const type of ['keyDown','keyUp']) await send('Input.dispatchKeyEvent',{type,key:'Escape',code:'Escape',windowsVirtualKeyCode:27})
     await sleep(100)
   }
+  const pressFor=mobile=>async selector=>{
+    const pt=await js(`(() => {const r=document.querySelector('${selector}').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2,id:1}})()`)
+    if(mobile) {
+      await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[pt]})
+      await send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+    } else {
+      for(const type of ['mousePressed','mouseReleased']) await send('Input.dispatchMouseEvent',{type,x:pt.x,y:pt.y,button:'left',clickCount:1})
+    }
+    await sleep(360)
+  }
   const incidents = async width => {
     const mobile=width<640
     await send('Emulation.setDeviceMetricsOverride',{width,height:mobile?844:940,deviceScaleFactor:mobile?2:1,mobile})
@@ -375,16 +385,7 @@ async function checkTimeline() {
     await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:width===390?'light':'dark'}]})
     await caseOpen('demo',7)
     await js("scrollBy(0,document.querySelector('[data-incident-trigger]').getBoundingClientRect().top-90)")
-    const press=async selector=>{
-      const pt=await js(`(() => {const r=document.querySelector('${selector}').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2,id:1}})()`)
-      if(mobile) {
-        await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[pt]})
-        await send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
-      } else {
-        for(const type of ['mousePressed','mouseReleased']) await send('Input.dispatchMouseEvent',{type,x:pt.x,y:pt.y,button:'left',clickCount:1})
-      }
-      await sleep(360)
-    }
+    const press=pressFor(mobile)
     const read=()=>js(`[...document.querySelectorAll('[data-incident]')].map(b=>({key:b.dataset.incident,text:b.innerText}))`)
     await press('[data-incident-trigger]')
     const list=await read()
@@ -403,6 +404,68 @@ async function checkTimeline() {
     await escape()
     await send('Emulation.setTouchEmulationEnabled',{enabled:false})
   }
+  await send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:SHOTS})
+  const exported = async filename => {
+    const path=join(SHOTS,filename)
+    for(let i=0;i<30 && !existsSync(path);i++) await sleep(100)
+    return readFileSync(path,'utf8')
+  }
+  const verifyExport=async width=>{
+    const mobile=width<640
+    await send('Emulation.setDeviceMetricsOverride',{width,height:mobile?844:940,deviceScaleFactor:mobile?2:1,mobile})
+    await send('Emulation.setTouchEmulationEnabled',{enabled:mobile})
+    await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:width===390?'light':'dark'}]})
+    await caseOpen('demo',7)
+    await js("scrollBy(0,document.querySelector('[data-export-trigger]').getBoundingClientRect().top-90)")
+    const press=pressFor(mobile)
+    const fits=()=>js(`[...document.querySelectorAll('[data-history-export], [data-history-export] div, [data-history-export] label')].every(el=>el.scrollWidth<=el.clientWidth+1 && el.getBoundingClientRect().right<=innerWidth+1)`)
+    const status=()=>js("document.querySelector('[data-history-export] [role=status]').textContent")
+    await press('[data-export-trigger]')
+    check('历史导出：'+width+'px 完整窗口 181 行且无溢出',await status()==='181 行' && await fits())
+    await shotScreen('export-'+width)
+    if(!mobile) {
+      await press('[data-save-history]')
+      const csv=await exported(`Monitor-M-1-metrics-${demoEnd-21600}-${demoEnd}.csv`)
+      check('历史导出：CSV 含 BOM、单位和原始字段', csv.startsWith('\uFEFF') && csv.includes('内存 (B)') && csv.includes('下行 (B/s)') &&
+        csv.split('\r\n').length===182 && csv.split('\r\n')[65].includes(','+(demoEnd-116*120)+',120,98.4,'))
+    }
+    await press('[data-export-range="custom"]')
+    check('历史导出：'+width+'px 自定义范围控件完整',await fits())
+    const setTime=async(index,ts)=>{
+      await js(`(() => {
+        const input=document.querySelectorAll('[data-history-export] input[type=datetime-local]')[${index}]
+        const date=new Date(${ts}*1000)
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,new Date(+date-date.getTimezoneOffset()*60000).toISOString().slice(0,19))
+        input.dispatchEvent(new Event('input',{bubbles:true}))
+      })()`)
+      await sleep(120)
+    }
+    await setTime(0,demoEnd-1200)
+    await setTime(1,demoEnd-2400)
+    check('历史导出：'+width+'px 反向区间禁用下载',await js("document.querySelector('[data-save-history]').disabled"))
+    await setTime(1,demoEnd-600)
+    check('历史导出：'+width+'px 自定义含首尾六行',await status()==='6 行',await status())
+    await shotScreen('export-custom-'+width)
+    await escape()
+    check('历史导出：'+width+'px 恢复焦点',await js("document.activeElement.hasAttribute('data-export-trigger')"))
+    await switchInPlace(width+'px 导出延迟','网络延迟')
+    await button('香港联通')
+    await press('[data-export-trigger]')
+    await press('[data-export-format="json"]')
+    check('历史导出：'+width+'px 默认仅导出可见线路',await status()==='2 条线路 · 353 行' && await fits(),await status())
+    await shotScreen('export-ping-'+width)
+    if(width===390) {
+      await press('[data-save-history]')
+      const payload=JSON.parse(await exported(`Monitor-M-1-ping-${demoEnd-21600}-${demoEnd}.json`))
+      check('历史导出：手机 JSON 不含隐藏线路，保留无响应和丢包',payload.ping.length===353 && payload.ping.filter(p=>p.latency===null && p.loss===100).length===8 &&
+        !payload.probes[2] && !payload.ping.some(p=>p.task_id===2) && Object.keys(payload.node).join()==='id,name')
+    }
+    await press('[data-history-export] input[type=checkbox]')
+    check('历史导出：'+width+'px 可包含隐藏线路',await status()==='3 条线路 · 534 行',await status())
+    await escape()
+    await send('Emulation.setTouchEmulationEnabled',{enabled:false})
+  }
+  for(const width of [390,320,1280]) await verifyExport(width)
   for(const width of [390,320,1280]) await incidents(width)
   await caseOpen('incident-legacy',7)
   await button('异常时间线')
@@ -476,6 +539,14 @@ async function checkTimeline() {
     return values.rows ?? []
   }
   const resources=await openStats('desktop')
+  await js("document.querySelector('[data-export-selection]').click()")
+  await sleep(320)
+  check('历史导出：反选优先选区',await js(`document.querySelector('[data-export-range="zoom"]').ariaPressed==='true' && document.querySelector('[data-history-export] [role=status]').textContent==='15 行'`))
+  await button('下载 CSV')
+  const selectedCsv=await exported(`Monitor-M-1-metrics-${START+16*300}-${START+30*300}.csv`)
+  check('历史导出：选区 15 点首尾时间正确',selectedCsv.split('\r\n').length===16 && selectedCsv.split('\r\n')[1].includes(','+(START+16*300)+',') && selectedCsv.split('\r\n').at(-1).includes(','+(START+30*300)+','))
+  await escape()
+  check('历史导出：关闭保留缩放',(await linked()).reset)
   await button('异常时间线')
   check('异常时间线：正常选区空态',await js(`document.querySelector('[data-incidents]')?.innerText.includes('均未达到')`))
   await escape()
@@ -566,6 +637,15 @@ async function checkTimeline() {
     check(`联动：${width}px 连续横拖选区`,(await linked()).selected===7)
     await tap('touchEnd')
     check(`联动：${width}px 触摸选区放大`,(await linked()).reset)
+    await pressFor(true)('[data-export-selection]')
+    check('历史导出：'+width+'px 底部入口导出触摸选区',await js(`document.querySelector('[data-export-range="zoom"]')?.ariaPressed==='true' && document.querySelector('[data-history-export]').scrollWidth<=innerWidth`))
+    await shotScreen('export-selected-'+width)
+    await escape()
+    check('历史导出：'+width+'px 关闭返回选区入口',(await linked()).reset && await js("document.activeElement.hasAttribute('data-export-selection')"))
+    check('历史导出：'+width+'px 退场遮罩不拦截下一次点按',await js(`(() => {
+      const b=document.querySelector('[data-stats-trigger]'),r=b.getBoundingClientRect()
+      return b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))
+    })()`))
     const mobileStats=await openStats('mobile-'+width,true)
     check('区间统计：'+width+'px 排除缺测点并保留零值',mobileStats.length===9 && mobileStats.find(row=>row[0]==='udp')?.[1]==='0')
     await escape()
@@ -645,6 +725,10 @@ async function checkTimeline() {
   await openStats('demo-latency')
   await button('资源')
   await openStats('demo-resources')
+  await js("document.querySelector('[data-export-selection]').click()")
+  await sleep(300)
+  await shotScreen('export-zoom')
+  await escape()
   await button('异常时间线')
   check('异常时间线：按选区裁剪并排除选区外异常',await js(`document.querySelectorAll('[data-incident]').length===3 && document.querySelector('[data-incident="disk_used"]').innerText.includes("48 分钟")`))
   await shotScreen('incidents-zoom')

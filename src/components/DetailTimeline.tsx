@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from "react"
 import { Dialog } from "radix-ui"
 import { RangeStats } from "@/components/RangeStats"
-import { ChartNoAxesColumn, LockKeyhole, Scan, X } from "lucide-react"
+import { ArrowDownToLine, ChartNoAxesColumn, LockKeyhole, Scan, X } from "lucide-react"
 
 import { api } from "@/lib/api"
 import { bytes, rate } from "@/lib/format"
@@ -88,7 +88,7 @@ function Readings({ id, hours, latency, data, hidden, ts }: Omit<Props, "childre
   </div>
 }
 
-export function DetailTimeline({ embedded, children, rows, ...props }: Props & { rows: { ts: number }[] }) {
+export function DetailTimeline({ embedded, children, rows, onExport, ...props }: Props & { rows: { ts: number }[]; onExport: (trigger: HTMLButtonElement) => void }) {
   const [cursor, setCursor] = useState<Cursor | null>(null)
   const [zoom, setZoom] = useState<Range | null>(null)
   const [brush, preview] = useState<Range | null>(null)
@@ -162,6 +162,12 @@ export function DetailTimeline({ embedded, children, rows, ...props }: Props & {
                     <RangeStats data={props.data} range={zoom} latency={props.latency} hidden={props.hidden} />
                   </Dialog.Portal>
                 </Dialog.Root>
+              )}
+              {zoom && props.data && rows.length > 0 && (
+                <button type="button" data-export-selection="" className="tap tap-y-6 flex items-center gap-1 whitespace-nowrap"
+                  aria-haspopup="dialog" aria-label="导出选区" title="导出选区" onClick={e => onExport(e.currentTarget)}>
+                  <ArrowDownToLine className="size-3.5" /><span className="max-sm:hidden">导出</span>
+                </button>
               )}
               {zoom && <button type="button" data-zoom-reset="" className="tap tap-y-6" onClick={() => select(null)}>重置</button>}
               {cursor && (cursor.locked || cursor.touch) && <button type="button" aria-label="清除时间点" className="tap tap-y-6" onClick={() => point(null)}><X className="size-4" /></button>}

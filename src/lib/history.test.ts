@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { createHistoryQueue, heatIndex, latencyCells, latestPing, linkedTime, parseHistory, rangeStats, PING_STALE_MS, timeIndexAtRatio, timeRangeIndices, withTimeGaps } from "./history.ts"
+import { historyFile, historySlice } from "./history-export.ts"
 import { linePath } from "./chart-path.ts"
 
 const heat = latencyCells([9, 10, 11, 12, 13, 16, 18, 19].map((ts, i) => ({
@@ -36,6 +37,19 @@ const probes = parseHistory({
 assert.deepEqual(probes.ping, [{ ts: 2, task_id: 2, latency: null, loss: 100 }, { ts: 1, task_id: 1, latency: 0 }])
 assert.deepEqual(probes.probes, { 2: "正常" })
 assert.deepEqual(probes.loss, { 2: 100 })
+
+const source = { id: 1, name: '=SUM(1,2)', data: probes, secret: "private" }
+const all = historySlice(probes, true, [1000, 2000], [])
+const csv = historyFile(source, all, "csv")
+assert.ok(csv.startsWith("\uFEFF节点 ID"))
+assert.ok(csv.includes(`"'=SUM(1,2)"`))
+assert.ok(csv.includes('"有响应",0,,,'))
+assert.ok(csv.endsWith('"无响应",,,,100'))
+assert.equal(historySlice(probes, true, [1001, 1999], []).rows.length, 0)
+const filtered = JSON.parse(historyFile(source, historySlice(probes, true, [1000, 2000], [2]), "json"))
+assert.deepEqual(filtered, { node: { id: 1, name: source.name }, step: null, probes: { 1: "探测 1" }, ping: [{ task_id: 1, ts: 1, latency: 0 }] })
+const oldCsv = historyFile({ ...source, data: valid }, historySlice(valid, false, [1000, 1000], []), "csv")
+assert.ok(oldCsv.endsWith(',1,,0,,,,,,,,'))
 
 // 离线缺口占了大半画布时，光标仍必须选中它实际指着的样本。
 const irregular = [0, 60, 3600, 3660].map((ts) => ({ ts }))

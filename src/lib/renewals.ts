@@ -1,3 +1,4 @@
+import { csvCell } from "./csv.ts"
 import type { Node } from "./api.ts"
 import { CYCLES, daysUntil } from "./format.ts"
 import { cycleMonthsOf, periodCostOf } from "./money.ts"
@@ -52,14 +53,6 @@ export function pendingTotal(rows: RenewalRow[], filter: "week" | "month") {
     else amount += row.renewal
   }
   return { count: pending.length, omitted, amount: omitted && omitted === pending.length ? null : amount }
-}
-
-function csvCell(value: string | number | null) {
-  if (value === null) return ""
-  if (typeof value === "number") return String(value)
-  // 节点名、分组和币种均为外部文本，阻止表格软件将它们解释为公式。
-  const safe = /^\s*[=+@\-＝＋＠－]|^[\t\r\n]/u.test(value) ? "'" + value : value
-  return '"' + safe.replaceAll('"', '""') + '"'
 }
 
 export function renewalCsv(rows: RenewalRow[]) {

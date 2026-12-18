@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 
 import { Dialog } from "radix-ui"
-import { Grid2X2, Info, History } from "lucide-react"
+import { ArrowDownToLine, Grid2X2, Info, History } from "lucide-react"
 
+import { HistoryExport } from "@/components/HistoryExport"
 import { IncidentTimeline } from "@/components/IncidentTimeline"
 import { DetailTimeline } from "@/components/DetailTimeline"
 import { LatencyHeatmap, HEAT_LEFT } from "@/components/LatencyHeatmap"
@@ -153,6 +154,12 @@ export function NodeDetail({ node, ipv4A, embedded = false, onOpenDetail, histor
   const RANGES = rangesFor(historyDays)
   const RANGES_FOR = { resources: RANGES, latency: RANGES }
   const hours = ranges[tab]
+  const [exportOpen, setExportOpen] = useState(false)
+  const exportTrigger = useRef<HTMLButtonElement>(null)
+  const openExport = (trigger: HTMLButtonElement) => {
+    exportTrigger.current = trigger
+    setExportOpen(true)
+  }
   const [heatmap, setHeatmap] = useState(false)
   const [smooth, setSmooth] = useState(false)
   const { style: latencyStyle, siteDefault, onChange: chooseLatencyStyle } = useLatencyStyle()
@@ -191,6 +198,7 @@ export function NodeDetail({ node, ipv4A, embedded = false, onOpenDetail, histor
   const [previousWindow, setPreviousWindow] = useState(windowKey)
   if (previousWindow !== windowKey) {
     setPreviousWindow(windowKey)
+    setExportOpen(false)
     setData(null)
     setZoom(null)
     setFailed("")
@@ -461,6 +469,13 @@ export function NodeDetail({ node, ipv4A, embedded = false, onOpenDetail, histor
               <Grid2X2 className="size-3.5" />热力图
             </button>
           )}
+          {!!(tab === "latency" ? data?.ping.length : data?.metrics.length) && (
+            <button type="button" data-export-trigger="" aria-label="导出历史数据" title="导出历史数据"
+              aria-haspopup="dialog" aria-expanded={exportOpen} onClick={e => openExport(e.currentTarget)}
+              className="tap tap-y-6 flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground">
+              <ArrowDownToLine className="size-4" /><span className="max-sm:hidden">导出</span>
+            </button>
+          )}
         </div>
         )}
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -588,7 +603,7 @@ export function NodeDetail({ node, ipv4A, embedded = false, onOpenDetail, histor
       </div>
 
       <DetailTimeline key={node.id + ":" + hours} id={node.id} hours={hours} latency={tab === "latency"}
-        embedded={embedded} data={data} hidden={hiddenProbes} updatedAt={updatedAt} rows={tab === "latency" ? pingRows : metricRows}>
+        embedded={embedded} onExport={openExport} data={data} hidden={hiddenProbes} updatedAt={updatedAt} rows={tab === "latency" ? pingRows : metricRows}>
       {!data ? (
         <div className={historyOffset ? "min-h-svh" : undefined}>
           <Skeleton className="history-loading h-40 w-full" />
@@ -852,6 +867,16 @@ export function NodeDetail({ node, ipv4A, embedded = false, onOpenDetail, histor
           </Panel>
           )}
         </div>
+      )}
+      {!embedded && data && (
+        <Dialog.Root open={exportOpen} onOpenChange={setExportOpen}>
+          <Dialog.Portal>
+            {/* Radix 的内联 pointer-events: auto 会让退场中的遮罩拦住下一次点按。 */}
+            <Dialog.Overlay className="dialog-overlay fixed inset-0 z-[79] bg-black/40 data-[state=closed]:pointer-events-none!" />
+            <HistoryExport id={node.id} name={node.name} data={data} latency={tab === "latency"} hidden={hiddenProbes}
+              restoreFocus={() => exportTrigger.current?.focus({ preventScroll: true })} />
+          </Dialog.Portal>
+        </Dialog.Root>
       )}
       </DetailTimeline>
       </Dialog.Root>

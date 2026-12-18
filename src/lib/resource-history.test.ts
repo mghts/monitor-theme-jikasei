@@ -1,8 +1,26 @@
 import assert from "node:assert/strict"
 import { quarters } from "./format.ts"
-import { countAxisTop, resourceHistory, type MetricPoint } from "./resource-history.ts"
+import { countAxisTop, resourceHistory, resourceIncidents, type MetricPoint } from "./resource-history.ts"
 
 const base: MetricPoint = { ts: 1_700_000_000, cpu: 12, mem_used: 100, disk_used: 200, net_rx: 30, net_tx: 40 }
+const readings = [89.99, 90, 98, null, 94, 0, 96, 92].map((cpu, index) => ({
+  ...base, cpu, ts: index < 7 ? index * 1000 : 9000,
+}))
+assert.deepEqual(resourceIncidents(readings, "cpu", 100, 0, 9000, 1000), {
+  valid: 7,
+  events: [
+    { start: 1000, end: 2000, peak: 98, peakTime: 2000, count: 2 },
+    { start: 4000, end: 4000, peak: 94, peakTime: 4000, count: 1 },
+    { start: 6000, end: 6000, peak: 96, peakTime: 6000, count: 1 },
+    { start: 9000, end: 9000, peak: 92, peakTime: 9000, count: 1 },
+  ],
+})
+assert.equal(resourceIncidents(readings, "cpu", 100, 1000, 2000).events.length, 2)
+assert.equal(resourceIncidents(readings, "cpu", 100, 2000, 3000, 1000).events[0].start, 2000)
+assert.equal(resourceIncidents(readings, "mem_used", 0, 0, 9000, 1000).valid, 0)
+assert.equal(resourceIncidents(readings, "mem_used", 110, 0, 9000, 1000).events.length, 2)
+assert.equal(resourceIncidents(readings, "disk_used", 150, 0, 9000, 1000).events[0].peak > 100, true)
+
 const old = resourceHistory([base])
 assert.deepEqual(old.available, { swap_used: false, tcp: false, udp: false, procs: false })
 assert.deepEqual(old.rows[0], { ...base, ts: base.ts * 1_000, swap_used: null, tcp: null, udp: null, procs: null })

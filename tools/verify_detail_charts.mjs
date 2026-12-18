@@ -52,6 +52,7 @@ let fixture = 'modern'
 let cardStyle = 'detailed'
 const HISTORIES = {
   modern: { metrics: samples },
+  'incident-legacy': { metrics: Array.from({length:55}, (_,i)=>({...samples[0],ts:START+i*60,cpu:90})) },
   legacy: { metrics: samples.map((row) => without(row, EXTRA)) },
   partial: { metrics: samples.map((row, i) => {
     const next = without(row, ['tcp'])
@@ -105,7 +106,17 @@ function demoHistory(hours, series) {
       net_rx:MB*(1.2+load*6+.38*jitter), net_tx:MB*(.6+load*2+.17*jitter),
       tcp:Math.round(108+156*load+8*jitter), udp:12+i%8, procs:80+Math.floor(load*15) }
   })
-  if (series === 'metrics') return { step, metrics }
+  if (series === 'metrics') {
+    // 固定异常时段，覆盖单点、跨指标重叠和不同的峰值时刻。
+    for (const [key, from, to, capacity, peak] of [
+      ['mem_used', 23, 32, 2048*MB, 93.6], ['cpu', 60, 68, 100, 98.4],
+      ['disk_used', 98, 126, 40960*MB, 92.2], ['mem_used', 111, 125, 2048*MB, 96.1],
+      ['cpu', 157, 157, 100, 94.5],
+    ]) {
+      for (let i=from; i<=to; i++) metrics[i][key]=capacity*((peak-90)*Math.sin(Math.PI*(i-from+1)/(to-from+2))+90)/100
+    }
+    return { step, metrics }
+  }
   const probes = {1:'东京电信',2:'香港联通',3:'新加坡移动'}
   return { step, probes, loss:{3:4.6}, ping:[1,2,3].flatMap(task_id => metrics.flatMap(({ts,cpu},i) => {
     if (task_id===1 && i>=90 && i<=98) return []
@@ -357,6 +368,48 @@ async function checkTimeline() {
     for(const type of ['keyDown','keyUp']) await send('Input.dispatchKeyEvent',{type,key:'Escape',code:'Escape',windowsVirtualKeyCode:27})
     await sleep(100)
   }
+  const incidents = async width => {
+    const mobile=width<640
+    await send('Emulation.setDeviceMetricsOverride',{width,height:mobile?844:940,deviceScaleFactor:mobile?2:1,mobile})
+    await send('Emulation.setTouchEmulationEnabled',{enabled:mobile})
+    await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:width===390?'light':'dark'}]})
+    await caseOpen('demo',7)
+    await js("scrollBy(0,document.querySelector('[data-incident-trigger]').getBoundingClientRect().top-90)")
+    const press=async selector=>{
+      const pt=await js(`(() => {const r=document.querySelector('${selector}').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2,id:1}})()`)
+      if(mobile) {
+        await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[pt]})
+        await send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+      } else {
+        for(const type of ['mousePressed','mouseReleased']) await send('Input.dispatchMouseEvent',{type,x:pt.x,y:pt.y,button:'left',clickCount:1})
+      }
+      await sleep(360)
+    }
+    const read=()=>js(`[...document.querySelectorAll('[data-incident]')].map(b=>({key:b.dataset.incident,text:b.innerText}))`)
+    await press('[data-incident-trigger]')
+    const list=await read()
+    check('异常时间线：'+width+'px 五段倒序与持续时间',list.map(r=>r.key).join()==='cpu,disk_used,mem_used,cpu,mem_used' &&
+      list[0].text.includes('单点') && list[1].text.includes('56 分钟') && list[3].text.includes('98.4%'),JSON.stringify(list))
+    check('异常时间线：'+width+'px 无横向溢出',await js(`[...document.querySelectorAll('[data-incidents], [data-incident], [data-incident-lane]')].every(b=>b.scrollWidth<=b.clientWidth && b.getBoundingClientRect().right<=innerWidth)`))
+    await shotScreen('incidents-'+width)
+    await press('[data-incident-lane="mem_used"]')
+    check('异常时间线：'+width+'px 单项筛选', (await read()).map(r=>r.key).join()==='mem_used,mem_used')
+    await shotScreen('incidents-memory-'+width)
+    await press('[data-incident="mem_used"]')
+    const state=await linked()
+    check('异常时间线：'+width+'px 精确锁定峰值并定位内存图',state.locked && state.same && state.time===(demoEnd-62*120)*1000 &&
+      await js(`document.activeElement.dataset.resourceChart==='mem_used' && Math.abs(document.activeElement.getBoundingClientRect().top+92-innerHeight/2)<8`),JSON.stringify(state))
+    await shotScreen('incidents-lock-'+width)
+    await escape()
+    await send('Emulation.setTouchEmulationEnabled',{enabled:false})
+  }
+  for(const width of [390,320,1280]) await incidents(width)
+  await caseOpen('incident-legacy',7)
+  await button('异常时间线')
+  check('异常时间线：无间隔时恰好 90% 逐点记录',await js(`document.querySelectorAll('[data-incident]').length===50 && document.querySelector('[data-incidents]').innerText.includes('逐点展示')`))
+  await button('查看更多（剩余 5 段）')
+  check('异常时间线：余下 5 条可访问',await js(`document.querySelectorAll('[data-incident]').length===55`))
+  await escape()
   await send('Emulation.setDeviceMetricsOverride',{width:1280,height:940,deviceScaleFactor:1,mobile:false})
   await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'no-preference'}]})
   await caseOpen('modern',7)
@@ -423,6 +476,10 @@ async function checkTimeline() {
     return values.rows ?? []
   }
   const resources=await openStats('desktop')
+  await button('异常时间线')
+  check('异常时间线：正常选区空态',await js(`document.querySelector('[data-incidents]')?.innerText.includes('均未达到')`))
+  await escape()
+  check('异常时间线：关闭保留选区并恢复入口焦点',(await linked()).reset && await js('document.activeElement.hasAttribute("data-incident-trigger")'))
   check('区间统计：反选 16 至 30 共 15 点，九项资源与 CPU 四个统计量',resources.length===9 && resources[0].join()==='cpu,4.0%,9.9%,16.0%,16.0%',JSON.stringify(resources[0]))
   await button('网络延迟')
   check('联动：切换延迟继承缩放', (await linked()).reset && coords(await js("document.querySelector('path[data-series]').getAttribute('d')")).length===15)
@@ -588,6 +645,10 @@ async function checkTimeline() {
   await openStats('demo-latency')
   await button('资源')
   await openStats('demo-resources')
+  await button('异常时间线')
+  check('异常时间线：按选区裁剪并排除选区外异常',await js(`document.querySelectorAll('[data-incident]').length===3 && document.querySelector('[data-incident="disk_used"]').innerText.includes("48 分钟")`))
+  await shotScreen('incidents-zoom')
+  await escape()
   await button('网络延迟')
   await button('1 小时')
   check('联动：切换时间范围清除旧时间点', !(await linked()).locked)

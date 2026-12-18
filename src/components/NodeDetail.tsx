@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 
-import { Grid2X2, Info } from "lucide-react"
+import { Dialog } from "radix-ui"
+import { Grid2X2, Info, History } from "lucide-react"
 
+import { IncidentTimeline } from "@/components/IncidentTimeline"
 import { DetailTimeline } from "@/components/DetailTimeline"
 import { LatencyHeatmap, HEAT_LEFT } from "@/components/LatencyHeatmap"
 import { TimeChart } from "@/components/Chart"
@@ -17,7 +19,7 @@ import { latencyLineOptions, latencyStyleFromOptions, remarksOnCards, type Remar
 import { useLatencyStyle } from "@/lib/theme-config"
 import { rangesFor } from "@/lib/ranges"
 import { parseHistory, timeRangeIndices, withHistorySlot, type HistoryData } from "@/lib/history"
-import { countAxisTop, resourceHistory, type MetricPoint } from "@/lib/resource-history"
+import { countAxisTop, resourceHistory, type MetricPoint, type ResourceKey } from "@/lib/resource-history"
 
 type Point = MetricPoint
 // 时间范围那排按钮由 hub 的保留天数生成（见 @/lib/ranges）：hub 1.3.2 起 `hours` 的上限就是
@@ -42,9 +44,9 @@ const TABS = [
 
 const HISTORY_TTL = 60_000
 
-function Panel({ title, children }: { title: string; children: React.ReactNode }) {
+function Panel({ title, metric, children }: { title: string; metric?: ResourceKey; children: React.ReactNode }) {
   return (
-    <div>
+    <div data-resource-chart={metric} tabIndex={metric ? -1 : undefined}>
       <h4 className="mb-2 text-xs font-medium text-muted-foreground">{title}</h4>
       <div className="h-40 w-full text-muted-foreground">{children}</div>
     </div>
@@ -438,6 +440,7 @@ export function NodeDetail({ node, ipv4A, embedded = false, onOpenDetail, histor
       </>
       )}
 
+      <Dialog.Root>
       <div className={embedded ? "space-y-2" : "space-y-2 border-t pt-4"}>
         {!embedded && (
         <div className="flex gap-1">
@@ -446,6 +449,12 @@ export function NodeDetail({ node, ipv4A, embedded = false, onOpenDetail, histor
               {t.label}
             </Tab>
           ))}
+          {tab === "resources" && !!data?.metrics.length && (
+            <Dialog.Trigger data-incident-trigger=""
+              className="tap tap-y-6 ml-auto flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground">
+              <History className="size-3.5" />异常时间线
+            </Dialog.Trigger>
+          )}
           {tab === "latency" && (
             <button type="button" aria-pressed={heatmap} onClick={() => setHeatmap(!heatmap)}
               className="tap tap-y-6 ml-auto flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs text-muted-foreground hover:bg-muted aria-pressed:bg-muted aria-pressed:text-foreground">
@@ -723,7 +732,13 @@ export function NodeDetail({ node, ipv4A, embedded = false, onOpenDetail, histor
               Swap、连接数和进程数显示区间均值，计数取整。
             </p>
           )}
-          <Panel title="CPU">
+          {!embedded && (
+            <Dialog.Portal>
+              <Dialog.Overlay className="dialog-overlay fixed inset-0 z-[79] bg-black/40" />
+              <IncidentTimeline rows={metricRows} step={stepMs} memory={node.mem_total} disk={node.disk_total} />
+            </Dialog.Portal>
+          )}
+          <Panel metric="cpu" title="CPU">
             <TimeChart
               rows={metricRows}
               series={[{ key: "cpu", name: "CPU", color: "var(--chart-1)", area: true }]}
@@ -741,7 +756,7 @@ export function NodeDetail({ node, ipv4A, embedded = false, onOpenDetail, histor
               own maximum, which is what an area chart does by default, puts
               127 MB of a 457 MB box at the top of the panel. The size is in the
               title because the axis top is claiming it. */}
-          <Panel title={`内存 · ${bytes(node.mem_total)}`}>
+          <Panel metric="mem_used" title={`内存 · ${bytes(node.mem_total)}`}>
             <TimeChart
               rows={metricRows}
               series={[{ key: "mem_used", name: "内存", color: "var(--chart-4)", area: true }]}
@@ -791,7 +806,7 @@ export function NodeDetail({ node, ipv4A, embedded = false, onOpenDetail, histor
           {/* The disk it is filling, for the same reason as memory: a node
               using 2.7% of its disk draws along the top of the panel when the
               axis tracks the window's own maximum. */}
-          <Panel title={`硬盘 · ${bytes(node.disk_total)}`}>
+          <Panel metric="disk_used" title={`硬盘 · ${bytes(node.disk_total)}`}>
             <TimeChart
               rows={metricRows}
               series={[{ key: "disk_used", name: "硬盘", color: "var(--chart-3)", area: true }]}
@@ -839,6 +854,7 @@ export function NodeDetail({ node, ipv4A, embedded = false, onOpenDetail, histor
         </div>
       )}
       </DetailTimeline>
+      </Dialog.Root>
     </div>
   )
 }

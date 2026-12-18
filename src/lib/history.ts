@@ -158,3 +158,25 @@ export function createHistoryQueue(concurrency = 3) {
 }
 
 export const withHistorySlot = createHistoryQueue()
+
+/** 选区两端均计入。历史时间戳为秒，图表范围为毫秒。P95 取升序第 ceil(0.95n) 个有效读数。 */
+export function rangeStats<T extends { ts: number }>(points: readonly T[], [start, end]: [number, number], pick: (point: T) => number | null | undefined) {
+  const values: number[] = []
+  let missing = 0
+  for (const point of points) {
+    const time = point.ts * 1000
+    if (time < start || time > end) continue
+    const value = reading(pick(point))
+    if (value === null) missing++
+    else values.push(value)
+  }
+  values.sort((a, b) => a - b)
+  const count = values.length
+  return {
+    count, missing,
+    min: values[0] ?? null,
+    mean: count ? values.reduce((sum, v) => sum + v, 0) / count : null,
+    p95: values[Math.ceil(count * 0.95) - 1] ?? null,
+    max: values[count - 1] ?? null,
+  }
+}

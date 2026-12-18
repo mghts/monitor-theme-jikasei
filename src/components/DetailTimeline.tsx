@@ -1,5 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from "react"
-import { LockKeyhole, Scan, X } from "lucide-react"
+import { Dialog } from "radix-ui"
+import { RangeStats } from "@/components/RangeStats"
+import { ChartNoAxesColumn, LockKeyhole, Scan, X } from "lucide-react"
 
 import { api } from "@/lib/api"
 import { bytes, rate } from "@/lib/format"
@@ -110,14 +112,14 @@ export function DetailTimeline({ embedded, children, rows, ...props }: Props & {
   useEffect(() => {
     if (embedded || (!cursor && !brush && !zoom)) return
     function key(event: KeyboardEvent) {
-      if (event.key !== "Escape") return
+      if (event.defaultPrevented || event.key !== "Escape") return
       if (!cursor && !brush) setZoom(null)
       setCursor(null)
       preview(null)
       setSelecting(false)
     }
     function outside(event: globalThis.PointerEvent) {
-      if (cursor?.touch && !cursor.locked && event.target instanceof Element && !event.target.closest("[data-chart], [data-timeline]")) {
+      if (cursor?.touch && !cursor.locked && event.target instanceof Element && !event.target.closest("[data-chart], [data-timeline], [data-range-stats]")) {
         setCursor(null)
         setSelecting(false)
       }
@@ -149,6 +151,17 @@ export function DetailTimeline({ embedded, children, rows, ...props }: Props & {
             <div className="pointer-events-auto flex items-center gap-3 text-xs sm:border-l sm:pl-3">
               {cursor?.touch && <button type="button" className="tap tap-y-6 flex items-center gap-1 aria-pressed:font-semibold" aria-pressed={selecting}
                 onClick={() => setSelecting(!selecting)}><Scan className="size-3.5" />{selecting ? "横拖选区" : "选区"}</button>}
+              {zoom && props.data && (
+                <Dialog.Root>
+                  <Dialog.Trigger className="tap tap-y-6 flex items-center gap-1 whitespace-nowrap" data-stats-trigger="">
+                    <ChartNoAxesColumn className="size-3.5" />区间统计
+                  </Dialog.Trigger>
+                  <Dialog.Portal>
+                    <Dialog.Overlay className="dialog-overlay fixed inset-0 z-[79] bg-black/40" />
+                    <RangeStats data={props.data} range={zoom} latency={props.latency} hidden={props.hidden} />
+                  </Dialog.Portal>
+                </Dialog.Root>
+              )}
               {zoom && <button type="button" data-zoom-reset="" className="tap tap-y-6" onClick={() => select(null)}>重置</button>}
               {cursor && (cursor.locked || cursor.touch) && <button type="button" aria-label="清除时间点" className="tap tap-y-6" onClick={() => point(null)}><X className="size-4" /></button>}
             </div>

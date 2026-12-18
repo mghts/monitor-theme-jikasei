@@ -1,6 +1,14 @@
 import assert from "node:assert/strict"
-import { createHistoryQueue, latestPing, linkedTime, parseHistory, PING_STALE_MS, timeIndexAtRatio, timeRangeIndices, withTimeGaps } from "./history.ts"
+import { createHistoryQueue, latestPing, linkedTime, parseHistory, rangeStats, PING_STALE_MS, timeIndexAtRatio, timeRangeIndices, withTimeGaps } from "./history.ts"
 import { linePath } from "./chart-path.ts"
+
+const series = Array.from({ length: 22 }, (_, ts) => ({ ts, value: ts - 1 }))
+assert.deepEqual(rangeStats(series, [1000, 20000], p => p.value),
+  { count: 20, missing: 0, min: 0, mean: 9.5, p95: 18, max: 19 })
+assert.deepEqual(rangeStats([{ ts: 1 }, { ts: 3 }, { ts: 5 }], [1001, 4999], () => null),
+  { count: 0, missing: 1, min: null, mean: null, p95: null, max: null })
+assert.deepEqual(rangeStats(series, [0, 3000], p => p.ts === 2 ? NaN : p.value),
+  { count: 2, missing: 2, min: 0, mean: 1, p95: 2, max: 2 })
 
 for (const raw of [null, {}, { metrics: {} }, { metrics: [null, { ts: "bad" }] }]) {
   assert.throws(() => parseHistory(raw, "metrics"), /历史数据/)

@@ -180,3 +180,32 @@ export function rangeStats<T extends { ts: number }>(points: readonly T[], [star
     max: values[count - 1] ?? null,
   }
 }
+
+/** 按实际时间等分，右端点归入末格。输入范围为毫秒，PingPoint 为秒。 */
+export function heatIndex(time: number, start: number, end: number, columns: number) {
+  if (time < start || time > end) return -1
+  return Math.min(columns - 1, Math.floor((time - start) * columns / Math.max(1, end - start)))
+}
+
+export function latencyCells(points: readonly PingPoint[], start: number, end: number, columns: number) {
+  const cells = Array.from({ length: columns }, () => ({
+    peak: null as number | null, time: null as number | null, count: 0, missed: 0, loss: 0,
+  }))
+  for (const { ts, latency, loss } of points) {
+    const time = ts * 1000
+    const cell = cells[heatIndex(time, start, end, columns)]
+    if (!cell) continue
+    cell.loss = Math.max(cell.loss, loss ?? 0)
+    if (latency === null) {
+      cell.missed++
+      cell.time ??= time
+    } else {
+      cell.count++
+      if (cell.peak === null || latency > cell.peak) {
+        cell.peak = latency
+        cell.time = time
+      }
+    }
+  }
+  return cells
+}

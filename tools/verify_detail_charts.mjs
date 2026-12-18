@@ -107,9 +107,13 @@ function demoHistory(hours, series) {
   })
   if (series === 'metrics') return { step, metrics }
   const probes = {1:'东京电信',2:'香港联通',3:'新加坡移动'}
-  return { step, probes, loss:{}, ping:[1,2,3].flatMap(task_id => metrics.map(({ts,cpu},i) => ({
-    task_id, ts, latency:Math.round(13*task_id + cpu*.38 + 2*Math.sin(i*task_id)), loss:0,
-  }))) }
+  return { step, probes, loss:{3:4.6}, ping:[1,2,3].flatMap(task_id => metrics.flatMap(({ts,cpu},i) => {
+    if (task_id===1 && i>=90 && i<=98) return []
+    const lost=task_id===3 && i>=138 && i<=145
+    const peak=task_id===2 ? 156*Math.exp(-(((i-65)/6)**2)) : task_id===3 ? 76*Math.exp(-(((i-117)/11)**2)) : 0
+    return [{task_id, ts, latency:lost?null:Math.round(13*task_id + cpu*.38 + 2*Math.sin(i*task_id) + peak),
+      loss:lost?100:task_id===3 && i>=115 && i<=119?5:0}]
+  })) }
 }
 const serveFile = (res, path) => {
   const file = join(DIST, normalize(path === '/' ? '/index.html' : path).replace(/^(\.\.[/\\])+/, ''))
@@ -432,6 +436,34 @@ async function checkTimeline() {
   await sleep(200)
   const gap=await linked()
   check('联动：省略桶保留时间线且不借用前后读数',gap.count===7 && !gap.dots && !gap.text.includes('%') && !gap.text.includes('ms'),JSON.stringify(gap))
+  await button('网络延迟')
+  check('热力图：初始保留原曲线', await js("!document.querySelector('[data-heatmap]')"))
+  await button('热力图')
+  check('热力图：省略四桶按时间原位留空',await js(`[...document.querySelectorAll('[data-peak=missing]')].map(b=>b.dataset.heatCell).join()==='12,13,14,15'`))
+  const touchHeat = async width => {
+    await button('热力图')
+    await sleep(200)
+    const cell=await js(`(() => {
+      const row=document.querySelector('[data-heat-row="2"]')
+      const peak=[...row.querySelectorAll('[data-peak]')].sort((a,b)=>+b.dataset.peak- +a.dataset.peak)[0]
+      const r=peak.getBoundingClientRect()
+      return {x:r.x+r.width/2,y:r.y+r.height/2,id:1}
+    })()`)
+    await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[cell]})
+    await send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+    await sleep(360)
+    const lock=await linked()
+    check('热力图：'+width+'px 点按峰值同步锁定曲线且不溢出',lock.locked && lock.fits && lock.time===(demoEnd-116*120)*1000,JSON.stringify(lock))
+    check('热力图：'+width+'px 提示框完整且避开色块',await js(`(() => {
+      const tip=document.querySelector('[data-heatmap] [role=tooltip]')?.getBoundingClientRect()
+      const first=document.querySelector('[data-heat-row]').getBoundingClientRect()
+      return tip && tip.x>=0 && tip.right<=innerWidth && tip.bottom<=first.y
+    })()`))
+    await shotScreen('heat-locked-'+width)
+    await escape()
+    await shotScreen('heat-'+width)
+    await button('热力图')
+  }
   for (const width of [390,320]) {
     await viewport(width,width===320,true,false)
     await send('Emulation.setDeviceMetricsOverride',{width,height:844,deviceScaleFactor:2,mobile:true})
@@ -488,6 +520,7 @@ async function checkTimeline() {
     await sleep(520)
     check(`图表动效：${width}px 系统取消手势不残留进度或锁定`,await js(`!document.querySelector('[data-chart-hold], [data-timeline][data-locked]')`))
     await send('Emulation.setEmulatedMedia',{features:[]})
+    await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:width===390?'light':'dark'}]})
     await caseOpen('demo',7)
     await js("scrollBy(0,document.querySelector('h4').getBoundingClientRect().top-120)")
     await tap('touchStart',.36)
@@ -510,6 +543,12 @@ async function checkTimeline() {
     await button('香港联通')
     const filtered=await openStats('hidden-'+width,true)
     check('区间统计：'+width+'px 隐藏线路后其余结果不变',JSON.stringify(filtered)===JSON.stringify([visible[0],visible[2]]))
+    await button('热力图')
+    check('热力图：'+width+'px 同步隐藏且保留选区', (await linked()).reset && await js(`[...document.querySelectorAll('[data-heat-row]')].map(el=>el.dataset.heatRow).join()==='1,3'`))
+    await button('热力图')
+    await button('香港联通')
+    await button('重置')
+    await touchHeat(width)
     await switchInPlace(width+'px 时间范围','1 小时')
     await switchInPlace(width+'px 资源','资源')
     await send('Emulation.setTouchEmulationEnabled',{enabled:false})
@@ -523,12 +562,29 @@ async function checkTimeline() {
   await shotScreen('timeline-preview')
   await switchInPlace('桌面延迟','网络延迟')
   await shotScreen('timeline-preview-latency')
+  await escape()
+  await button('热力图')
+  await shotScreen('heat-desktop')
+  const heatValues=()=>js(`[...document.querySelectorAll('[data-heat-cell]')].map(b=>b.dataset.peak).join()`)
+  const rawHeat=await heatValues()
+  await js("document.querySelector('label input[type=checkbox]:not([data-latency-option])').click()")
+  await sleep(200)
+  check('热力图：削峰不改变原始读数',rawHeat===await heatValues() && rawHeat.includes('208'))
+  await js("document.querySelector('label input[type=checkbox]:not([data-latency-option])').click()")
+  await sleep(160)
+  check('热力图：三线路分别呈现缺测、峰值和无响应', await js(`!!document.querySelector('[data-heat-row="1"] [data-peak=missing]') && !!document.querySelector('[data-heat-row="3"] [data-peak=timeout]') && document.querySelectorAll('[data-heat-row]').length===3`))
+  await js(`[...document.querySelectorAll('[data-heat-row="2"] button')].sort((a,b)=>+b.dataset.peak- +a.dataset.peak)[0].click()`)
+  await sleep(320)
+  await shotScreen('heat-locked')
+  check('热力图：点击定位原始峰值', (await linked()).time===(demoEnd-116*120)*1000)
+  await escape()
   await mouse('mousePressed',.21,true)
   await mouse('mouseMoved',.68,true)
   await mouse('mouseReleased',.68)
   await send('Input.dispatchMouseEvent',{type:'mouseMoved',x:5,y:5})
   await sleep(300)
   await shotScreen('stats-entry')
+  check('热力图：拖选后不展示区间外无响应',await js(`!!document.querySelector('[data-heatmap]') && !document.querySelector('[data-peak=timeout]')`))
   await openStats('demo-latency')
   await button('资源')
   await openStats('demo-resources')
@@ -542,6 +598,8 @@ async function checkTimeline() {
   await mouse('mouseReleased',.8)
   const many=await openStats('many')
   check('区间统计：全程无响应线路保留且四项为空',many.length===12 && many.at(-1).join()==='12,—,—,—,—')
+  await button('热力图')
+  check('热力图：12 条长名称线路，零值与无响应独立显示',await js(`document.querySelectorAll('[data-heat-row]').length===12 && !!document.querySelector('[data-peak="0"]') && !!document.querySelector('[data-peak=timeout]') && document.documentElement.scrollWidth<=innerWidth`))
   await viewport()
   fixture='modern'
 }

@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 
-import { Info } from "lucide-react"
+import { Grid2X2, Info } from "lucide-react"
 
 import { DetailTimeline } from "@/components/DetailTimeline"
+import { LatencyHeatmap, HEAT_LEFT } from "@/components/LatencyHeatmap"
 import { TimeChart } from "@/components/Chart"
 import { PingTooltip } from "@/components/ChartTooltip"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -150,6 +151,7 @@ export function NodeDetail({ node, ipv4A, embedded = false, onOpenDetail, histor
   const RANGES = rangesFor(historyDays)
   const RANGES_FOR = { resources: RANGES, latency: RANGES }
   const hours = ranges[tab]
+  const [heatmap, setHeatmap] = useState(false)
   const [smooth, setSmooth] = useState(false)
   const { style: latencyStyle, siteDefault, onChange: chooseLatencyStyle } = useLatencyStyle()
   const { connectGaps, smooth: smoothLines } = latencyLineOptions(latencyStyle)
@@ -444,6 +446,12 @@ export function NodeDetail({ node, ipv4A, embedded = false, onOpenDetail, histor
               {t.label}
             </Tab>
           ))}
+          {tab === "latency" && (
+            <button type="button" aria-pressed={heatmap} onClick={() => setHeatmap(!heatmap)}
+              className="tap tap-y-6 ml-auto flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs text-muted-foreground hover:bg-muted aria-pressed:bg-muted aria-pressed:text-foreground">
+              <Grid2X2 className="size-3.5" />热力图
+            </button>
+          )}
         </div>
         )}
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -597,7 +605,7 @@ export function NodeDetail({ node, ipv4A, embedded = false, onOpenDetail, histor
             }}
             style={
               !embedded
-                ? { height: `calc(100svh - ${Math.max(0, Math.round(chartTop))}px - 1rem)` }
+                ? { [heatmap ? "minHeight" : "height"]: `calc(100svh - ${Math.max(0, Math.round(chartTop))}px - 1rem)` }
                 : undefined
             }
             data-detail-latency={embedded ? undefined : ""}
@@ -607,7 +615,7 @@ export function NodeDetail({ node, ipv4A, embedded = false, onOpenDetail, histor
                 a flex child not told it may shrink reports whatever the SVG
                 last was. The column above has a height in pixels, so this
                 resolves at layout instead of coming back 0. */}
-            <div className="min-h-0 w-full flex-1 text-muted-foreground">
+            <div className={heatmap ? "h-48 w-full grow shrink-0 text-muted-foreground" : "min-h-0 w-full flex-1 text-muted-foreground"}>
               {shownProbes.length === 0 ? (
                 <p className="py-8 text-center text-sm">未选择探测线路</p>
               ) : (
@@ -636,7 +644,7 @@ export function NodeDetail({ node, ipv4A, embedded = false, onOpenDetail, histor
                   // 延迟轴不从 0 起：这些线路活在一条窄带里，锚到 0 会把起伏压平。
                   domain="auto"
                   unit="ms"
-                  left={52}
+                  left={heatmap ? HEAT_LEFT : 52}
                   connectGaps={connectGaps}
                   smoothLines={smoothLines}
                   from={zoomIndices?.[0] ?? 0}
@@ -651,6 +659,10 @@ export function NodeDetail({ node, ipv4A, embedded = false, onOpenDetail, histor
                 />
               )}
             </div>
+
+            {heatmap && shownProbes.length > 0 && (
+              <LatencyHeatmap probes={shownProbes} rows={pingRows} step={stepMs} color={id => style(id).stroke} />
+            )}
 
             {/* Under the chart: what it covers is picked at the top, what is
                 drawn in it is picked here. Recharts paints the brush into the

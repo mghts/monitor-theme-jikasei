@@ -1,6 +1,18 @@
 import assert from "node:assert/strict"
-import { createHistoryQueue, latestPing, linkedTime, parseHistory, rangeStats, PING_STALE_MS, timeIndexAtRatio, timeRangeIndices, withTimeGaps } from "./history.ts"
+import { createHistoryQueue, heatIndex, latencyCells, latestPing, linkedTime, parseHistory, rangeStats, PING_STALE_MS, timeIndexAtRatio, timeRangeIndices, withTimeGaps } from "./history.ts"
 import { linePath } from "./chart-path.ts"
+
+const heat = latencyCells([9, 10, 11, 12, 13, 16, 18, 19].map((ts, i) => ({
+  ts, task_id: 1, latency: [500, 0, null, 47, 95, null, 28, 550][i], loss: ts === 12 ? 25 : undefined,
+})), 10000, 18000, 4)
+assert.deepEqual(heat, [
+  { peak: 0, time: 10000, count: 1, missed: 1, loss: 0 },
+  { peak: 95, time: 13000, count: 2, missed: 0, loss: 25 },
+  { peak: null, time: null, count: 0, missed: 0, loss: 0 },
+  { peak: 28, time: 18000, count: 1, missed: 1, loss: 0 },
+])
+assert.equal(heatIndex(12000, 12000, 12000, 1), 0)
+assert.equal(heatIndex(17999, 10000, 18000, 4), 3)
 
 const series = Array.from({ length: 22 }, (_, ts) => ({ ts, value: ts - 1 }))
 assert.deepEqual(rangeStats(series, [1000, 20000], p => p.value),

@@ -2,7 +2,7 @@
 // 跑法同另外几个：`npm test`（Node 自己剥类型，不需要 runner）。
 // 没有任何东西 import 它，所以不进 bundle。
 import { budgetOf, cny, cycleDaysOf, cycleMonthsOf, fxNote, parseRateOverrides, FX_CNY, FX_REFERENCES } from "./money.ts"
-import { matchesRenewal, pendingTotal, renewalCsv, renewalRows } from "./renewals.ts"
+import { localDay, matchesRenewal, pendingTotal, renewalCsv, renewalMonth, renewalRows } from "./renewals.ts"
 import type { Node } from "./api.ts"
 
 let failed = 0
@@ -249,6 +249,17 @@ const processed = new Map([[2, "2027-01-06"]])
 const nextDay = renewalRows([node({id: 2, expires_in: 6}), node({id: 9, expires_in: 6})], renewalRates, processed, new Date(2026, 11, 31))
 eq(nextDay.map(r => matchesRenewal(r, "week")), [false, true], "同一到期日跨日保留处理状态，同名节点互不影响")
 eq(renewalRows([node({id: 2, expires_at: "2027-02-06", expires_in: 37})], renewalRates, processed)[0].done, false, "换期后自动恢复未处理")
+const jan = renewalMonth(renewals, "2027-01")
+eq([jan.previous, jan.next, jan.offset, jan.dates.length], ["2026-12", "2027-02", 4, 31], "一月周一开头，正确跨年")
+eq(jan.entries.map(row => row.node.id), [6, 2, 3, 7], "自然月包含第 31 天，排除无期、买断和其他月")
+eq(pendingTotal(jan.entries, "calendar"), { count: 4, omitted: 2, amount: 95 }, "选月整期估算独立于滚动的 30 天窗口")
+eq(pendingTotal(renewalMonth(renewals, "2026-12").entries, "calendar"), { count: 1, omitted: 0, amount: 840 }, "保留过期记录但不计为待续费")
+const leap = renewalMonth([], "2028-02")
+eq([leap.offset, leap.dates.at(-1), leap.next], [1, "2028-02-29", "2028-03"], "闰年二月")
+eq(localDay(new Date(2027, 0, 1, 0, 1)), "2027-01-01", "使用浏览器本地日期")
+const sameDay = renewalMonth(nextDay, "2027-01").byDate.get("2027-01-06") ?? []
+eq(sameDay.map(r => r.node.id), [2, 9], "同一天保留多台节点与已处理记录")
+eq(pendingTotal(sameDay, "calendar"), { count: 1, omitted: 1, amount: null }, "已处理不计，缺价不补零")
 const exported = renewalCsv(renewals)
 eq(exported.includes(String.raw`"'=SUM(2,3)","a""b"`), true, "导出时文本防公式并转义双引号")
 

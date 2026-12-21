@@ -44,8 +44,10 @@ export function matchesRenewal(row: RenewalRow, filter: RenewalFilter) {
 }
 
 /** 每台只计下一期的整笔金额，未定价也保留在台数中。 */
-export function pendingTotal(rows: RenewalRow[], filter: "week" | "month") {
-  const pending = rows.filter(row => matchesRenewal(row, filter))
+export function pendingTotal(rows: RenewalRow[], filter: "week" | "month" | "calendar") {
+  const pending = rows.filter(row => filter === "calendar"
+    ? !row.done && row.days !== null && row.days >= 0
+    : matchesRenewal(row, filter))
   let amount = 0
   let omitted = 0
   for (const row of pending) {
@@ -53,6 +55,40 @@ export function pendingTotal(rows: RenewalRow[], filter: "week" | "month") {
     else amount += row.renewal
   }
   return { count: pending.length, omitted, amount: omitted && omitted === pending.length ? null : amount }
+}
+
+// 月份按本地日历选择，日期键用 UTC 运算以避开夏令时和月末溢出。
+export function localDay(now = new Date()) {
+  return new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())).toISOString().slice(0, 10)
+}
+
+export function renewalMonth(rows: RenewalRow[], month: string) {
+  const start = new Date(month + "-01T00:00:00Z")
+  const offset = (start.getUTCDay() + 6) % 7
+  const adjacent = (step: number) => {
+    const date = new Date(start)
+    date.setUTCMonth(date.getUTCMonth() + step)
+    return date.toISOString().slice(0, 7)
+  }
+  const end = new Date(start)
+  end.setUTCMonth(end.getUTCMonth() + 1, 0)
+  const length = end.getUTCDate()
+  const dates = Array.from({ length }, (_, i) => month + "-" + String(i + 1).padStart(2, "0"))
+  const byDate = new Map<string, RenewalRow[]>()
+  const entries: RenewalRow[] = []
+  for (const row of rows) {
+    const key = row.date
+    if (!key?.startsWith(month + "-")) continue
+    entries.push(row)
+    const group = byDate.get(key) ?? []
+    group.push(row)
+    byDate.set(key, group)
+  }
+  return {
+    dates, offset, entries, byDate,
+    previous: month === "0000-01" ? null : adjacent(-1),
+    next: month === "9999-12" ? null : adjacent(1),
+  }
 }
 
 export function renewalCsv(rows: RenewalRow[]) {

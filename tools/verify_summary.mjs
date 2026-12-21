@@ -2068,6 +2068,54 @@ if (!PRIVACY_ONLY && !CUSTOM_ONLY && !SORT_ONLY && !COMPARE_ONLY && !ISSUES_ONLY
   await click(open)
   check('续费：跟随首页筛选范围', await rowIds() === '601,602,603,604,605' && (await totals()).startsWith('≈¥195.00|'))
   await click(close)
+  const calendar = '[data-renewal-view="calendar"]'
+  const list = '[data-renewal-view="list"]'
+  const today = RENEWALS.nodes[1].expires_at
+  const due = RENEWALS.nodes[3].expires_at
+  const dateButton = date => '[data-renewal-date="' + date + '"]'
+  const amount = () => evalJS("document.querySelector('[data-calendar-amount]').textContent")
+  const selectDue = async touch => {
+    if (today.slice(0, 7) !== due.slice(0, 7)) await click('[aria-label="下个月"]', null, touch)
+    await click(dateButton(due), null, touch)
+  }
+  await render(suite, 'renewal-calendar', 'renewals')
+  await click(open)
+  await click(calendar)
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 4, y: 4 })
+  await capture('calendar-desktop')
+  const calendarTop = () => evalJS("document.querySelector('[data-renewal-calendar]').getBoundingClientRect().top")
+  const beforeSelection = await calendarTop()
+  const monthlyRows = RENEWALS.nodes.filter(node => node.billing_cycle !== 'once' && node.expires_at?.startsWith(today.slice(0, 7)))
+  check('日历：本月全量日期，不含买断及无日期节点', await rowIds() === monthlyRows.map(node => node.id).join() &&
+    await evalJS("document.querySelector('[aria-current=date]').dataset.renewalDate") === today)
+  await click('[aria-label="下个月"]')
+  await click('[aria-label="上个月"]')
+  check('日历：前后翻月后回到本月', await evalJS("document.querySelector('[aria-label=跳转到期月份]').value") === today.slice(0, 7))
+  await selectDue(false)
+  check('日历：选中日期时桌面弹窗位置稳定', Math.abs(await calendarTop() - beforeSelection) < 1)
+  check('日历：单日多台，未填价格仍展示', await rowIds() === '604,605' && await amount() === '≈¥348.00' &&
+    await evalJS("document.querySelector('[data-renewal-calendar]').innerText.includes('1 台未计价')"))
+  await click('[data-renewal-node="604"] button')
+  check('日历：同日处理保留明细，余下全缺价不显示零元', await rowIds() === '604,605' && await amount() === '—')
+  await capture('calendar-day')
+  await click(list)
+  await pick('done')
+  check('日历：与清单共用处理标记', await rowIds() === '604')
+  await click('[data-renewal-node="604"] button')
+  await click(calendar)
+  await selectDue(false)
+  await click('[aria-label="搜索节点或分组"]')
+  await send('Input.insertText', { text: 'Taipei' })
+  await sleep(150)
+  check('日历：搜索只保留选定日期内的匹配节点', await rowIds() === '604' && await amount() === '≈¥348.00')
+  await evalJS(`HTMLAnchorElement.prototype.click = function () { window.savedCalendar = fetch(this.href).then(r => r.text()) }`)
+  await click('[data-renewal-export]')
+  const dayCsv = await evalJS('window.savedCalendar')
+  check('日历：导出选定日期与搜索的交集', dayCsv?.includes('Taipei') && dayCsv.split('\r\n').length === 2 && dayCsv.includes(due))
+  await click('[aria-label="下个月"]')
+  check('日历：切换月份清除选中日，空结果禁用导出', await rowIds() === '' &&
+    await evalJS("document.querySelector('[data-renewal-export]').disabled && !document.querySelector('[data-renewal-date][aria-pressed=true]')"))
+  await click(close)
   await render({listTop:'both'}, 'renewals-basic', 'renewals')
   check('续费：非预算版隐藏入口', await evalJS(`!document.querySelector('${open}')`))
   for (const width of [1024, 390, 320]) {
@@ -2090,6 +2138,18 @@ if (!PRIVACY_ONLY && !CUSTOM_ONLY && !SORT_ONLY && !COMPARE_ONLY && !ISSUES_ONLY
     await pick('done', mobile)
     check(`续费：${width}px 处理与切换`, await rowIds() === '602')
     await click(toggle, null, mobile)
+    await click(calendar, null, mobile)
+    await selectDue(mobile)
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 4, y: 4 })
+    await capture('calendar-'+width)
+    check(`日历：${width}px 单日选择和内容完整`, await rowIds() === '604,605' && await evalJS(`[...document.querySelectorAll(
+      '[data-renewal-panel], [data-renewal-panel] > div, [data-renewal-calendar] section, [data-renewal-node], [data-renewal-date]'
+    )].every(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().width > 0)`))
+    await click('[data-renewal-node="604"] button', null, mobile)
+    check(`日历：${width}px 标记后剩余缺价`, await amount() === '—')
+    await click('[data-renewal-node="604"] button', null, mobile)
+    await click(dateButton(due), null, mobile)
+    check(`日历：${width}px 再次选择返回全月`, await evalJS("!document.querySelector('[data-renewal-date][aria-pressed=true]')"))
     await click(close, null, mobile)
   }
 } catch (error) {

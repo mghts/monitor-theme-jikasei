@@ -2,12 +2,13 @@ import { ArrowDown, ArrowDownWideNarrow, ArrowUp, ArrowUpNarrowWide, Check, Chev
 import { DropdownMenu } from "radix-ui"
 
 import { Button } from "@/components/ui/button"
-import { isResourceSort, NODE_SORT_LABELS, type NodeSort, type NodeSortChoice } from "@/lib/node-sort"
+import { isBillingSort, isResourceSort, NODE_SORT_LABELS, type NodeSort, type NodeSortChoice } from "@/lib/node-sort"
 
 const options = Object.keys(NODE_SORT_LABELS) as NodeSort[]
 const itemClass = "flex min-h-9 cursor-default items-center justify-between gap-3 rounded-sm px-2.5 py-1.5 outline-none data-highlighted:bg-accent data-highlighted:text-accent-foreground"
 
-export function NodeSortMenu({ choice, onPick, onReverse }: {
+export function NodeSortMenu({ choice, privacy, onPick, onReverse }: {
+  privacy: boolean
   choice: NodeSortChoice
   onPick: (mode: NodeSort) => void
   onReverse: () => void
@@ -53,7 +54,7 @@ export function NodeSortMenu({ choice, onPick, onReverse }: {
             <DropdownMenu.Separator className="my-1 border-t" />
           </>}
           <DropdownMenu.RadioGroup value={value}>
-            {options.map((mode) => (
+            {options.filter(mode => !privacy || !isBillingSort(mode)).map((mode) => (
               <DropdownMenu.RadioItem key={mode} value={mode} onSelect={() => onPick(mode)} className={itemClass}>
                 {mode === value ? label : NODE_SORT_LABELS[mode]}
                 <DropdownMenu.ItemIndicator>

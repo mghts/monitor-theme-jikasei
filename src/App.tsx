@@ -1,5 +1,5 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
-import { Globe as GlobeIcon, Moon, Star, Sun, Wrench } from "lucide-react"
+import { Eye, EyeOff, Globe as GlobeIcon, Moon, Star, Sun, Wrench } from "lucide-react"
 
 import { CardStyleMenu } from "@/components/CardStyleMenu"
 import { NodeCard } from "@/components/NodeCard"
@@ -20,8 +20,9 @@ import { api, groupView, useNodes, type Node } from "@/lib/api"
 import { regionView } from "@/lib/globe"
 import { confirmedLocations } from "@/lib/map-locations"
 import { nodeIpv4A } from "@/lib/node-address"
+import { privacyNode, readPrivacy, savePrivacy } from "@/lib/node-privacy"
 import { pinnedFirst, useNodeMarks, type NodeMarks } from "@/lib/node-marks"
-import { captureResourceReadings, defaultSortDirection, isResourceSort, savedNodeSort, saveNodeSort, sortNodes, type NodeSort, type NodeSortChoice, type NodeSortPreference } from "@/lib/node-sort"
+import { captureResourceReadings, defaultSortDirection, isBillingSort, isResourceSort, savedNodeSort, saveNodeSort, sortNodes, type NodeSort, type NodeSortChoice, type NodeSortPreference } from "@/lib/node-sort"
 import { hasDetailRemarks } from "@/lib/notes"
 import { searchNodes } from "@/lib/search"
 import { hasGroupTabs, hasSummary, isBudgetLayout, LatencyStyleContext, useCardStyle, useGlobeVisible, useLocalFarm, useThemeConfig } from "@/lib/theme-config"
@@ -43,6 +44,7 @@ type Me = {
 // The tab title cache key, shared with the inline script in index.html. Kept as the
 // theme's own key so two themes on one origin cannot fight over it.
 const TITLE_CACHE_KEY = "jikasei:site_name"
+const defaultSort: NodeSortPreference = { mode: "default", direction: "asc" }
 
 // 页脚署名（右下角那行）里指向的源码仓库 —— 与 theme.json 的 `url` 是同一个地址
 // （面板卡片上的「源码」也指这里）。两处一起改。
@@ -237,7 +239,9 @@ export default function App() {
     confirmedOnly: !configReady || config.mapConfirmedOnly,
   }), [config.mapNodeLocations, config.mapConfirmedOnly, configReady])
   const [open, go, returnPlace] = useNodeRoute()
-  const [nodeSort, setNodeSort] = useState<NodeSortPreference>(savedNodeSort)
+  const [privacy, setPrivacy] = useState(readPrivacy)
+  const [sortPreference, setNodeSort] = useState<NodeSortPreference>(savedNodeSort)
+  const nodeSort = privacy && isBillingSort(sortPreference.mode) ? defaultSort : sortPreference
   const marks = useNodeMarks()
   const [issueFilter, setIssueFilter] = useState<IssueFilter | null>(null)
   const [favoritesOnly, setFavoritesOnly] = useState(false)
@@ -373,7 +377,10 @@ export default function App() {
     if (me && !me.public_page && !me.authed) location.href = "/admin/"
   }, [me])
 
-  const sorted = [...(nodes ?? [])].sort((a, b) => a.sort - b.sort || a.id - b.id)
+  const sorted = useMemo(() => {
+    const ordered = [...(nodes ?? [])].sort((a, b) => a.sort - b.sort || a.id - b.id)
+    return privacy ? ordered.map(privacyNode) : ordered
+  }, [nodes, privacy])
   const selected = me && (me.public_page || me.authed) ? sorted.find((n) => n.id === open) : undefined
   // 分组筛选只求值一次（@/lib/api 的 groupView）：概览与下面的列表吃的是同一份
   // 「该显示哪几台」，切分组时两边一起变——参考站的内置 default 主题就是这个口径。
@@ -387,7 +394,7 @@ export default function App() {
   if (!overviewOn && specification !== null) setSpecification(null)
   const activeSpecification = overviewOn ? specification : null
   const specified = activeSpecification ? filterBySpecification(found.shown, activeSpecification) : found.shown
-  const finance = isBudgetLayout(config.listTop)
+  const finance = !privacy && isBudgetLayout(config.listTop)
   if (overviewFilter && (!overviewOn || (!finance && (overviewFilter.kind === "expired" || overviewFilter.kind === "next")))) {
     setOverviewFilter(null)
   }
@@ -490,6 +497,21 @@ export default function App() {
               滑动条藏起来（见 index.css 的 .header-tools）：它长在 sticky 顶栏里，露出来
               就是一条横杠；「还能滑」的提示由露一半的那枚图标给，与分组标签行一致。 */}
           <div className="header-tools -my-1.5 flex min-w-0 items-center gap-3 overflow-x-auto px-1.5 py-1.5">
+          <Button
+            variant={privacy ? "secondary" : "ghost"}
+            size="icon"
+            data-privacy-toggle=""
+            aria-pressed={privacy}
+            title={privacy ? "关闭隐私模式" : "开启隐私模式"}
+            aria-label={privacy ? "关闭隐私模式" : "开启隐私模式"}
+            onClick={() => {
+              closeSearchRow()
+              setPrivacy(!privacy)
+              savePrivacy(!privacy)
+            }}
+          >
+            {privacy ? <EyeOff /> : <Eye />}
+          </Button>
           {/* The panel is a separate app built into the hub, not part of this
               theme, so this is a navigation rather than a route. Icon only, with
               the wording in the tooltip: this row is a strip of icons, and a
@@ -616,7 +638,7 @@ export default function App() {
                 controls={[group, mapFilter, query, activeSpecification, overviewFilter, favoritesOnly, issueFilter,
                   nodeSort, marks.pin, favoritesOnly && marks.favorite]}>
                 <IssueReasons.Provider value={issueFilter ? issues.reasons : null}>
-                  <NodeList view={listView} authed={me.authed} group={group} onGroup={setGroup} sort={nodeSort} onSort={chooseNodeSort} onReverseSort={reverseNodeSort}
+                  <NodeList privacy={privacy} view={listView} authed={me.authed} group={group} onGroup={setGroup} sort={nodeSort} onSort={chooseNodeSort} onReverseSort={reverseNodeSort}
                     returnPlace={returnPlace} onOpen={(id) => go(id, true)} onWarm={warmDetail}
                     marks={marks} favoritesOnly={favoritesOnly} favoriteCount={favoriteCount} onFavoritesOnly={setFavoritesOnly}
                     issues={{ filter: issueFilter, counts: issues.counts, onPick: setIssueFilter }}
@@ -704,7 +726,7 @@ function useProgressive(total: number, first = 24, step = 12): number {
   return limit
 }
 
-function NodeList({ view, returnPlace, issues, authed, group, onGroup, sort, onSort, onReverseSort, marks, favoritesOnly, favoriteCount, onFavoritesOnly, onOpen, onWarm, latencyLines, cardStyle, historyDays, remarkPlacement }: {
+function NodeList({ privacy, view, returnPlace, issues, authed, group, onGroup, sort, onSort, onReverseSort, marks, favoritesOnly, favoriteCount, onFavoritesOnly, onOpen, onWarm, latencyLines, cardStyle, historyDays, remarkPlacement }: {
   /** 保留分组信息，shown 为筛选并排序后的列表。 */
   view: ReturnType<typeof groupView>
   returnPlace?: ListPlace
@@ -713,6 +735,7 @@ function NodeList({ view, returnPlace, issues, authed, group, onGroup, sort, onS
   /** 原始选中值（null = 全部，"" = 未分组）：只在归一化后回写时用，见下面的 effect。 */
   group: string | null
   onGroup: (group: string | null) => void
+  privacy: boolean
   sort: NodeSortChoice
   onSort: (mode: NodeSort) => void
   onReverseSort: () => void
@@ -775,7 +798,7 @@ function NodeList({ view, returnPlace, issues, authed, group, onGroup, sort, onS
             <span className="tnum">{favoriteCount}</span>
           </Button>
           <CompareButton />
-          <NodeSortMenu choice={sort} onPick={onSort} onReverse={onReverseSort} />
+          <NodeSortMenu privacy={privacy} choice={sort} onPick={onSort} onReverse={onReverseSort} />
         </div>
       )}
       {issues.filter && (

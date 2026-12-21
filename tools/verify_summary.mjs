@@ -1,5 +1,5 @@
 // 验收节点概览的两种模式、统计口径、筛选、主题与响应式排版。
-// 用法：node tools/verify_summary.mjs [port] [--custom-only | --sort-only | --compare-only | --issues-only | --renewals-only | --preview [--motion]]
+// 用法：node tools/verify_summary.mjs [port] [--custom-only | --sort-only | --compare-only | --issues-only | --renewals-only | --privacy-only | --preview [--motion]]
 import { createServer } from 'node:http'
 import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { extname, join, normalize } from 'node:path'
@@ -14,6 +14,7 @@ const SORT_ONLY = process.argv.includes('--sort-only')
 const COMPARE_ONLY = process.argv.includes('--compare-only')
 const ISSUES_ONLY = process.argv.includes('--issues-only')
 const RENEWALS_ONLY = process.argv.includes('--renewals-only')
+const PRIVACY_ONLY = process.argv.includes('--privacy-only')
 const PREVIEW = process.argv.includes('--preview')
 const MOTION_PREVIEW = PREVIEW && process.argv.includes('--motion')
 const CDP_PORT = PORT + 4000
@@ -216,6 +217,9 @@ const ISSUES = { nodes: OVERVIEW.nodes.map(node => {
 }) }
 
 const VARIANTS = { mixed: MIXED, down: ALL_DOWN, tied: TIED, free: NO_PRICE, exotic: EXOTIC, rare: RARE_CURRENCY_FLEET, unknownonly: { nodes: [EXOTIC.nodes[0]] }, once: ONCE_ONLY, long: LONG_KB, maxkb: MAX_KB, maxmb: MAX_MB, bigmoney: BIG_MONEY,
+  privacy: { nodes: OVERVIEW.nodes.map((node, i) => ({
+    ...node, ipv4_a: 45 + i, public_remark: '演示专线', remark: '内部标签',
+  })) },
   overview: OVERVIEW, compare: OVERVIEW, issues: ISSUES, renewals: RENEWALS,
   expiry: { nodes: EXPIRY_NODES }, expiredonly: { nodes: [EXPIRY_NODES[0]] }, noexpiry: { nodes: [EXPIRY_NODES[6]] },
   ...Object.fromEntries([0, 2, 3, 6, 7, 8].map((days) => [`expiry${days}`, { nodes: [base(200, '边界节点', { expires_in: days })] }])),
@@ -260,8 +264,8 @@ function compareHistory(id, hours, series) {
   return { [series]: samples, step, probes: { 1: '上海电信', 2: '上海电信' } }
 }
 
-let config = PREVIEW ? { listTop: 'bothBudget', exchangeRates: RENEWALS_ONLY ? 'USD=7' : '' } : {}
-let variant = PREVIEW ? (RENEWALS_ONLY ? 'renewals' : ISSUES_ONLY ? 'issues' : 'overview') : 'mixed'
+let config = PREVIEW && PRIVACY_ONLY ? { listTop: 'bothBudget', cardStyle: 'detailed', globeOn: true } : PREVIEW ? { listTop: 'bothBudget', exchangeRates: RENEWALS_ONLY ? 'USD=7' : '' } : {}
+let variant = PREVIEW && PRIVACY_ONLY ? 'privacy' : PREVIEW ? (RENEWALS_ONLY ? 'renewals' : ISSUES_ONLY ? 'issues' : 'overview') : 'mixed'
 
 /* ------------------------------------------------------------------ 伺服 */
 
@@ -277,7 +281,7 @@ const server = createServer((req, res) => {
     return json({ variant })
   }
   if (path.startsWith('/api/')) {
-    if (path === '/api/me') return json({ authed: false, github: false, public_page: true, site: `http://127.0.0.1:${PORT}`, site_name: PREVIEW || variant === 'overview' || variant === 'compare' || variant === 'issues' || variant === 'renewals' ? 'Monitor M · 演示' : '概览校验' })
+    if (path === '/api/me') return json({ authed: variant === 'privacy', github: false, public_page: true, site: `http://127.0.0.1:${PORT}`, site_name: PREVIEW || variant === 'privacy' || variant === 'overview' || variant === 'compare' || variant === 'issues' || variant === 'renewals' ? 'Monitor M · 演示' : '概览校验' })
     if (path === '/api/nodes' && MOTION_PREVIEW && variant === 'overview') {
       const t = Date.now() / 4500
       return json({ nodes: OVERVIEW.nodes.map(n => !n.metrics ? n : { ...n, metrics: {
@@ -289,7 +293,7 @@ const server = createServer((req, res) => {
     if (path.endsWith('/config')) return json(config)
     if (path === '/api/version') return json({ version: '1.4.0' })
     const history = path.match(/^\/api\/nodes\/(\d+)\/metrics$/)
-    if (history && (PREVIEW || variant === 'compare') && url.searchParams.get('points') !== '40') {
+    if (history && (PREVIEW || variant === 'privacy' || variant === 'compare') && url.searchParams.get('points') !== '40') {
       compareRequests++
       const id = Number(history[1])
       if (!PREVIEW && id === 605) return json({ error: 'unavailable' })
@@ -682,7 +686,7 @@ const click = async (selector, text, touch = false) => {
 }
 
 /* 概览快捷筛选：鼠标、键盘、触屏与空结果。 */
-if (!RENEWALS_ONLY && !ISSUES_ONLY && !COMPARE_ONLY && !CUSTOM_ONLY && !SORT_ONLY) try {
+if (!PRIVACY_ONLY && !RENEWALS_ONLY && !ISSUES_ONLY && !COMPARE_ONLY && !CUSTOM_ONLY && !SORT_ONLY) try {
   const quick = (kind) => `[data-quick-filter="${kind}"]`
   const reset = '[data-overview-result] button'
   const summaryConfig = { listTop: 'bothBudget', themeMode: 'light', cardStyle: 'detailed' }
@@ -737,7 +741,7 @@ if (!RENEWALS_ONLY && !ISSUES_ONLY && !COMPARE_ONLY && !CUSTOM_ONLY && !SORT_ONL
   await send('Emulation.setDeviceMetricsOverride', WIDE)
 }
 
-if (!RENEWALS_ONLY && !ISSUES_ONLY && !COMPARE_ONLY && !CUSTOM_ONLY && !SORT_ONLY) {
+if (!PRIVACY_ONLY && !RENEWALS_ONLY && !ISSUES_ONLY && !COMPARE_ONLY && !CUSTOM_ONLY && !SORT_ONLY) {
 /* 1) 默认（后台没存过：GET config 回 {}）→ 出厂默认「两个都显示·概览卡片价值版」 */
 {
   const dom = await render({}, 'default')
@@ -1286,7 +1290,7 @@ let classicNet = null
 }
 
 /* 14) Hub 自定义月数：真实 DOM 的月摊、最近到期、标准别名与当前分组。 */
-if (!RENEWALS_ONLY && !ISSUES_ONLY && !COMPARE_ONLY && !SORT_ONLY) {
+if (!PRIVACY_ONLY && !RENEWALS_ONLY && !ISSUES_ONLY && !COMPARE_ONLY && !SORT_ONLY) {
   const texts = (dom) => ['月度预算', '最近到期'].map((title) => block(dom, title).text)
   const solo = new Map()
   for (const [name, v, monthly, days, nodeName] of [
@@ -1359,7 +1363,7 @@ if (!RENEWALS_ONLY && !ISSUES_ONLY && !COMPARE_ONLY && !SORT_ONLY) {
 }
 
 /* 15) 到期提醒：真实边界、四套配色、价格/汇率独立、过期、长名称与搜索筛选。 */
-if (!RENEWALS_ONLY && !ISSUES_ONLY && !COMPARE_ONLY && !SORT_ONLY) {
+if (!PRIVACY_ONLY && !RENEWALS_ONLY && !ISSUES_ONLY && !COMPARE_ONLY && !SORT_ONLY) {
   for (const gruvbox of [false, true]) {
     for (const dark of [false, true]) {
       const cpuColors = gruvbox ? ["rgb(80, 72, 64)", "rgb(182, 170, 145)"] : ["rgb(72, 74, 71)", "rgb(170, 166, 154)"]
@@ -1419,7 +1423,7 @@ if (!RENEWALS_ONLY && !ISSUES_ONLY && !COMPARE_ONLY && !SORT_ONLY) {
 }
 
 /* 记录真实开关动画，避免依赖某一帧截图的透明度。 */
-if (!RENEWALS_ONLY && !ISSUES_ONLY && !COMPARE_ONLY && !CUSTOM_ONLY) try {
+if (!PRIVACY_ONLY && !RENEWALS_ONLY && !ISSUES_ONLY && !COMPARE_ONLY && !CUSTOM_ONLY) try {
   for (const reduced of [false, true]) {
     const mode = reduced ? 'reduce' : 'no-preference'
     await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: mode }] })
@@ -1450,7 +1454,7 @@ if (!RENEWALS_ONLY && !ISSUES_ONLY && !COMPARE_ONLY && !CUSTOM_ONLY) try {
 }
 
 /* 列表重排与路由复位：走真实点击、键盘和浏览器历史，包含超过首批 24 台的节点。 */
-if (!RENEWALS_ONLY && !ISSUES_ONLY && !COMPARE_ONLY && !CUSTOM_ONLY) try {
+if (!PRIVACY_ONLY && !RENEWALS_ONLY && !ISSUES_ONLY && !COMPARE_ONLY && !CUSTOM_ONLY) try {
   const row = '[data-list-node="637"]'
   const top = () => evalJS(`document.querySelector('${row}')?.getBoundingClientRect().top`)
   const waitUntil = async (expression) => {
@@ -1554,7 +1558,7 @@ if (!RENEWALS_ONLY && !ISSUES_ONLY && !COMPARE_ONLY && !CUSTOM_ONLY) try {
 }
 
 /* 节点收藏与置顶共用列表工具栏。测试只改当前临时浏览器的偏好。 */
-if (!RENEWALS_ONLY && !ISSUES_ONLY && !COMPARE_ONLY && !CUSTOM_ONLY) try {
+if (!PRIVACY_ONLY && !RENEWALS_ONLY && !ISSUES_ONLY && !COMPARE_ONLY && !CUSTOM_ONLY) try {
   const mark = (id, key) => `[data-node-id="${id}"][data-node-mark="${key}"]`
   const only = '[data-favorites-only]'
   const active = (selector) => evalJS(`document.querySelector('${selector}')?.getAttribute('aria-pressed') === 'true'`)
@@ -1647,7 +1651,7 @@ if (!RENEWALS_ONLY && !ISSUES_ONLY && !COMPARE_ONLY && !CUSTOM_ONLY) try {
 }
 
 /* 16) 列表排序：各条件、实时数据、筛选、持久化及触屏菜单。 */
-if (!RENEWALS_ONLY && !ISSUES_ONLY && !COMPARE_ONLY && !CUSTOM_ONLY) try {
+if (!PRIVACY_ONLY && !RENEWALS_ONLY && !ISSUES_ONLY && !COMPARE_ONLY && !CUSTOM_ONLY) try {
   const label = () => evalJS(`document.querySelector('[data-node-sort]')?.getAttribute('aria-label')`)
   const openMenu = () => evalJS(`document.querySelector('[data-node-sort]')?.getAttribute('aria-expanded') === 'true'`)
   const pick = async (text) => {
@@ -1795,7 +1799,7 @@ if (!RENEWALS_ONLY && !ISSUES_ONLY && !COMPARE_ONLY && !CUSTOM_ONLY) try {
 }
 
 /* 横向对比：先验收选择、跨分组和实时读数，再检查独立时间桶与触屏滚动。 */
-if (!RENEWALS_ONLY && !ISSUES_ONLY && !CUSTOM_ONLY && !SORT_ONLY) try {
+if (!PRIVACY_ONLY && !RENEWALS_ONLY && !ISSUES_ONLY && !CUSTOM_ONLY && !SORT_ONLY) try {
   const suite = { listTop: 'bothBudget', cardStyle: 'detailed', themeMode: 'light', exchangeRates: 'USD=7.5' }
   const toggle = '[data-compare-mode]'
   const view = '[data-compare-view]'
@@ -1924,7 +1928,7 @@ if (!RENEWALS_ONLY && !ISSUES_ONLY && !CUSTOM_ONLY && !SORT_ONLY) try {
   await send('Emulation.setDeviceMetricsOverride', WIDE)
 }
 
-if (!RENEWALS_ONLY && !CUSTOM_ONLY && !SORT_ONLY && !COMPARE_ONLY) try {
+if (!PRIVACY_ONLY && !RENEWALS_ONLY && !CUSTOM_ONLY && !SORT_ONLY && !COMPARE_ONLY) try {
   const suite = { listTop: 'bothBudget', cardStyle: 'detailed', themeMode: 'light' }
   const showList = () => evalJS("window.scrollBy(0, document.querySelector('[data-node-toolbar]').getBoundingClientRect().top - 82)")
   const pick = async (kind, touch = false) => {
@@ -2014,7 +2018,7 @@ if (!RENEWALS_ONLY && !CUSTOM_ONLY && !SORT_ONLY && !COMPARE_ONLY) try {
   await send('Emulation.setDeviceMetricsOverride', WIDE)
 }
 
-if (!CUSTOM_ONLY && !SORT_ONLY && !COMPARE_ONLY && !ISSUES_ONLY) try {
+if (!PRIVACY_ONLY && !CUSTOM_ONLY && !SORT_ONLY && !COMPARE_ONLY && !ISSUES_ONLY) try {
   const suite = { listTop: 'bothBudget', themeMode: 'light', exchangeRates: 'USD=7' }
   const open = '[data-renewals]'
   const close = '[aria-label="关闭费用与续费"]'
@@ -2095,6 +2099,85 @@ if (!CUSTOM_ONLY && !SORT_ONLY && !COMPARE_ONLY && !ISSUES_ONLY) try {
   await send('Emulation.setDeviceMetricsOverride', WIDE)
 }
 
+if (!CUSTOM_ONLY && !SORT_ONLY && !COMPARE_ONLY && !ISSUES_ONLY && !RENEWALS_ONLY) try {
+  const toggle = '[data-privacy-toggle]'
+  const suite = { listTop: 'bothBudget', cardStyle: 'detailed', globeOn: true, themeMode: 'light' }
+  const masked = () => evalJS(`document.body.innerText.includes('节点 601') &&
+    !/Tokyo · 东京|演示专线|内部标签|剩余 4 天|无期限|¥|￥/.test(document.body.outerHTML) &&
+    !document.querySelector('[data-node-ipv4-a],[data-renewals],[data-finance]')`)
+  const ready = async selector => {
+    for (let i = 0; i < 50; i++) {
+      if (await evalJS(`!!document.querySelector('${selector}')`)) return
+      await sleep(100)
+    }
+    throw new Error('未加载 ' + selector)
+  }
+  await send('Emulation.setDeviceMetricsOverride', { ...WIDE, width: 1280, height: 1000 })
+  await render(suite, 'privacy-default', 'privacy')
+  await evalJS(`for (const key of ['jikasei:privacy', 'jikasei:globe', 'jikasei:card_style', 'theme']) localStorage.removeItem(key)
+    localStorage.setItem('jikasei:node_sort','monthly')`)
+  await render(suite, 'privacy-before', 'privacy')
+  await capture('privacy-before')
+  check('默认保留原名、地址、备注和费用', await evalJS(`document.body.innerText.includes('Tokyo · 东京') &&
+    document.body.innerText.includes('演示专线') && document.body.innerText.includes('内部标签') &&
+    !!document.querySelector('[data-node-ipv4-a]') && !!document.querySelector('[data-renewals]')`))
+  const regions = () => evalJS(`[...document.querySelectorAll('.hit[data-region]')].map(el => el.dataset.region).sort().join()`)
+  const before = await regions()
+  const showCards = () => evalJS("scrollBy(0, document.querySelector('[data-node-toolbar]').getBoundingClientRect().top - 90)")
+  await evalJS(`(() => {
+    const search = document.querySelector('input[type=search]')
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(search, 'Tokyo · 东京')
+    search.dispatchEvent(new Event('input', { bubbles: true }))
+  })()`)
+  await sleep(250)
+  check('开启前可以按原名搜索', await evalJS("document.querySelectorAll('[data-list-node]').length === 1"))
+  await click(toggle)
+  await capture('privacy-desktop')
+  check('隐藏敏感内容，保留城市和编号', await masked() && !!before && before === await regions(), before)
+  check('开启时清除原名搜索', await evalJS("document.querySelector('input[type=search]').value === '' && document.querySelectorAll('[data-list-node]').length === 12"))
+  await showCards()
+  await capture('privacy-cards')
+  check('暂停费用排序', await evalJS("document.querySelector('[data-node-sort]').title === '后台顺序'"))
+  await click(toggle)
+  check('关闭后恢复原排序和计费', await evalJS(`document.querySelector('[data-node-sort]').title.includes('月均费用') &&
+    !!document.querySelector('[data-finance]')`))
+  await click(toggle)
+  for (const cardStyle of ['classic', 'latency', 'plain', 'compact', 'detailed']) {
+    await render({ ...suite, globeOn: false, cardStyle }, 'privacy-' + cardStyle, 'privacy')
+    check(cardStyle + ' 刷新保留隐私模式', await masked())
+  }
+  await click('[data-compare-mode]')
+  await click('[data-list-node="601"]')
+  await click('[data-list-node="602"]')
+  await click('[data-compare-view]')
+  await ready('[data-compare-column]')
+  check('对比表仅显示编号', await masked() && await evalJS("document.querySelector('[data-compare-panel]').innerText.includes('节点 602')"))
+  await render({ ...suite, globeOn: false }, 'privacy-detail', 'privacy')
+  await click('[data-list-node="601"]')
+  await ready('[data-export-trigger]:enabled')
+  check('详情和页面标题使用编号', await masked() && await evalJS("document.title.startsWith('节点 601')"))
+  await click('[data-export-trigger]')
+  await ready('[data-history-export]')
+  await evalJS(`HTMLAnchorElement.prototype.click = function () { window.savedFile = fetch(this.href).then(r => r.text()) }`)
+  for (const ext of ['csv', 'json']) {
+    await click('[data-export-format="' + ext + '"]')
+    await evalJS("window.savedFile = null; document.querySelector('[data-save-history]').click()")
+    const file = await evalJS('window.savedFile')
+    check(ext + ' 导出使用编号', file?.includes('节点 601') && !file.includes('Tokyo'))
+  }
+  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true })
+  await send('Emulation.setTouchEmulationEnabled', { enabled: true })
+  await render({ ...suite, globeOn: false, themeMode: 'dark' }, 'privacy-phone', 'privacy')
+  await click(toggle, null, true)
+  check('手机触摸恢复原名', await evalJS("document.body.innerText.includes('Tokyo · 东京')"))
+  await click(toggle, null, true)
+  await showCards()
+  await capture('privacy-mobile')
+  check('手机触摸隐藏且无横向溢出', await masked() && await evalJS("document.documentElement.scrollWidth <= innerWidth"))
+} catch (error) {
+  check('隐私模式', false, String(error))
+}
+
 ws.close()
 chrome.kill()
 server.close()
@@ -2102,7 +2185,7 @@ server.close()
 const failed = results.filter((r) => !r.ok)
 const reportPath = join(OUTPUT, 'report.json')
 writeFileSync(reportPath, JSON.stringify({
-  startedAt, finishedAt: new Date().toISOString(), workspace: process.cwd(), port: PORT, customOnly: CUSTOM_ONLY, sortOnly: SORT_ONLY, compareOnly: COMPARE_ONLY, issuesOnly: ISSUES_ONLY, renewalsOnly: RENEWALS_ONLY,
+  startedAt, finishedAt: new Date().toISOString(), workspace: process.cwd(), port: PORT, customOnly: CUSTOM_ONLY, sortOnly: SORT_ONLY, compareOnly: COMPARE_ONLY, issuesOnly: ISSUES_ONLY, renewalsOnly: RENEWALS_ONLY, privacyOnly: PRIVACY_ONLY,
   fixtureDate: FIXTURE_DATE, customCycleConfig: CUSTOM_CYCLE_CONFIG, customCycleNodes: CUSTOM_CYCLES.nodes,
   passed: results.length - failed.length, failed: failed.length, results, evidence,
 }, null, 2))

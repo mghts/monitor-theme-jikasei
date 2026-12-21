@@ -24,6 +24,10 @@ export type NodeSortPreference = NodeSortChoice & { readings?: ReadonlyMap<numbe
 const NODE_SORT_KEY = "jikasei:node_sort"
 const nameOrder = new Intl.Collator("zh-CN", { numeric: true, sensitivity: "base" })
 
+export function isBillingSort(mode: NodeSort): boolean {
+  return mode === "monthly" || mode === "expiry"
+}
+
 export function isResourceSort(mode: NodeSort): mode is ResourceSort {
   return mode === "cpu" || mode === "memory" || mode === "disk"
 }

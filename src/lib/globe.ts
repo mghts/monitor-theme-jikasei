@@ -617,8 +617,13 @@ export function trimLabel(text: string, max: number, measure?: LabelMeasure): st
   return `${out.trimEnd()}…`
 }
 
+// 隐去节点名后只保留已匹配的地点。Symbol 避免与 Hub 的 JSON 字段冲突。
+export const privateCityHint = Symbol("privateCityHint")
+type CityHint = { ll: [number, number]; name: string } | null
+
 /** 节点名优先于分组；城市/地区线索只在 hub 声明的国家内匹配。 */
-export function cityHint(node: Pick<Node, "name" | "group" | "country">): { ll: [number, number]; name: string } | null {
+export function cityHint(node: Pick<Node, "name" | "group" | "country"> & { [privateCityHint]?: CityHint }): CityHint {
+  if (node[privateCityHint] !== undefined) return node[privateCityHint]
   const code = (node.country || "").trim().toUpperCase()
   for (const value of [node.name, node.group]) {
     if (!value) continue

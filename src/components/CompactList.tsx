@@ -9,6 +9,7 @@ import { DetailLoader } from "@/components/DetailLoader"
 import { NodeOsIcon } from "@/components/NodeOsIcon"
 import { Skeleton } from "@/components/ui/skeleton"
 import type { Node } from "@/lib/api"
+import { isPrivateNode } from "@/lib/node-privacy"
 import type { NodeMarks } from "@/lib/node-marks"
 import type { RemarkPlacement } from "@/lib/site-settings"
 import { FOREVER, CYCLES, bytes, daysUntil, money, monthUsage, osName, pair, percent, rate } from "@/lib/format"
@@ -93,6 +94,7 @@ function shortUptime(node: Node): string {
  * 从满列数据里拎出来。
  */
 function expiryShort(node: Node): { text: string; soon: boolean; muted: boolean } {
+  if (isPrivateNode(node)) return { text: "—", soon: false, muted: true }
   const days = node.expires_in !== undefined ? node.expires_in : daysUntil(node.expires_at)
   if (days === null || days === undefined) return { text: FOREVER, soon: false, muted: true }
   if (days < 0) return { text: `过期 ${-days} 天`, soon: true, muted: false }

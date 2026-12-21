@@ -69,6 +69,7 @@
   2D 默认以 2:1 比例居中铺满可用空间，最窄留白 3px。
   窄屏限制共用画布高度，3D 放大到画布边界为止。密集标签不压缩行距或撑高画布，放不下的文字与引线可省略，信标及点击区域保留。
   鼠标停在画布上可用滚轮缩放，两种模式可上下左右拖动；手机竖向触摸保留页面滚动。
+- 隐私模式入口为 `src/lib/node-privacy.ts`。在展示和筛选前处理节点副本，保留地图地点和 ID。隐去的期限不能显示成无期限，历史导出沿用当前显示名。
 - 详情历史导出入口为 `src/components/HistoryExport.tsx` 和 `src/lib/history-export.ts`。复用当前页签快照，按时间戳筛选，文件只带节点 ID、名称与对应历史字段。CSV 与续费清单共用 `src/lib/csv.ts` 文本转义。
 - 资源异常时间线入口为 `src/components/IncidentTimeline.tsx`，按 `src/lib/resource-history.ts` 中的毫秒时间戳与首页阈值分指标归并，缺测或未提供采样间隔时不跨点推算时长。
 - 完整详情延迟热力图入口为 `src/components/LatencyHeatmap.tsx`，按可见线路和实际时间分格，以削峰前的最高有效延迟着色，区分缺测、无响应和含丢包。
@@ -127,6 +128,7 @@
   资源 / 延迟图修改选第一项，概览 / 预算 / 筛选 / 读数布局修改选第二项，汇率修改选第三项。
   详情脚本加载或地图关闭时地区筛选修改选第四项；延迟线形与缺桶修改还需运行 `node tools/verify_latency_options.mjs`。
   Summary 从当前目录的 `dist/` 读取，HTTP 端口默认 5321、CDP 为端口 + 4000；占用时换一个同时可用的端口。
+  隐私专项可用 `node tools/verify_summary.mjs 5321 --privacy-only`，覆盖五种布局、对比、详情、历史导出和手机切换。
   续费专项可用 `node tools/verify_summary.mjs 5321 --renewals-only`，覆盖整期估算、标记撤销、搜索导出及窄屏操作。
   预算专项可用 `node tools/verify_summary.mjs 5321 --custom-only`，不能省略前面的端口参数。
   异常专项可用 `node tools/verify_summary.mjs 5321 --issues-only`，覆盖分类、叠加筛选、实时恢复和五种布局。
@@ -147,8 +149,8 @@
 - 地点解析、手动确认或未定位筛选修改运行 `MAP_CHECK_GROUP=location-confirmation node tools/verify_map_controls.mjs`。
 - 本地夹具不需要登录或修改真实 Hub；汇率验收拦截第三方请求，其通过不能证明公开汇率源当前可用。
   线上只读核查与夹具结果分别记录，不能把浏览器模拟当成真实 Hub 版本验证。
-- 当前 lint 已有 4 条警告：`tools/verify_latency_range.mjs` 的 `no-useless-escape` 一条，
-  `src/App.tsx` 的 `react(immutability)` 两条与 `react(set-state-in-effect)` 一条。
+- 当前 lint 已有 2 条警告：`tools/verify_latency_range.mjs` 的 `no-useless-escape` 一条，
+  `src/App.tsx` 的 `react(set-state-in-effect)` 一条。
   这是交接基线，不是跳过检查或忽略新增告警的许可；以本轮实际输出为准，修复后更新本段。
 - 后台主题设置由 Hub 绘制。设置布局或文案改动用新构建的 Hub 后台配合 `tools/verify_settings_dialog.mjs` 验收。
 

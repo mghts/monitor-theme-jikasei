@@ -10,6 +10,8 @@ import {
 } from "./globe.ts"
 import { CITY_HINTS, COARSE_WORLD_OUTLINES, COUNTRY_LL, COUNTRY_NAMES, WORLD_OUTLINES } from "./world.ts"
 import { confirmedLocations } from "./map-locations.ts"
+import { isPrivateNode, privacyNode } from "./node-privacy.ts"
+import { nodeIpv4A } from "./node-address.ts"
 import type { Node } from "./api.ts"
 
 let failed = 0
@@ -29,6 +31,23 @@ function ok(cond: boolean, what: string) {
 
 const node = (id: number, name: string, country: string, extra: Partial<Node> = {}): Node =>
   ({ id, name, country, group: "", online: true, ...extra }) as Node
+
+{
+  const source = node(17, "Tokyo · 内部专线", "JP", {
+    hostname: "private", ip: "8.8.8.8", ipv4_a: 8, ipv4: "8.8.8.8", ipv4_pin: "8.8.8.8", addresses: [{ address: "8.8.8.8" }],
+    remark: "私有备注", public_remark: "公开备注", price: 58, billing_cycle: "monthly", currency: "CNY",
+    expires_at: "2027-02-28", expires_in: 7,
+  })
+  const masked = privacyNode(Object.freeze(source))
+  ok(isPrivateNode(masked) && !isPrivateNode(source), "隐私模式不改变源快照")
+  eq(masked.name, "节点 17", "节点使用稳定编号")
+  eq(regionOf(masked), regionOf(source), "原名中的城市线索保留")
+  const confirmed = { confirmed: new Map(), confirmedOnly: true }
+  eq(regionOf(masked, confirmed), regionOf(source, confirmed), "隐私模式仍尊重地点确认设置")
+  eq(nodeIpv4A(masked, true), undefined, "管理员地址不回退")
+  ok(!/内部专线|private|8\.8|备注|58|CNY|monthly|2027/.test(JSON.stringify(masked)), "不传递原名、地址、备注和账单值")
+  eq(masked.expires_in, null, "隐去剩余天数")
+}
 
 /* ---------------------------------------------------------------- 经度与档位 */
 

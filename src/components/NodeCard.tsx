@@ -12,6 +12,7 @@ import { IssueReasons, NodeIssueLine } from "@/components/NodeIssues"
 import { useCompareNode } from "@/components/NodeCompare"
 import { useLinkedNode, useMapLink } from "@/components/NodeMapLink"
 import type { Node } from "@/lib/api"
+import { isPrivateNode } from "@/lib/node-privacy"
 import type { NodeMarks } from "@/lib/node-marks"
 import { CYCLES, FOREVER, bytes, daysUntil, money, monthUsage, offlineSeconds, pair, percent, rate, uptime } from "@/lib/format"
 import { remarkChips, type RemarkChip } from "@/lib/notes"
@@ -96,6 +97,7 @@ function cycleText(node: Node): string | null {
  * 旧 hub 没这个 key 时，才退回按 `expires_at` 自己数。
  */
 function expiryText(node: Node): string | null {
+  if (isPrivateNode(node)) return "已隐藏"
   const days = node.expires_in !== undefined ? node.expires_in : daysUntil(node.expires_at)
   if (days === null || days === undefined) return null
   if (days < 0) return `已过期 ${-days} 天`

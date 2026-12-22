@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { flatCamera, flatNodes, MAP_BOUNDS, MAP_VIEW, mapGraticule, mapHitAreas, mapLabelCamera, mapPaths, mapViewport, prepareMapRings } from "./map.ts"
+import { flatCamera, flatNodes, MAP_BOUNDS, MAP_VIEW, mapGraticule, mapHitAreas, mapLabelCamera, mapPaths, mapViewport, prepareMapRings, wrappedMarkerX } from "./map.ts"
 import { flowMapBounds, globeFlowPaths, globeFlowPoint, globeFlowView, mapFlowPaths, prepareGlobeFlows } from "./map-flow.ts"
 import { flatGeographyProjection, geographyPaths, globeGeographyProjection } from "./map-geography.ts"
 import { camera as globeCamera, zoomView, type GlobeNode } from "./globe.ts"
@@ -301,13 +301,28 @@ const flowPoint = (id: number, lon: number, offlineCount = 0) => {
   const { x, y } = flat.at(lon, 35)!
   return { key: String(id), id, count: 1, offlineCount, px: x, py: y }
 }
+for (const zoom of [50, 100, 150]) {
+  const before = flatCamera(179.9, 0, zoom), after = flatCamera(-179.9, 0, zoom)
+  const width = MAP_BOUNDS.w * zoom / 100
+  const left = before.at(0, 0)!.x, right = after.at(0, 0)!.x
+  const radius = 9 * zoom / 100
+  if (zoom <= 100) {
+    close(wrappedMarkerX(before, left, radius)!, left + width)
+    close(wrappedMarkerX(after, right, radius)!, right - width)
+    close(left - (right - width), 0.2 * width / 360, "过接缝后信标继续向左移动")
+  } else {
+    assert.equal(wrappedMarkerX(before, left, radius), null, "放大后地图接缝在画布外")
+  }
+  assert.equal(wrappedMarkerX(before, before.at(180, 0)!.x, radius), null, "居中信标只画一次")
+}
 const flowCenter = flowPoint(30, 170)
 const seamSource = flowPoint(31, -170)
 const offlineSource = flowPoint(32, 90, 1)
 const flow = mapFlowPaths([flowCenter, seamSource, offlineSource], flowCenter, true, 1, flat)
-assert.deepEqual(flow.map(({ key, active }) => [key, active]), [["31:0", true], ["31:-1", true], ["32:0", false]])
-for (const route of flow.slice(0, 2)) {
-  const [start, , end] = paths(route.d)[0]
+assert.deepEqual(flow.map(({ key, active }) => [key, active]), [["31", true], ["32", false]])
+assert.ok(flow[0].wrappedD && !flow[1].wrappedD, "跨边的两段共享一个线路键和光点进度")
+for (const d of [flow[0].d, flow[0].wrappedD]) {
+  const [start, , end] = paths(d)[0]
   close(end[0] - start[0], -23.34, "接缝两边的路径均从源点向中心走短弧")
 }
 assert.ok(mapFlowPaths([seamSource], flowCenter, false, 1, flat).every(({ active }) => !active))

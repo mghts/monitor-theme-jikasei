@@ -193,6 +193,14 @@ export function mapGraticule(cam: FlatCamera, lonStep = 30, latStep = 30): Array
   return wires
 }
 
+/** 地图不足一屏时仍只显示一个世界。圆形标记跨接缝时，另一侧补画被裁掉的部分。 */
+export function wrappedMarkerX(cam: FlatCamera, x: number, radius: number): number | null {
+  const width = cam.bounds.w * cam.zoom / 100
+  const center = cam.bounds.x + cam.bounds.w / 2
+  const other = x < center ? x + width : x - width
+  return Math.abs(other - center) < Math.min(cam.bounds.w, width) / 2 + radius ? other : null
+}
+
 /** 保留可见标记供组件裁切；非法坐标不生成针，原节点对象与顺序保持不变。 */
 export function flatNodes(points: GlobeNode[], cam: FlatCamera): FlatNode[] {
   return points.flatMap((node) => {

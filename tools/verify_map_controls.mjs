@@ -1,6 +1,7 @@
 // 本机 dist + 合成节点夹具，使用原生 Chrome/CDP；不访问线上探针，不引入依赖。
 // 用法：node tools/verify_map_controls.mjs [输出目录]；可指定 CHROME_PATH / MAP_DIST。
 // MAP_BASELINE_DIST 可指向保留的旧 dist，实测同夹具的地图尺寸作为前后对照。
+// MAP_CHECK_GROUP=pan 验收 2D 向左循环、跨边信标和独立播放偏好。
 // MAP_CHECK_GROUP=links 验收地图与节点列表的双向联动。
 // MAP_CHECK_GROUP=interactions 仅运行节点悬停、选择与实时更新，便于失败后定向复验。
 // MAP_CHECK_GROUP=locations 仅运行小队同地点合并、地点引线、缩放与准确详情。
@@ -31,6 +32,7 @@ mkdirSync(parentOutput, { recursive: true })
 const OUT = mkdtempSync(join(parentOutput, 'monitor-map-controls-'))
 const DIST = resolve(process.env.MAP_DIST || 'dist')
 const BASELINE_DIST = process.env.MAP_BASELINE_DIST ? resolve(process.env.MAP_BASELINE_DIST) : null
+const PAN_ONLY = process.env.MAP_CHECK_GROUP === 'pan'
 const LINKS_ONLY = process.env.MAP_CHECK_GROUP === 'links'
 const INTERACTIONS_ONLY = process.env.MAP_CHECK_GROUP === 'interactions'
 const LOCATIONS_ONLY = process.env.MAP_CHECK_GROUP === 'locations'
@@ -44,7 +46,7 @@ const COLORS_ONLY = process.env.MAP_CHECK_GROUP === 'colors'
 const COUNTRIES_ONLY = process.env.MAP_CHECK_GROUP === 'countries'
 const COMPACT_ONLY = process.env.MAP_CHECK_GROUP === 'compact'
 const PAGINATION_ONLY = process.env.MAP_CHECK_GROUP === 'pagination'
-const TARGETED = LINKS_ONLY || INTERACTIONS_ONLY || LOCATIONS_ONLY || LOCATION_CONFIRMATION_ONLY || MOBILE_LAYOUT_ONLY || FLOW_ONLY || APPEARANCE_ONLY || GESTURES_ONLY || COLORS_ONLY || COUNTRIES_ONLY || COMPACT_ONLY || PAGINATION_ONLY
+const TARGETED = PAN_ONLY || LINKS_ONLY || INTERACTIONS_ONLY || LOCATIONS_ONLY || LOCATION_CONFIRMATION_ONLY || MOBILE_LAYOUT_ONLY || FLOW_ONLY || APPEARANCE_ONLY || GESTURES_ONLY || COLORS_ONLY || COUNTRIES_ONLY || COMPACT_ONLY || PAGINATION_ONLY
 const TOUCH_ONLY = INTERACTIONS_ONLY && process.env.MAP_INTERACTION_TOUCH_ONLY === '1'
 let servingDist = MOBILE_LAYOUT_ONLY ? BASELINE_DIST || DIST : TARGETED ? DIST : BASELINE_DIST || DIST
 const CHROME = process.env.CHROME_PATH || [
@@ -60,6 +62,7 @@ if (typeof WebSocket === 'undefined') throw new Error('本工具需要提供原�
 
 const MODE_KEY = 'jikasei:map_mode'
 const SPIN_KEY = 'jikasei:map_spin'
+const PAN_KEY = 'jikasei:map_pan'
 const GB = 1024 ** 3
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.ico': 'image/x-icon' }
 const makeNode = (id, name, country, group, online = true) => ({
@@ -230,14 +233,14 @@ async function navigate() {
   await waitFor(() => document.querySelectorAll('[data-slot="card"] h3').length > 0)
   await sleep(250)
 }
-async function preferences(modeValue, spinValue) {
-  await evaluate((modeKey, spinKey, modeValue, spinValue) => {
-    for (const [key, value] of [[modeKey, modeValue], [spinKey, spinValue]]) {
+async function preferences(modeValue, spinValue, panValue = spinValue) {
+  await evaluate((modeKey, spinKey, panKey, modeValue, spinValue, panValue) => {
+    for (const [key, value] of [[modeKey, modeValue], [spinKey, spinValue], [panKey, panValue]]) {
       if (value === null) localStorage.removeItem(key)
       else localStorage.setItem(key, value)
     }
     localStorage.removeItem('jikasei:globe')
-  }, MODE_KEY, SPIN_KEY, modeValue, spinValue)
+  }, MODE_KEY, SPIN_KEY, PAN_KEY, modeValue, spinValue, panValue)
   await navigate()
 }
 function inspect() {
@@ -1346,6 +1349,86 @@ function installRafGate() {
     return { at, callbacks: frame.length }
   } }
 }
+async function panChecks() {
+  await viewport(1440, 1000)
+  await media(false)
+  await clearPointer()
+  flowCenterId = '4'
+  const gate = await send('Page.addScriptToEvaluateOnNewDocument', { source: `(${installRafGate.toString()})()` })
+  await preferences('2d', '0', null)
+  const initial = await state('pan-start')
+  check('3D 已暂停时，首次使用 2D 仍默认移动', initial.spinning === 'true' && !initial.spinDisabled
+    && await evaluate(() => !!document.querySelector('[aria-label="暂停移动"]')))
+  // 控制真实页面的帧时间，逐秒验证一整圈。每步等 React 提交再读取 SVG。
+  const loop = await evaluate(async () => {
+    const svg = document.querySelector('svg[data-map-canvas]')
+    const pin = svg.querySelector('[data-node="4"]')
+    const width = svg.querySelector('[data-map-bounds]').getBBox().width
+    const coast = () => svg.querySelector('.globe-coast').getAttribute('d')
+    const original = coast(), start = performance.now()
+    let x = Number(pin.getAttribute('cx')), error = 0, wraps = 0, split = false, synced = false
+    for (let t = 1; t <= 120; t++) {
+      const last = svg.dataset.cameraLongitude
+      window.__mapRafGate.frame(start + t * 1000 - performance.now())
+      for (let i = 0; i < 100 && svg.dataset.cameraLongitude === last; i++) await new Promise(resolve => setTimeout(resolve, 4))
+      const next = Number(pin.getAttribute('cx'))
+      const copy = svg.querySelector('[data-wrapped-node="4"]')
+      if (copy && copy.tabIndex === -1 && Math.abs(Math.abs(Number(copy.getAttribute('cx')) - next) - width) < 0.01) {
+        const bounds = svg.querySelector('[data-map-bounds]').getBBox()
+        const edge = bounds.x + (next < bounds.x + width / 2 ? width - 1 : 1)
+        const hit = new DOMPoint(edge, Number(copy.getAttribute('cy'))).matrixTransform(svg.getScreenCTM())
+        if (document.elementFromPoint(hit.x, hit.y) === copy) split = true
+      }
+      const pair = svg.querySelector('.globe-flow-pulse:has(path + path)')
+      if (pair && getComputedStyle(pair.firstElementChild).strokeDashoffset === getComputedStyle(pair.lastElementChild).strokeDashoffset) synced = true
+      if (next > x) wraps++
+      error = Math.max(error, Math.abs((x - next + width) % width - width / 120))
+      x = next
+      if (t === 60 && original === coast()) throw new Error('半圈后底图没有移动')
+    }
+    return { error, wraps, split, synced, longitude: Number(svg.dataset.cameraLongitude), latitude: Number(svg.dataset.cameraLatitude) }
+  })
+  check('2D 每秒向左移动 3°，120 秒后回到原经纬度', loop.error < 0.01 && loop.wraps === 1 && Math.abs(loop.longitude) < 0.01 && loop.latitude === 0, JSON.stringify(loop))
+  check('跨边信标两侧相距一个世界宽，线路两段共用进度', loop.split && loop.synced, JSON.stringify(loop))
+  await control('spin')
+  await stable('2D 手动暂停后相机与路径冻结')
+  await mode('3d')
+  await motion(true)
+  await mode('2d')
+  check('切换模式保留独立偏好', (await state()).spin === 'false' && await evaluate(() => !!document.querySelector('[aria-label="开始移动"]')))
+  await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: gate.identifier })
+  await navigate()
+  check('刷新后仍保留 2D 暂停与 3D 播放', (await state()).spinning === 'false' && await evaluate((key) => localStorage.getItem(key) === '1', SPIN_KEY))
+  await motion(true)
+  await stable('2D 实际帧持续移动', true)
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...await pinTarget(1, true) })
+  await stable('悬停信标暂停 2D 移动')
+  await clearPointer()
+  await stable('移开指针后 2D 继续移动', true)
+  await mouseDrag(35, 12)
+  await clearPointer()
+  const dragged = await state()
+  const continued = await stable('手动平移后继续自动移动', true)
+  check('自动移动保留拖动后的纬度', dragged.cameraLatitude !== 0 && continued.cameraLatitude === dragged.cameraLatitude)
+  await region('JP')
+  await stable('定位地区后 2D 暂停')
+  const held = await state()
+  await control('spin')
+  const resumed = await state()
+  check('从定位处继续向左，保留筛选', resumed.spinning === 'true' && resumed.cameraLongitude >= held.cameraLongitude
+    && resumed.cameraLongitude - held.cameraLongitude < 2 && resumed.cards.length === held.cards.length)
+  await media(false, true)
+  await stable('减弱动态效果暂停 2D 移动')
+  await media(false)
+  await viewport(390, 844)
+  await allRegions()
+  await clearPointer()
+  await stable('手机 2D 恢复移动', true)
+  await screenshot('pan-mobile')
+  flowCenterId = undefined
+  await viewport(1440, 1000)
+  await preferences(null, null)
+}
 async function rotationPathCheck(tag, snapshot) {
   const { camera, globeProfile, graticule } = await import('../src/lib/globe.ts')
   const expected = graticule(camera(snapshot.cameraLongitude, snapshot.cameraLatitude, snapshot.cameraView), globeProfile('medium'), null).map((wire) => wire.d)
@@ -1376,7 +1459,7 @@ async function rotationContinuity() {
   const gate = await send('Page.addScriptToEvaluateOnNewDocument', { source: `(${installRafGate.toString()})()` })
   await viewport(1440, 1000)
   await media(false)
-  await preferences('3d', '1')
+  await preferences('3d', '1', '0')
   await evaluate(() => window.__mapRafGate.frame(80))
   await sleep(100)
   await rotationPathCheck('连续性基准', await state('rotation-controlled-baseline'))
@@ -2474,6 +2557,7 @@ try {
   await media(false)
   await navigate()
   console.log(`本地夹具 ${base}；输出 ${OUT}`)
+  if (PAN_ONLY) await panChecks()
   if (LINKS_ONLY) { await fullscreenChecks(); await nodeLinkChecks() }
   if (FLOW_ONLY) await flowChecks()
   if (APPEARANCE_ONLY) {
@@ -2517,16 +2601,18 @@ try {
 
   await mode('2d')
   const flat = await state('2d-default')
-  check('2D模式是真平面且无扫掠，保留旋转偏好', flat.projection && !flat.mapFrame && !flat.globeDisk && flat.spin === 'true' && flat.spinDisabled && flat.spinning === 'false' && !flat.paths.some((p) => p.kind === 'globe-sweep'))
+  check('2D模式是真平面且无扫掠，默认自动向左移动', flat.projection && !flat.mapFrame && !flat.globeDisk && flat.spin === 'true' && !flat.spinDisabled && flat.spinning === 'true' && !flat.paths.some((p) => p.kind === 'globe-sweep'))
   renderingChecks('默认2D', flat)
   check('2D默认完整表示所有可定位成员，不画缺失国家的假针', JSON.stringify(flat.pins.flatMap((p) => expectedMembers(p).map((node) => node.id)).sort((a, b) => a - b)) === JSON.stringify(locatedIds), JSON.stringify(flat.pins.map((p) => ({ id: p.id, count: p.count }))))
   check('2D保留离线成员与地区离线提示', flat.pins.some((p) => p.id === 1 && p.count === 2 && p.offlineCount === 1 && p.markerState === 'mixed') && flat.rows.some((r) => r.code === 'JP' && r.count === 2 && r.offline && r.title.includes('1 台离线')))
   check('国家兜底显示全名、Unicode单引号城市正确、跨国城市不串落点', flat.rows.some((r) => r.code === 'FI' && r.text === 'Finland') && flat.rows.some((r) => r.code === 'CN' && r.text === "Xi'an") && flat.rows.some((r) => r.code === 'CN' && r.text === 'China') && flat.pins.some((p) => p.id === 13 && p.region === 'CN'))
-  await stable('2D岸线与节点位置保持静止')
+  await stable('2D岸线与节点自动移动', true)
+  await motion(false)
+  await stable('手动暂停后2D岸线与节点位置保持静止')
   check('地图按钮不额外请求站点配置', requests.filter((r) => r.path.endsWith('/config')).length === configCalls + 1)
   await send('Page.reload', { ignoreCache: true })
   await ready()
-  check('刷新恢复2D及原旋转偏好，缩放回默认', (await state()).mode === '2d' && (await state()).spin === 'true' && (await state()).zoom === 100)
+  check('刷新恢复2D及独立暂停偏好，缩放回默认', (await state()).mode === '2d' && (await state()).spin === 'false' && (await state()).zoom === 100)
   await region('JP')
   const filtered = await state('2d-region-jp')
   check('2D地区按钮筛选同一批节点且定位标记可见', JSON.stringify(filtered.cards.sort()) === JSON.stringify(nodes.filter((n) => n.country === 'JP').map((n) => n.name).sort()) && await evaluate(() => !!document.querySelector('.globe-selected-core')))
@@ -2673,16 +2759,19 @@ try {
   check('存储拒绝时安全回退3D与旋转默认', deniedState.mode === '3d' && deniedState.spin === 'true' && deniedState.spinning === 'true')
   await motion(false)
   await mode('2d')
+  check('存储拒绝时2D独立默认开启', (await state()).spinning === 'true')
+  await motion(false)
   check('存储拒绝时控件仍可在本次会话工作', (await state()).mode === '2d' && (await state()).spin === 'false')
   await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: denied.identifier })
   // 移除启动脚本只影响下次加载，先恢复未覆写 localStorage 的 document。
   await navigate()
   await beaconGateChecks()
   await rotationContinuity()
+  await panChecks()
   await aggregateMarkerChecks()
   await flowChecks()
   }
-  if (!LINKS_ONLY && !MOBILE_LAYOUT_ONLY && !FLOW_ONLY && !APPEARANCE_ONLY && !GESTURES_ONLY && !COLORS_ONLY && !COUNTRIES_ONLY && !COMPACT_ONLY && !PAGINATION_ONLY && !LOCATION_CONFIRMATION_ONLY) {
+  if (!PAN_ONLY && !LINKS_ONLY && !MOBILE_LAYOUT_ONLY && !FLOW_ONLY && !APPEARANCE_ONLY && !GESTURES_ONLY && !COLORS_ONLY && !COUNTRIES_ONLY && !COMPACT_ONLY && !PAGINATION_ONLY && !LOCATION_CONFIRMATION_ONLY) {
     if (!LOCATIONS_ONLY) await nodeInteractionChecks()
     if (!TOUCH_ONLY) await smallLocationChecks()
   }
@@ -2690,7 +2779,7 @@ try {
 } catch (error) {
   check('地图控件回归脚本完成', false, error.stack || String(error))
 } finally {
-  writeFileSync(join(OUT, 'report.json'), JSON.stringify({ output: OUT, dist: DIST, baselineDist: BASELINE_DIST, checkGroup: process.env.MAP_CHECK_GROUP || 'all', touchOnly: TOUCH_ONLY, neighborsOnly: NEIGHBORS_ONLY, base, preferences: { modeKey: MODE_KEY, spinKey: SPIN_KEY }, results, evidence, diagnostics, requests, exceptions }, null, 2))
+  writeFileSync(join(OUT, 'report.json'), JSON.stringify({ output: OUT, dist: DIST, baselineDist: BASELINE_DIST, checkGroup: process.env.MAP_CHECK_GROUP || 'all', touchOnly: TOUCH_ONLY, neighborsOnly: NEIGHBORS_ONLY, base, preferences: { modeKey: MODE_KEY, spinKey: SPIN_KEY, panKey: PAN_KEY }, results, evidence, diagnostics, requests, exceptions }, null, 2))
   writeFileSync(join(OUT, 'checks.log'), results.map((r) => `${r.ok ? 'PASS' : 'FAIL'}  ${r.name}${r.detail ? ' — ' + r.detail : ''}`).join('\n') + '\n')
   for (const call of pending.values()) { clearTimeout(call.timer); call.reject(new Error('CDP 已关闭')) }
   pending.clear()

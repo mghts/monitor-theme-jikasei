@@ -9,6 +9,7 @@ type FlowPath = {
   d: string
   active: boolean
   delay: number
+  wrappedD?: string
   front?: string
   back?: string
 }
@@ -138,12 +139,14 @@ export function mapFlowPaths(points: FlowPoint[], center: FlowPoint, centerOnlin
     const delta = point.px - center.px
     const x = worldWidth ? point.px - Math.round(delta / worldWidth) * worldWidth : point.px
     const copies = worldWidth ? [0, -1, 1] : [0]
-    return copies.flatMap((copy) => {
+    const segments = copies.flatMap((copy) => {
       const start = { x: x + copy * worldWidth, y: point.py }
       const end = { x: center.px + copy * worldWidth, y: center.py }
-      if (Math.max(start.x, end.x) <= bounds.x || Math.min(start.x, end.x) >= bounds.x + bounds.w) return []
+      if (Math.max(start.x, end.x) < bounds.x - 1 || Math.min(start.x, end.x) > bounds.x + bounds.w + 1) return []
       const path = arc(start, end, scale, bounds)
-      return path ? [{ ...path, key: `${point.key}:${copy}`, active, delay: -(point.id % 13) * 0.24 }] : []
+      return path ? [path.d] : []
     })
+    // 一条线路最多横跨半个世界，两段共用同一动画时钟，跨边时不重启光点。
+    return segments.length ? [{ d: segments[0], wrappedD: segments[1], key: point.key, active, delay: -(point.id % 13) * 0.24 }] : []
   })
 }

@@ -7,7 +7,7 @@ import {
   camera, clampLat, globeLabelHeight, globeProfile, graticule, inkWidthWith, layoutLabels, mapLabelText,
   GLOBE_LABEL, GLOBE_ZOOM, groupedRegionRows, paginateRegionRows, regionOf, VIEW, wrapLon, type GlobeNode,
 } from "@/lib/globe"
-import { MAP_INSET, flatCamera, flatNodes, mapHitAreas, mapViewport } from "@/lib/map"
+import { MAP_INSET, flatCamera, flatNodes, mapHitAreas, mapViewport, wrappedMarkerX } from "@/lib/map"
 import { flatGeographyProjection, geographyPaths, globeGeographyProjection } from "@/lib/map-geography"
 import { flowMapBounds, globeFlowExtent, globeFlowPaths, globeFlowPoint, mapFlowPaths, prepareGlobeFlows } from "@/lib/map-flow"
 import type { Node } from "@/lib/api"
@@ -26,7 +26,7 @@ import { Button } from "@/components/ui/button"
  *     每帧只把经纬度往前推一点点，看起来是匀速自转，实际画的是 11~15 张/秒；
  *   · 拖拽时跟着指针事件走（指针多快就多快，一次事件一张）；
  *   · 钉住某个地区（点过侧栏）就不再自转，也不再重画。
- *   · 手动暂停、2D 模式、滚出视口、标签页在后台、系统开了「减弱动态效果」，都停。
+ *   · 手动暂停、滚出视口、标签页在后台、系统开了「减弱动态效果」，都停。
  *
  * 鼠标拖动支持两个方向。触屏保留竖向页面滚动（`touch-action: pan-y`）。
  */
@@ -37,6 +37,8 @@ const GLOBE_EDGE_INSET = 6
 const FLOW_EDGE_INSET = 8
 const MAP_MODE_KEY = "jikasei:map_mode"
 const MAP_SPIN_KEY = "jikasei:map_spin"
+const MAP_PAN_KEY = "jikasei:map_pan"
+const FLAT_LOOP_MS = 120_000
 const profile = globeProfile("medium")
 type MapMode = "3d" | "2d"
 type View = { lon: number; lat: number }
@@ -74,8 +76,8 @@ function savedMode(): MapMode {
   try { return localStorage.getItem(MAP_MODE_KEY) === "2d" ? "2d" : "3d" } catch { return "3d" }
 }
 
-function savedRotation(): boolean {
-  try { return localStorage.getItem(MAP_SPIN_KEY) !== "0" } catch { return true }
+function savedMotion(key: string): boolean {
+  try { return localStorage.getItem(key) !== "0" } catch { return true }
 }
 
 function saveMapPreference(key: string, value: string) {
@@ -185,9 +187,12 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, res
   const [freeView, setView] = useState({ lon: 80, lat: 30 })
   const [freeFlatView, setFlatView] = useState({ lon: 0, lat: 0 })
   const [mode, setMode] = useState<MapMode>(savedMode)
-  const [rotating, setRotating] = useState(savedRotation)
+  const [rotating, setRotating] = useState(() => savedMotion(MAP_SPIN_KEY))
+  const [panning, setPanning] = useState(() => savedMotion(MAP_PAN_KEY))
+  const motionEnabled = mode === "2d" ? panning : rotating
   // 点过侧栏的地区就钉住：不再自转（否则刚飞过去又转走了）。
   const [pinned, setPinned] = useState(false)
+  const [hoveredCopy, setHoveredCopy] = useState(false)
   const [dragging, setDragging] = useState(false)
   // 退场期间只保留地点键，避免关闭瞬间列表先变成空框。
   const [choice, setChoice] = useState<{ key: string; open: boolean } | null>(null)
@@ -333,13 +338,17 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, res
     return () => io.disconnect()
   }, [fullscreen])
 
-  const rotationOn = rotating && !located && !targetPoint
-  const spinning = mode === "3d" && rotationOn && inView && pageVisible && !dragging && !reduced && !hoveredPoint && !focusedPoint && !choosing
+  const motionOn = motionEnabled && !located && !targetPoint
+  const motionLabel = mode === "2d" ? (motionOn ? "暂停移动" : "开始移动") : (motionOn ? "暂停旋转" : "开始旋转")
+  const spinning = motionOn && inView && pageVisible && !dragging && !reduced && !hoveredPoint && !focusedPoint && !choosing
   const flowPlaying = inView && pageVisible && !reduced && !dragging && !choosing
 
   useEffect(() => {
     if (!spinning) return
     let raf = 0
+    const advance = mode === "2d" ? setFlatView : setView
+    // 中心经度向东推进，等距矩形上的地物向左移动。只累计实际播放的时间。
+    const degreesPerMs = mode === "2d" ? 360 / FLAT_LOOP_MS : 0.0075
     let last = performance.now()
     const tick = (now: number) => {
       raf = requestAnimationFrame(tick)
@@ -348,18 +357,18 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, res
       // 极慢帧最多推进 1 秒，避免主线程长时间阻塞后突然跳过一大截。
       const dt = Math.min(1000, now - last)
       last = now
-      setView((v) => ({ ...v, lon: wrapLon(v.lon + dt * 0.0075) }))
+      advance((v) => ({ ...v, lon: wrapLon(v.lon + dt * degreesPerMs) }))
     }
     raf = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(raf)
-  }, [spinning])
+  }, [mode, spinning])
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button || !e.isPrimary || drag.current) return
     // ★ 命中要在这里认下来，不能等 click：下面 `setPointerCapture` 之后，浏览器把 click 的
     // target 改写成"抓着指针的那个元素"（也就是这个容器），于是 `closest('[data-node]')`
     // 永远返回空 —— 点针开机器会静默失效（实测过一次，页面什么都不报）。
-    const pressed = (e.target as Element).closest?.<SVGCircleElement>("[data-node]") ?? null
+    const pressed = (e.target as Element).closest?.<SVGCircleElement>(".hit[data-pin-key]") ?? null
     // 触屏随后生成的兼容 mousedown 会在选择窗口打开后清掉焦点；仅命中信标时抑制它。
     // pointerup/cancel 仍负责点击与拖拽，地图空白区域仍可正常滚动页面。
     if (pressed && e.pointerType === "touch") e.preventDefault()
@@ -448,7 +457,8 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, res
     }
   }
 
-  const hoverPoint = (key: string, open: boolean) => {
+  const hoverPoint = (key: string, open: boolean, copy: boolean) => {
+    if (open) setHoveredCopy(copy)
     setHoveredKey((current) => open ? key : current === key ? null : current)
   }
 
@@ -475,12 +485,17 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, res
     setMode(next)
     saveMapPreference(MAP_MODE_KEY, next)
   }
-  const toggleRotation = () => {
-    const next = !rotationOn
-    if (targetPoint || located) { setView(view); setTarget(null) }
-    setRotating(next)
+  const toggleMotion = () => {
+    const next = !motionOn
+    if (targetPoint || located) {
+      if (mode === "2d") setFlatView(view)
+      else setView(view)
+      setTarget(null)
+    }
+    if (mode === "2d") setPanning(next)
+    else setRotating(next)
     if (next) setPinned(false)
-    saveMapPreference(MAP_SPIN_KEY, next ? "1" : "0")
+    saveMapPreference(mode === "2d" ? MAP_PAN_KEY : MAP_SPIN_KEY, next ? "1" : "0")
   }
 
   const markerScale = zoom / 100
@@ -513,9 +528,20 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, res
   const flowCenterBack = globeCenter !== null && globeCenter.k <= 0.02
   const flowPaths = mode === "3d" ? globeFlowPaths(globeFlows, cam)
     : flowNode && flatFlowCenter ? mapFlowPaths(flatPoints, flatFlowCenter, flowNode.online, markerScale, flat) : []
-  const flowBounds = mode === "2d" && flowPaths.length ? flowMapBounds(flat) : null
+  const flatBounds = mode === "2d" ? flowMapBounds(flat) : null
+  const flowBounds = flowPaths.length ? flatBounds : null
+  // 两侧的残片共用地点 ID，分别参与鼠标命中裁切，只保留一个键盘入口。
+  const pins = [...placed]
+  if (flatBounds) for (const point of placed) {
+    const px = wrappedMarkerX(flat, point.px, 14 * markerScale)
+    if (px !== null) pins.push({ ...point, px })
+  }
+  const markerXs = (x: number, radius: number) => {
+    const copy = flatBounds ? wrappedMarkerX(flat, x, radius) : null
+    return copy === null ? [x] : [x, copy]
+  }
   // 不同城市的信标仍保留真实位置；重叠点击区按最近中心分开，不再被上层的针盖住。
-  const hitAreas = mapHitAreas(placed, 9 * markerScale)
+  const hitAreas = mapHitAreas(pins, 9 * markerScale)
   const aim = region ? rows.find((row) => row.region.key === region)?.aim : undefined
   const projectedAim = aim ? (mode === "3d" ? cam.at(aim[0], aim[1]) : flat.at(aim[0], aim[1])) : null
   const marker = projectedAim && (!("visible" in projectedAim) || projectedAim.visible) ? projectedAim : null
@@ -556,8 +582,9 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, res
                 <stop offset="70%" stopColor="var(--globe-rim)" stopOpacity="0" />
                 <stop offset="100%" stopColor="var(--globe-rim)" stopOpacity="1" />
               </radialGradient>
+              <rect data-map-bounds x={mapBounds.x} y={mapBounds.y} width={mapBounds.w} height={mapBounds.h} />
               <clipPath id={mapClipId}>
-                <rect data-map-bounds x={mapBounds.x} y={mapBounds.y} width={mapBounds.w} height={mapBounds.h} />
+                <rect x={flatBounds?.x ?? mapBounds.x} y={mapBounds.y} width={flatBounds?.w ?? mapBounds.w} height={mapBounds.h} />
               </clipPath>
               {flowBounds && <clipPath id={flowClipId}>
                 <rect x={flowBounds.x} y={flowBounds.y} width={flowBounds.w} height={flowBounds.h} />
@@ -616,7 +643,14 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, res
                     </defs>}
                     {path.back && <path className="globe-flow-track globe-flow-back" d={path.back} />}
                     <path className="globe-flow-track" d={path.front ?? path.d} />
-                    {path.active && <>
+                    {path.wrappedD && <path className="globe-flow-track" d={path.wrappedD} />}
+                    {path.active && mode === "2d" && (
+                      <g className="globe-flow-pulse" style={{ animationDelay: `${path.delay}s` }}>
+                        <path d={path.d} pathLength={100} />
+                        {path.wrappedD && <path d={path.wrappedD} pathLength={100} />}
+                      </g>
+                    )}
+                    {path.active && mode === "3d" && <>
                       {path.back && <path className="globe-flow-pulse globe-flow-pulse-back" d={path.d} pathLength={100} style={{ animationDelay: `${path.delay}s` }} />}
                       <path className="globe-flow-pulse" d={path.d} pathLength={100} mask={path.front !== undefined ? `url(#${flowMaskId}-${index})` : undefined} style={{ animationDelay: `${path.delay}s` }} />
                     </>}
@@ -625,22 +659,27 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, res
               </g>
             )}
             <g clipPath={mode === "2d" ? `url(#${mapClipId})` : undefined}>
-              {flowCenter && (
-                <circle className="globe-flow-center" data-map-flow-center={flowNode?.id} data-back={flowCenterBack} cx={flowCenter.px} cy={flowCenter.py} r={8.7 * markerScale} aria-hidden="true" />
-              )}
-              {marker && (
-              <g className="globe-selected" aria-hidden="true">
-                <circle className="globe-selected-ring" cx={marker.x} cy={marker.y} r={7} />
-                <circle className="globe-selected-core" cx={marker.x} cy={marker.y} r={2.4} />
-              </g>
-              )}
-              {linked && placed.filter((p) => p.key === linked.key).map((p) => (
-                <circle key={p.key} className="globe-link-ring" data-linked-pin={p.key} aria-hidden="true"
+              {flowCenter && markerXs(flowCenter.px, 10 * markerScale).map((x, i) => (
+                <circle key={i} className="globe-flow-center" data-map-flow-center={flowNode?.id} data-back={flowCenterBack} cx={x} cy={flowCenter.py} r={8.7 * markerScale} aria-hidden="true" />
+              ))}
+              {marker && markerXs(marker.x, 9).map((x, i) => (
+                <g key={i} className="globe-selected" aria-hidden="true">
+                  <circle className="globe-selected-ring" cx={x} cy={marker.y} r={7} />
+                  <circle className="globe-selected-core" cx={x} cy={marker.y} r={2.4} />
+                </g>
+              ))}
+              {linked && pins.map((p, index) => p.key === linked.key && (
+                <circle key={index} className="globe-link-ring" data-linked-pin={p.key} aria-hidden="true"
                   cx={p.px} cy={p.py} r={12 * markerScale} />
               ))}
-              {placed.map((p, index) => (
-                <Pin key={p.key} p={p} hitArea={hitAreas[index]} members={p.nodeIds.flatMap((id) => { const node = nodeById.get(id); return node ? [node] : [] })} markerScale={markerScale} glowId={beaconGlowId} active={hoveredKey === p.key || focusedKey === p.key || linked?.key === p.key} tooltipOpen={hoveredKey === p.key && !dragging && !choosing} choiceId={choiceId} choosing={choiceKey === p.key && choosing} onHover={hoverPoint} onFocus={setFocusedKey} onActivate={activatePoint} onWarm={onWarm} />
-              ))}
+              {pins.map((p, index) => {
+                const copy = index >= placed.length
+                return <Pin key={copy ? `wrap:${p.key}` : p.key} p={p} copy={copy} hitArea={hitAreas[index]}
+                  members={p.nodeIds.flatMap((id) => { const node = nodeById.get(id); return node ? [node] : [] })}
+                  markerScale={markerScale} glowId={beaconGlowId} active={hoveredKey === p.key || focusedKey === p.key || linked?.key === p.key}
+                  tooltipOpen={hoveredKey === p.key && hoveredCopy === copy && !dragging && !choosing} choiceId={choiceId}
+                  choosing={choiceKey === p.key && choosing} onHover={hoverPoint} onFocus={setFocusedKey} onActivate={activatePoint} onWarm={onWarm} />
+              })}
             </g>
           </svg>
         </div>
@@ -648,8 +687,8 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, res
           <div className="globe-map-controls" role="group" aria-label="地图显示方式">
             <Button variant="ghost" size="sm" className="globe-mode-button" data-map-control="mode-3d" aria-label="3D 地球" title="3D 地球" aria-pressed={mode === "3d"} onClick={() => chooseMode("3d")}>3D<span className="globe-mode-label">地球</span></Button>
             <Button variant="ghost" size="sm" className="globe-mode-button" data-map-control="mode-2d" aria-label="2D 地图" title="2D 地图" aria-pressed={mode === "2d"} onClick={() => chooseMode("2d")}>2D<span className="globe-mode-label">地图</span></Button>
-            <Button variant="ghost" size="sm" className="globe-spin-button" data-map-control="spin" disabled={mode === "2d" || reduced} aria-label={mode === "2d" ? "静态地图" : rotationOn ? "暂停旋转" : "开始旋转"} aria-pressed={mode === "3d" && rotationOn} title={mode === "2d" ? "2D 地图保持静止" : reduced ? "系统已开启减弱动态效果" : rotationOn ? "暂停地球自动旋转" : "开始地球自动旋转"} onClick={toggleRotation}>
-              {mode === "2d" || rotationOn ? <Pause /> : <Play />}<span className="globe-spin-label">{mode === "2d" ? "静态地图" : rotationOn ? "暂停旋转" : "开始旋转"}</span>
+            <Button variant="ghost" size="sm" className="globe-spin-button" data-map-control="spin" disabled={reduced} aria-label={motionLabel} aria-pressed={motionOn} title={reduced ? "系统已开启减弱动态效果" : motionLabel} onClick={toggleMotion}>
+              {motionOn ? <Pause /> : <Play />}<span className="globe-spin-label">{motionLabel}</span>
             </Button>
             <Button ref={fullButton} variant="ghost" size="icon-sm" className="globe-full-button" data-map-control="fullscreen"
               aria-label={fullscreen ? "退出全屏" : "全屏地图"} title={fullscreen ? "退出全屏" : "全屏地图"}
@@ -715,7 +754,7 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, res
 
   return (
     <Tooltip.Provider delayDuration={0}>
-    <section className="globe-panel" aria-label="节点地图" data-map-mode={mode} data-map-spin={rotating ? "true" : "false"} data-map-spinning={spinning ? "true" : "false"} data-marker-pulse={inView && pageVisible && !reduced ? "true" : "false"} data-map-flow-playing={flowPoint ? flowPlaying : undefined}>
+    <section className="globe-panel" aria-label="节点地图" data-map-mode={mode} data-map-spin={motionEnabled ? "true" : "false"} data-map-spinning={spinning ? "true" : "false"} data-marker-pulse={inView && pageVisible && !reduced ? "true" : "false"} data-map-flow-playing={flowPoint ? flowPlaying : undefined}>
       {targetNode && targetRegion && (
         <div className="globe-location" data-map-location={targetNode.id}
           onKeyDown={(event) => { if (event.key === "Escape") jumpToNode(targetNode.id) }}>
@@ -827,8 +866,9 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, res
  * 在线绿芯绿圈，离线红芯红圈带短横，部分离线绿芯红圈；核心常亮且不描黑边。
  * 每个地点只有一个信标及命中区域，名称和成员列表通过提示框显示。
  */
-function Pin({ p, hitArea, members, markerScale, glowId, active, tooltipOpen, choiceId, choosing, onHover, onFocus, onActivate, onWarm }: {
+function Pin({ p, copy, hitArea, members, markerScale, glowId, active, tooltipOpen, choiceId, choosing, onHover, onFocus, onActivate, onWarm }: {
   p: GlobeNode & { px: number; py: number }
+  copy: boolean
   hitArea: string
   members: Node[]
   markerScale: number
@@ -837,7 +877,7 @@ function Pin({ p, hitArea, members, markerScale, glowId, active, tooltipOpen, ch
   tooltipOpen: boolean
   choiceId: string
   choosing: boolean
-  onHover: (key: string, open: boolean) => void
+  onHover: (key: string, open: boolean, copy: boolean) => void
   onFocus: (key: string | null) => void
   onActivate: (key: string, target: SVGCircleElement | null) => void
   onWarm: () => void
@@ -850,7 +890,7 @@ function Pin({ p, hitArea, members, markerScale, glowId, active, tooltipOpen, ch
     ? `${p.name}：在线 ${p.count - p.offlineCount} 台，离线 ${p.offlineCount} 台`
     : `${p.name} · ${state === "online" ? "在线" : "离线"}`
   return (
-    <Tooltip.Root open={tooltipOpen} onOpenChange={(open) => onHover(p.key, open)}>
+    <Tooltip.Root open={tooltipOpen} onOpenChange={(open) => onHover(p.key, open, copy)}>
     <g>
       <defs><clipPath id={hitClipId} clipPathUnits="userSpaceOnUse"><polygon points={hitArea} /></clipPath></defs>
       <g className="globe-beacon" aria-hidden="true" data-marker-active={active ? "true" : "false"} data-marker-state={state} transform={`translate(${cx} ${cy}) scale(${markerScale})`}>
@@ -864,16 +904,16 @@ function Pin({ p, hitArea, members, markerScale, glowId, active, tooltipOpen, ch
         </g>
       </g>
       <Tooltip.Trigger asChild>
-        <circle className="hit" cx={cx} cy={cy} r={9 * markerScale} clipPath={`url(#${hitClipId})`} fill="transparent" data-node={p.id} data-pin-key={p.key} data-index={p.index} data-region={p.region.key} data-online={p.online ? "1" : "0"} data-count={p.count} data-offline-count={p.offlineCount} data-marker-state={state} role="button" tabIndex={0} focusable="true" aria-label={title} aria-haspopup={p.count > 1 ? "dialog" : undefined} aria-expanded={p.count > 1 ? choosing : undefined} aria-controls={choosing ? choiceId : undefined}
+        <circle className="hit" cx={cx} cy={cy} r={9 * markerScale} clipPath={`url(#${hitClipId})`} fill="transparent" data-node={copy ? undefined : p.id} data-wrapped-node={copy ? p.id : undefined} data-pin-key={p.key} data-index={p.index} data-region={p.region.key} data-online={p.online ? "1" : "0"} data-count={p.count} data-offline-count={p.offlineCount} data-marker-state={state} role="button" aria-hidden={copy || undefined} tabIndex={copy ? -1 : 0} focusable="true" aria-label={title} aria-haspopup={p.count > 1 ? "dialog" : undefined} aria-expanded={p.count > 1 ? choosing : undefined} aria-controls={choosing ? choiceId : undefined}
           onPointerEnter={(event) => {
             // 相邻信标直接切换，避免旧 Tooltip 的缓冲区阻止新信标打开提示。
-            if (event.pointerType !== "touch") onHover(p.key, true)
+            if (event.pointerType !== "touch") onHover(p.key, true, copy)
           }}
           onFocus={(event) => {
             onFocus(p.key)
             onWarm()
             // pointercancel 后 Radix 的按下状态可能未复位，键盘焦点仍应显示成员提示。
-            if (event.currentTarget.matches(":focus-visible")) onHover(p.key, true)
+            if (event.currentTarget.matches(":focus-visible")) onHover(p.key, true, copy)
           }} onBlur={() => onFocus(null)}
           onKeyDown={(event) => {
             if (event.key !== "Enter" && event.key !== " ") return

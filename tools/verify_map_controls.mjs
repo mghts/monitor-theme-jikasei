@@ -126,6 +126,7 @@ let base = 'http://127.0.0.1'
 let flowCenterId
 let flowMode, hubNodeId, streamHubNodeId, flowSocket
 let locationSettings = {}
+let motionSettings = {}
 let gruvboxOn = false
 let chrome, chromeError, ws
 let commandId = 0
@@ -146,7 +147,7 @@ const server = createServer((req, res) => {
     requests.push({ path: url.pathname + url.search, at: Date.now(), dist: servingDist })
     const body = url.pathname === '/api/me' ? { authed: false, github: false, public_page: true, site_name: LINKS_ONLY ? 'Monitor M · 演示' : '地图控件验收', history_days: 30 }
       : url.pathname === '/api/nodes' ? { nodes, hub_node_id: hubNodeId }
-        : url.pathname.endsWith('/config') ? { globeOn: true, cardStyle: 'detailed', listTop: 'groups', themeMode: 'system', mapFlowMode: flowMode, mapFlowCenterId: flowCenterId, gruvboxOn, ...locationSettings }
+        : url.pathname.endsWith('/config') ? { globeOn: true, cardStyle: 'detailed', listTop: 'groups', themeMode: 'system', mapFlowMode: flowMode, mapFlowCenterId: flowCenterId, gruvboxOn, ...locationSettings, ...motionSettings }
           : url.pathname === '/api/version' ? { version: '1.4.0' }
             : { metrics: [], ping: [], probes: {}, loss: {}, step: 60 }
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
@@ -1355,6 +1356,24 @@ async function panChecks() {
   await clearPointer()
   flowCenterId = '4'
   const gate = await send('Page.addScriptToEvaluateOnNewDocument', { source: `(${installRafGate.toString()})()` })
+  // 用受控的一秒测量经度，切换模式后只读取当前模式的秒数。
+  for (const [settings, pan, spin] of [
+    [{ mapPanSeconds: 150.5, globeSpinSeconds: 60 }, 150.5, 60],
+    [{ mapPanSeconds: 0, globeSpinSeconds: 30 }, 120, 30],
+    [{ mapPanSeconds: 90, globeSpinSeconds: 'bad' }, 90, 48],
+  ]) {
+    motionSettings = settings
+    await preferences('2d', '1')
+    for (const [selectedMode, seconds] of [['2d', pan], ['3d', spin]]) {
+      if (selectedMode === '3d') await mode('3d')
+      const before = (await state()).cameraLongitude
+      await evaluate(() => window.__mapRafGate.frame(1000))
+      await waitFor((lon) => Number(document.querySelector('svg[data-map-canvas]').dataset.cameraLongitude) !== lon, before)
+      const delta = (await state()).cameraLongitude - before
+      check(`${selectedMode} 独立应用 ${seconds} 秒/圈`, Math.abs(delta - 360 / seconds) < 0.0001, `${delta}°/s`)
+    }
+  }
+  motionSettings = {}
   await preferences('2d', '0', null)
   const initial = await state('pan-start')
   check('3D 已暂停时，首次使用 2D 仍默认移动', initial.spinning === 'true' && !initial.spinDisabled

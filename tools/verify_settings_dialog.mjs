@@ -152,7 +152,7 @@ try {
         dialogFits: layout.left >= 0 && layout.right <= innerWidth && layout.top >= 0 && layout.bottom <= innerHeight,
         footerFits: [...footer.querySelectorAll('button')].every((button) => {
           const box = button.getBoundingClientRect()
-          return box.left >= layout.left && box.right <= layout.right
+          return box.left >= layout.left && box.right <= layout.right && box.top >= layout.top && box.bottom <= layout.bottom
         }),
         footerLabel: footer.textContent.trim().replace(/\s+/g, ''),
         canSeeAllMapRows: fields.scrollHeight <= fields.clientHeight + 1,
@@ -163,15 +163,21 @@ try {
     assert.deepEqual(sizes.nav, groups.map((group) => group.label))
     assert.ok(sizes.navNoOverflow && sizes.dialogFits && sizes.footerFits, JSON.stringify(sizes))
     assert.equal(sizes.footerLabel, '恢复默认取消保存')
-    if (width > 320) assert.ok(sizes.canSeeAllMapRows, JSON.stringify(sizes))
     await shot(`settings-${width}-${dark ? 'dark' : 'light'}`)
-    if (width === 320) {
-      assert.ok(await evaluate(() => {
-        const field = document.querySelector('[data-theme-field="mapConfirmedOnly"]')
-        field.scrollIntoView({ block: 'end' })
-        return field.getBoundingClientRect().bottom <= document.querySelector('[data-slot="dialog-footer"]').getBoundingClientRect().top + 1
-      }))
-    }
+    // 地图有七项设置，逐行验证能滚到可见范围，且保存按钮始终可用。
+    assert.ok(await evaluate(() => {
+      const fields = document.querySelector('.theme-settings-fields')
+      const box = fields.getBoundingClientRect()
+      const save = document.querySelector('[data-theme-settings] button[type="submit"]')
+      if (fields.scrollHeight > fields.clientHeight + 1 && !['auto', 'scroll'].includes(getComputedStyle(fields).overflowY)) return false
+      return [...fields.querySelectorAll('[data-theme-field]')].every((field) => {
+        field.scrollIntoView({ block: 'nearest' })
+        const row = field.getBoundingClientRect(), button = save.getBoundingClientRect()
+        return row.top >= box.top - 1 && row.bottom <= box.bottom + 1 && box.bottom <= button.top + 1
+          && save.contains(document.elementFromPoint(button.x + button.width / 2, button.y + button.height / 2))
+      })
+    }), JSON.stringify(sizes))
+    if (!sizes.canSeeAllMapRows) await shot(`settings-${width}-map-end`)
 
     const controls = []
     for (const group of groups) {
@@ -201,7 +207,7 @@ try {
       controls.push(...rows)
     }
     const distinct = (values) => new Set(values.map(Math.round)).size
-    const singleLine = controls.filter((control) => ['string', 'select'].includes(control.type))
+    const singleLine = controls.filter((control) => ['string', 'number', 'select'].includes(control.type))
     assert.equal(distinct(controls.map((control) => control.labelX)), 1)
     assert.equal(distinct(controls.map((control) => control.right)), 1)
     assert.equal(distinct(singleLine.map((control) => control.width)), 1)
@@ -220,11 +226,28 @@ try {
   await navigate()
   const input = '[data-theme-field="mapFlowCenterId"] input'
   assert.equal(await evaluate((selector) => document.querySelector(selector).value, input), '42')
-  await evaluate((selector) => {
+  const edit = (selector, value) => evaluate((selector, value) => {
     const field = document.querySelector(selector)
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, '108')
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, value)
     field.dispatchEvent(new Event('input', { bubbles: true }))
-  }, input)
+  }, selector, value)
+  const pan = '[data-theme-field="mapPanSeconds"] input'
+  const spin = '[data-theme-field="globeSpinSeconds"] input'
+  for (const [selector, initial] of [[pan, 120], [spin, 48]]) {
+    assert.deepEqual(await evaluate((selector) => {
+      const field = document.querySelector(selector)
+      return [field.type, field.valueAsNumber, field.min, field.max, field.step, field.required]
+    }, selector), ['number', initial, '1', '86400', 'any', true])
+  }
+  for (const [selector, invalid] of [[pan, ''], [pan, '0'], [spin, '86401']]) {
+    await edit(selector, invalid)
+    await goTo('外观')
+    await click('[data-theme-settings] button[type="submit"]')
+    await waitFor(selector)
+    assert.equal(writes.length, 0)
+    await edit(selector, selector === pan ? '150.5' : '60')
+  }
+  await edit(input, '108')
   const switchSelector = '[data-theme-field="globeOn"] [role="switch"]'
   await click(switchSelector)
   const select = '[data-theme-field="mapFlowMode"] [role="combobox"]'
@@ -251,7 +274,7 @@ try {
     if (writes.length && await evaluate(() => !document.querySelector('[data-theme-settings]'))) break
     await sleep(100)
   }
-  assert.deepEqual(writes[0], { mapFlowCenterId: '108', globeOn: false, mapFlowMode: 'auto', customCss: css, removedField: 'retained' })
+  assert.deepEqual(writes[0], { mapPanSeconds: 150.5, globeSpinSeconds: 60, mapFlowCenterId: '108', globeOn: false, mapFlowMode: 'auto', customCss: css, removedField: 'retained' })
   if (publicDist) {
     await send('Page.navigate', { url: base + '/' })
     await waitFor('style[data-theme-custom-css]')
@@ -265,7 +288,11 @@ try {
   } else {
     await open()
   }
+  const periods = () => evaluate((pan, spin) => [pan, spin].map((s) => document.querySelector(s).valueAsNumber), pan, spin)
+  assert.deepEqual(await periods(), [150.5, 60])
   await evaluate(() => [...document.querySelectorAll('[data-slot="dialog-footer"] button')].find((button) => button.textContent.trim() === '恢复默认').click())
+  assert.deepEqual(await periods(), [120, 48])
+  console.log('PASS 每圈秒数的数值输入、跨分组校验、保存回读和默认值')
   await click('[data-theme-settings] button[type="submit"]')
   for (let retry = 0; retry < 30 && writes.length < 2; retry++) await sleep(100)
   assert.deepEqual(writes[1], {})

@@ -80,6 +80,17 @@ eq(TOPS.map((t) => [t, hasSummary(t), hasGroupTabs(t), isBudgetLayout(t)]),
 const sorted = (o: unknown) => JSON.stringify(Object.fromEntries(Object.entries(o as Record<string, unknown>).sort()))
 eq(sorted(normalizeConfig(null)), sorted(DEFAULTS), "什么都没存 → 全默认")
 eq(sorted(normalizeConfig({})), sorted(DEFAULTS), "空对象 → 全默认")
+for (const [key, fallback] of [["mapPanSeconds", 120], ["globeSpinSeconds", 48]] as const) {
+  eq(normalizeConfig({})[key], fallback, `${key} 旧站保留原速度`)
+  for (const value of [1, 37.5, 86400]) {
+    eq(normalizeConfig({ [key]: value })[key], value, `${key} 支持边界与小数秒`)
+  }
+  for (const value of [null, "", "60", false, [60], {}, -1, 0, 0.99, 86401, NaN, Infinity]) {
+    eq(normalizeConfig({ [key]: value })[key], fallback, `${key} 拒绝无效秒数 ${String(value)}`)
+  }
+}
+const mixedPeriods = normalizeConfig({ mapPanSeconds: 150, globeSpinSeconds: 0 })
+eq([mixedPeriods.mapPanSeconds, mixedPeriods.globeSpinSeconds], [150, 48], "一项无效不影响另一项")
 eq(DEFAULTS.mapFlowCenterId, "", "旧配置默认不画地图流向")
 eq(normalizeConfig({ mapFlowCenterId: "42" }).mapFlowMode, "manual", "旧站保留手动中心")
 eq(normalizeConfig({ mapFlowMode: "auto", mapFlowCenterId: "42" }).mapFlowMode, "auto", "自动模式优先于旧手动 ID")
@@ -147,12 +158,13 @@ eq(normalizeConfig({ cardStyle: "detail", showSummary: true }).latencyStyle, "br
 //   1.36.0 地图流向由站长指定中心节点 → **10 个**，仍使用现有分组。
 //   1.45.0 新增地点更正与确认模式 → **12 个**，地图设置独立成节。
 //   1.47.0 增加自动、手动和关闭流向的下拉菜单 → **13 个**。
+//   1.75.0 增加 2D 平移与 3D 旋转的每圈秒数 → **15 个**。
 //   后续增加仍需有对应用户需求，避免后台配置无关扩张。
 const manifest = JSON.parse(readFileSync(new URL("../../theme.json", import.meta.url), "utf8"))
 const fields = manifest.config.filter((f: { type: string }) => f.type !== "title")
-eq(fields.length, 13, "13 个主题设置项")
-eq(manifest.config.slice(0, 7).map((f: { key?: string; label: string }) => f.key ?? f.label),
-  ["地图", "globeOn", "mapFlowMode", "mapFlowCenterId", "mapNodeLocations", "mapConfirmedOnly", "列表"],
+eq(fields.length, 15, "15 个主题设置项")
+eq(manifest.config.slice(0, 9).map((f: { key?: string; label: string }) => f.key ?? f.label),
+  ["地图", "globeOn", "mapPanSeconds", "globeSpinSeconds", "mapFlowMode", "mapFlowCenterId", "mapNodeLocations", "mapConfirmedOnly", "列表"],
   "地图配置独立成节")
 eq(normalizeConfig({ mapNodeLocations: "40|US|North Bergen|-74.01208|40.80427", mapConfirmedOnly: true }).mapConfirmedOnly, true,
   "确认模式保留站长显式设置")
@@ -160,6 +172,10 @@ eq(normalizeConfig({ mapNodeLocations: [], mapConfirmedOnly: "true" }).mapNodeLo
 // 两边的 key 必须一一对上：面板按 theme.json 画表单，页面按 DEFAULTS 兜底。
 const keys = fields.map((f: { key: string }) => f.key).sort()
 eq(keys, Object.keys(DEFAULTS).sort(), "theme.json 的字段与 DEFAULTS 的键一致")
+for (const key of ["mapPanSeconds", "globeSpinSeconds"] as const) {
+  const field = fields.find((f: { key: string }) => f.key === key)
+  eq([field?.type, field?.default, field?.min, field?.max], ["number", DEFAULTS[key], 1, 86400], `${key} 数值控件与前台约束一致`)
+}
 const flowField = fields.find((f: { key: string }) => f.key === "mapFlowCenterId")
 const flowModeField = fields.find((f: { key: string }) => f.key === "mapFlowMode")
 eq(flowModeField?.options?.map((option: { value: string }) => option.value), ["auto", "manual", "off"], "地图流向有三种模式")

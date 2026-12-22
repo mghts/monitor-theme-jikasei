@@ -616,7 +616,9 @@ export default function App() {
                   issueReset={issueReset}
                   searching={found.active || activeSpecification !== null || overviewFilter !== null || favoritesOnly || issueFilter !== null} billingRates={billingRates} />}
                 {globeOn && (
-                  <Globe nodes={view.shown} locations={locations} flowCenterId={flowCenterId} region={regions.current} regionGroup={regions.group} resultCount={shown.length}
+                  <Globe nodes={view.shown} locations={locations} flowCenterId={flowCenterId}
+                    mapPanSeconds={config.mapPanSeconds} globeSpinSeconds={config.globeSpinSeconds}
+                    region={regions.current} regionGroup={regions.group} resultCount={shown.length}
                     onRegion={(region, group) => setMapFilter(region === null && group === null ? null : { region, group })} onOpen={go} onWarm={warmDetail} />
                 )}
               </div>

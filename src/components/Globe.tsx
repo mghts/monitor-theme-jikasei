@@ -38,7 +38,6 @@ const FLOW_EDGE_INSET = 8
 const MAP_MODE_KEY = "jikasei:map_mode"
 const MAP_SPIN_KEY = "jikasei:map_spin"
 const MAP_PAN_KEY = "jikasei:map_pan"
-const FLAT_LOOP_MS = 120_000
 const profile = globeProfile("medium")
 type MapMode = "3d" | "2d"
 type View = { lon: number; lat: number }
@@ -86,11 +85,13 @@ function saveMapPreference(key: string, value: string) {
   }
 }
 
-export function Globe({ nodes, locations, flowCenterId, region, regionGroup, resultCount, onRegion, onOpen, onWarm }: {
+export function Globe({ nodes, locations, flowCenterId, mapPanSeconds, globeSpinSeconds, region, regionGroup, resultCount, onRegion, onOpen, onWarm }: {
   /** 顶部分组中的节点，用于地图画布和侧栏。 */
   nodes: Node[]
   locations: MapLocations
   flowCenterId: number | null
+  mapPanSeconds: number
+  globeSpinSeconds: number
   /** 选中的地区键。仅选分组时地区键为 null。 */
   region: string | null
   regionGroup: string | null
@@ -338,6 +339,7 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, res
     return () => io.disconnect()
   }, [fullscreen])
 
+  const secondsPerLoop = mode === "2d" ? mapPanSeconds : globeSpinSeconds
   const motionOn = motionEnabled && !located && !targetPoint
   const motionLabel = mode === "2d" ? (motionOn ? "暂停移动" : "开始移动") : (motionOn ? "暂停旋转" : "开始旋转")
   const spinning = motionOn && inView && pageVisible && !dragging && !reduced && !hoveredPoint && !focusedPoint && !choosing
@@ -348,7 +350,7 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, res
     let raf = 0
     const advance = mode === "2d" ? setFlatView : setView
     // 中心经度向东推进，等距矩形上的地物向左移动。只累计实际播放的时间。
-    const degreesPerMs = mode === "2d" ? 360 / FLAT_LOOP_MS : 0.0075
+    const degreesPerMs = 360 / (secondsPerLoop * 1000)
     let last = performance.now()
     const tick = (now: number) => {
       raf = requestAnimationFrame(tick)
@@ -361,7 +363,7 @@ export function Globe({ nodes, locations, flowCenterId, region, regionGroup, res
     }
     raf = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(raf)
-  }, [mode, spinning])
+  }, [mode, spinning, secondsPerLoop])
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button || !e.isPrimary || drag.current) return

@@ -39,6 +39,9 @@ export type ThemeConfig = {
    * （与 `cardStyle` 同一套口径：站点级设置存 hub、访客偏好才落本地）。
    */
   globeOn: boolean
+  /** 2D 平移和 3D 自转各自完成一圈所需的秒数。 */
+  mapPanSeconds: number
+  globeSpinSeconds: number
   /** 自动读取 Hub 确认的节点，或使用手动 ID，或关闭连线。 */
   mapFlowMode: "auto" | "manual" | "off"
   /** 手动模式的中心节点 ID；空串关闭连线。 */
@@ -137,6 +140,8 @@ export const DEFAULTS: ThemeConfig = {
   // 地球默认显示：它本来就是这块页面的招牌，站长要更安静的版面可以在后台关掉；
   // 关掉是**整块关**（地球不渲染、顶栏那枚开关也一起不出现），不是「访客还能自己开回来」的默认档。
   globeOn: true,
+  mapPanSeconds: 120,
+  globeSpinSeconds: 48,
   mapFlowMode: "manual",
   mapFlowCenterId: "",
   mapNodeLocations: "",
@@ -218,6 +223,10 @@ export function isBudgetLayout(top: ThemeConfig["listTop"]): boolean {
   return top === "budget" || top === "bothBudget"
 }
 
+function loopSeconds(value: unknown, fallback: number): number {
+  return typeof value === "number" && value >= 1 && value <= 86400 ? value : fallback
+}
+
 /**
  * 收窄 Hub 存回来的设置。逐项收窄类型：Hub 存的是自由 JSON，站长清空输入框可能留下空串或 null，
  * 直接展开会让一个空串把默认值顶掉。
@@ -258,6 +267,8 @@ export function normalizeConfig(saved: unknown): ThemeConfig {
       : DEFAULTS.remarkPlacement,
     // 开关：只认真布尔。老站点配置里没有这个键（→ 默认显示）；写成 "false" 这种字符串不算数。
     globeOn: typeof s.globeOn === "boolean" ? s.globeOn : DEFAULTS.globeOn,
+    mapPanSeconds: loopSeconds(s.mapPanSeconds, DEFAULTS.mapPanSeconds),
+    globeSpinSeconds: loopSeconds(s.globeSpinSeconds, DEFAULTS.globeSpinSeconds),
     mapFlowMode: s.mapFlowMode === "auto" || s.mapFlowMode === "off" ? s.mapFlowMode : DEFAULTS.mapFlowMode,
     mapFlowCenterId: Number.isSafeInteger(flowCenterId) && flowCenterId > 0 ? String(flowCenterId) : DEFAULTS.mapFlowCenterId,
     mapNodeLocations: typeof s.mapNodeLocations === "string" ? s.mapNodeLocations : DEFAULTS.mapNodeLocations,

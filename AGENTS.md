@@ -39,7 +39,7 @@
 
 ## 必须保留的行为与口径
 
-- 地图默认为旋转的 3D，2D 默认向左循环平移，约 120 秒一圈。两种模式分别记住播放偏好，暂停恢复不能跳跃。界面不显示扫掠经线、投影底注和其横线。
+- 地图默认为旋转的 3D，2D 默认向左循环平移。后台可分别设置每圈秒数，2D 的 `mapPanSeconds` 默认 120，3D 的 `globeSpinSeconds` 默认 48，均支持 1–86400 秒和小数。两种模式分别记住播放偏好，暂停恢复不能跳跃。界面不显示扫掠经线、投影底注和其横线。
   2D/3D 共用离线国界、岸线与国家填充数据。高亮按当前顶部分组节点解析后的国家码计算，
   离线节点计入；地区筛选、搜索与系统条目不缩小高亮范围。国界数据须覆盖 249 个 ISO 两字母代码。
   同地点合并为一个信标，悬停展示全部成员，点击多成员信标先选择节点；信标与命中区随缩放变化。
@@ -143,7 +143,7 @@
 - 地图高度或地区分页改动运行 `MAP_CHECK_GROUP=compact node tools/verify_map_controls.mjs`，
   配合 `MAP_BASELINE_DIST` 对比旧面板高度；同时运行 `MAP_CHECK_GROUP=appearance` 检查缩放与信标。
 - 地图与节点联动改动运行 `MAP_CHECK_GROUP=links node tools/verify_map_controls.mjs`，验证全屏进退与触摸、双向高亮、临时定位、跨日期变更线的转向、连续切换、减少动态效果、返回与筛选。
-- 2D 自动平移改动运行 `MAP_CHECK_GROUP=pan node tools/verify_map_controls.mjs`，检查整圈位移、跨边信标与流动线、暂停恢复和独立偏好。
+- 2D 自动平移或 2D/3D 每圈秒数改动运行 `MAP_CHECK_GROUP=pan node tools/verify_map_controls.mjs`，检查独立速度与无效配置回退、整圈位移、跨边信标与流动线、暂停恢复和独立偏好。
 - 地图鼠标与触摸交互改动运行 `MAP_CHECK_GROUP=gestures node tools/verify_map_controls.mjs`。
 - 自适应地区分页修改运行 `MAP_CHECK_GROUP=pagination node tools/verify_map_controls.mjs`，
   保持系统滚动条可见，检查四套主题下所有条目完整可达、无内部滚动，以及 2D/3D 画布尺寸一致。

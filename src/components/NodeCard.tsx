@@ -9,6 +9,7 @@ import { LatencyPanel, PeekLatency } from "@/components/Latency"
 import { Meter } from "@/components/Meter"
 import { NodeOsIcon } from "@/components/NodeOsIcon"
 import { IssueReasons, NodeIssueLine } from "@/components/NodeIssues"
+import { MediaSummary } from "@/components/MediaSummary"
 import { useCompareNode } from "@/components/NodeCompare"
 import { useLinkedNode, useMapLink } from "@/components/NodeMapLink"
 import type { Node } from "@/lib/api"
@@ -524,6 +525,7 @@ export function NodeCard({ node, marks, ipv4A, onOpen, onWarm, latencyLines, car
           还没有接入。在后台生成安装命令并执行一次。
         </p>
       )}
+      <MediaSummary id={node.id} />
     </Card>
   )
 }

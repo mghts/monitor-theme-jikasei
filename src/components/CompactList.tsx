@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp, ChevronRight } from "lucide-react"
 
 import { deployed, NodeLocation, NodeMarkButtons } from "@/components/NodeCard"
 import { NodeIssueLine } from "@/components/NodeIssues"
+import { MediaSummary } from "@/components/MediaSummary"
 import { useCompareNode } from "@/components/NodeCompare"
 import { useLinkedNode } from "@/components/NodeMapLink"
 import { DetailLoader } from "@/components/DetailLoader"
@@ -259,6 +260,7 @@ function Row({ node, marks, ipv4A, span, open, onToggle, onOpenDetail, onWarm, h
           <Bar pct={traffic} />
         </td>
       </tr>
+      <MediaSummary id={node.id} span={span} />
       {open && <Expanded node={node} span={span} onOpenDetail={onOpenDetail} onClose={onToggle} historyDays={historyDays} remarkPlacement={remarkPlacement} />}
     </>
   )

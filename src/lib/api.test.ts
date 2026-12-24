@@ -1,6 +1,7 @@
 /// <reference types="node" />
 import assert from "node:assert/strict"
 import { groupView, groupsOf, safeNodes, sample, speedHistory, type Node } from "./api.ts"
+import { attributes, describe, homeRows, reading, services, type Overview, type Sample } from "./diagnostics.ts"
 import { sortNodes } from "./node-sort.ts"
 import { pinnedFirst } from "./node-marks.ts"
 import { nodeIpv4A } from "./node-address.ts"
@@ -112,3 +113,29 @@ assert.equal(speedHistory.has("东京"), false)
 sample([live("*", 5), live("", 7)])
 assert.deepEqual([speedHistory.get(null)?.at(-1)?.rx, speedHistory.get("*")?.at(-1)?.rx], [12, 5])
 console.log("throughput is kept per group")
+
+const valid: Sample = { at: 42, result: { status: "catalog", region: "JP" }, error: null, confirming: false }
+const error = { ...valid, error: "no_route" }
+const summary: Overview = {
+  home: ["youtube", "netflix"], display: "prefer4", show_region: false,
+  nodes: { 1: { families: {
+    4: { media: { netflix: error, disney: valid, youtube: valid } },
+    6: { media: { youtube: valid, netflix: valid } },
+  } } },
+}
+assert.equal(Object.keys(services).length, 22)
+assert.deepEqual(homeRows(summary, 1)[0].items.map(i => [i.key, i.family]), [["youtube", 4], ["netflix", 6]])
+assert.deepEqual(homeRows({ ...summary, display: "both" }, 1).map(row => row.mode), [4, 6])
+assert.equal(homeRows({ ...summary, display: "ipv4" }, 1)[0].items[1].sample, error)
+assert.equal(homeRows({ ...summary, display: "ipv6" }, 1)[0].items[1].family, 6)
+assert.deepEqual(homeRows({ ...summary, home: [] }, 1), [])
+assert.deepEqual(homeRows(summary, 2), [])
+assert.deepEqual(homeRows(null, 1), [])
+assert.equal(reading(valid, false).text, "片目可见")
+assert.equal(reading(error).tone, "unknown")
+assert.match(reading(error).hint, /上次有效结果.*JP/)
+assert.equal(reading({ ...valid, confirming: true }).text, "待复检")
+assert.equal(reading({ ...valid, dns: "local_override" }).hint, "疑似本地分流")
+assert.equal(describe({ status: "partial", areas: { CN: true, HKMOTW: false, TW: false } }), "部分可见 · 大陆 ✓ · 港澳台 × · 台湾 ×")
+assert.deepEqual(attributes({ status: "observed", vpn: false, score: 0, ip: "192.0.2.1" }), [["滥用置信分", "0"], ["VPN", "否"]])
+console.log("diagnostic selection, fallback, visibility and previous results")

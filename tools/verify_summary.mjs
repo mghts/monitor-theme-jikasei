@@ -1016,9 +1016,14 @@ let classicNet = null
     ['x86_64 7 台', 'KVM 7 台', 'Debian 4 台', 'AMD 4 台'].every((label, index) =>
       normalized(dom.specifications)[index].includes(label)), normalized(dom.specifications).join(' ／ '))
   check('节点统计：各列从首项到末项连续可见，无额外展开控件',
-    dom.specifications[2].includes('Rocky Linux') && dom.specifications[2].includes('未上报') &&
+    dom.specifications[2].includes('Rocky Linux') && dom.specifications[2].includes('Unknown') &&
     dom.specifications[3].startsWith('CPU\n') && !dom.body.includes('另有') &&
     await evalJS('!document.querySelector("[data-summary-specification] details")'))
+
+  check('系统信息：每列只有一个 Unknown，CPU 合并两类节点，缺少系统的节点仍不显示图标',
+    normalized(dom.specifications).every((column, index) => !column.includes('未上报') &&
+      column.match(/Unknown/g)?.length === 1 && column.endsWith(index === 3 ? 'Unknown 2 台' : 'Unknown 1 台')) &&
+    await evalJS(`!!document.querySelector('[data-list-node="601"] [data-node-os]') && !document.querySelector('[data-list-node="612"] [data-node-os]')`))
 
   const specButton = (column, name) => `[...document.querySelectorAll('[data-summary-specification="${column}"] button')]
     .find((button) => button.firstElementChild.textContent === ${JSON.stringify(name)})`
@@ -1032,7 +1037,7 @@ let classicNet = null
   const sameNodes = (view, indexes) => JSON.stringify(view.nodeNames) === JSON.stringify(indexes.map((i) => OVERVIEW.nodes[i].name))
   for (const [column, label, indexes] of [
     ['虚拟化', 'KVM', [0, 1, 2, 4, 6, 8, 10]], ['架构', 'ARM64', [1, 4, 10]],
-    ['操作系统', 'Debian', [0, 2, 6, 9]], ['CPU', 'Unknown', [9]], ['CPU', '未上报', [11]],
+    ['操作系统', 'Debian', [0, 2, 6, 9]], ['CPU', 'Unknown', [9, 11]],
     ['CPU', 'AMD', [0, 5, 6, 8]],
   ]) {
     const button = specButton(column, label)

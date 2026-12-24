@@ -116,7 +116,6 @@ export function summarize(nodes: Node[]): Fleet {
 type Resource = { capacity: number; sampledCapacity: number; used: number; reporting: number }
 type Count = { label: string; count: number }
 
-const unreported = "未上报"
 const unidentified = "Unknown"
 const missingFact = /^(?:unknown|n\/?a|-)?$/i
 const architectures = new Map([
@@ -164,12 +163,12 @@ function fact(value: string): string {
 
 function categorizedFact(value: string, labels: ReadonlyMap<string, string>): string {
   const name = fact(value)
-  return labels.get(name.toLowerCase()) ?? (name || unreported)
+  return labels.get(name.toLowerCase()) ?? (name || unidentified)
 }
 
-export function operatingSystem(value: string): string {
+export function operatingSystem(value: string): string | null {
   const name = fact(value)
-  if (!name) return unreported
+  if (!name) return null
   return osFamilies.find(([, pattern]) => pattern.test(name))?.[0] ??
     (osName(name).replace(/\s+v?\d+(?:[.\s]|$).*$/i, "").trim() || name)
 }
@@ -177,10 +176,10 @@ export function operatingSystem(value: string): string {
 const specificationLabels = {
   arch: ({ arch }: Node) => categorizedFact(arch, architectures),
   virt: ({ virt }: Node) => categorizedFact(virt, virtualization),
-  os: ({ os }: Node) => operatingSystem(os),
+  os: ({ os }: Node) => operatingSystem(os) ?? unidentified,
   cpu: ({ cpu_name }: Node) => {
     const name = fact(cpu_name)
-    return name ? cpuBrands.find(([, pattern]) => pattern.test(name))?.[0] ?? unidentified : unreported
+    return cpuBrands.find(([, pattern]) => pattern.test(name))?.[0] ?? unidentified
   },
 }
 
@@ -201,8 +200,7 @@ function countFacts(nodes: Node[], labelOf: (node: Node) => string): Count[] {
     entry.count++
     counts.set(key, entry)
   }
-  const uncertain = (label: string) => label === unreported || label === unidentified
-  return [...counts.values()].sort((a, b) => Number(uncertain(a.label)) - Number(uncertain(b.label)) ||
+  return [...counts.values()].sort((a, b) => Number(a.label === unidentified) - Number(b.label === unidentified) ||
     b.count - a.count || a.label.localeCompare(b.label, "zh-CN"))
 }
 

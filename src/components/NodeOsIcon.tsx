@@ -16,7 +16,7 @@ const windows = "M2 2h9v9H2zM13 2h9v9h-9zM2 13h9v9H2zM13 13h9v9h-9z"
 
 export function NodeOsIcon({ os, kernel, className = "" }: { os: string; kernel: string; className?: string }) {
   const family = operatingSystem(os)
-  if (family === "未上报") return null
+  if (!family) return null
   const key = icons.get(family)
   const isWindows = family === "Windows" || family === "Windows Server"
   const path = isWindows ? windows : key ? osIconPaths[key]

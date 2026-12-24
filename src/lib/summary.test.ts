@@ -150,10 +150,12 @@ eq(statistics.resources, {
   disk: { capacity: 200 * GB, sampledCapacity: 80 * GB, used: 0, reporting: 1 },
 }, "离线容量保留，CPU 按核心数加权，容量按实时有效值统计，零用量有效")
 const counts = (entries: { label: string; count: number }[]) => Object.fromEntries(entries.map(({ label, count }) => [label, count]))
-eq(counts(statistics.specifications.arch), { ARM64: 2, x86_64: 2, 未上报: 1 }, "架构别名合并")
-eq(counts(statistics.specifications.virt), { "Bare Metal": 2, KVM: 2, 未上报: 1 }, "虚拟化别名合并")
-eq(counts(statistics.specifications.os), { Debian: 2, "Rocky Linux": 1, 未上报: 2 }, "系统按发行版归并")
-eq(statistics.specifications.cpu.map(({ label }) => label).sort(), ["AMD", "Ampere", "Intel", "Unknown", "未上报"].sort(), "只根据型号识别品牌，通用型号与缺失分别统计")
+eq(counts(statistics.specifications.arch), { ARM64: 2, x86_64: 2, Unknown: 1 }, "架构别名合并")
+eq(counts(statistics.specifications.virt), { "Bare Metal": 2, KVM: 2, Unknown: 1 }, "虚拟化别名合并")
+eq(counts(statistics.specifications.os), { Debian: 2, "Rocky Linux": 1, Unknown: 2 }, "系统按发行版归并")
+eq(counts(statistics.specifications.cpu), { AMD: 1, Ampere: 1, Intel: 1, Unknown: 2 }, "通用型号和缺少型号合并为 Unknown 并置底")
+eq(filterBySpecification(specificationNodes, { field: "cpu", label: "Unknown" }).map(({ id }) => id),
+  [4, 5], "CPU 的 Unknown 同时命中未识别品牌和未上报型号")
 for (const [field, entries] of Object.entries(statistics.specifications)) {
   for (const { label, count } of entries) {
     eq(filterBySpecification(specificationNodes, { field: field as SpecificationFilter["field"], label: label.toLowerCase() }).length,

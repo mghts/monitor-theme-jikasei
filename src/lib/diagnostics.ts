@@ -22,6 +22,8 @@ export type Overview = {
   nodes: Record<number, Snapshot>
 }
 export type Report = Snapshot & {
+  show_time?: boolean
+  show_dns?: boolean
   enabled: Record<Kind | "history", boolean>
   changes?: { ts: number; kind: Kind; family: number; key: string; before: Evidence; after: Evidence }[]
 }
@@ -81,7 +83,7 @@ export function describe(result: Evidence, quality = false, region = true) {
   return parts.join(" · ")
 }
 
-export function reading(s: Sample, region = true): {
+export function reading(s: Sample, region = true, showDns = true): {
   tone: "unknown" | "pending" | "ok" | "bad" | "info"; text: string; hint: string
 } {
   const status = s.result?.status ?? "unknown"
@@ -94,7 +96,7 @@ export function reading(s: Sample, region = true): {
   const tone = ["available", "connected", "clear"].includes(status) ? "ok"
     : ["restricted", "unreachable", "listed"].includes(status) ? "bad"
     : ["partial", "timeout"].includes(status) ? "pending" : "info"
-  const hint = s.dns === "consistent" ? "解析一致" : s.dns === "local_override" ? "疑似本地分流" : ""
+  const hint = !showDns ? "" : s.dns === "consistent" ? "解析一致" : s.dns === "local_override" ? "疑似本地分流" : ""
   return { tone, text, hint }
 }
 

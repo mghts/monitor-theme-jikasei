@@ -36,8 +36,10 @@ function RunButton({ id, online }: { id: number; online: boolean }) {
   )
 }
 
-function Result({ name, sample, quality }: { name: string; sample: Sample; quality: boolean }) {
-  const { text, hint } = reading(sample, !quality)
+function Result({ name, sample, quality, showTime, showDns }: {
+  name: string; sample: Sample; quality: boolean; showTime: boolean; showDns: boolean
+}) {
+  const { text, hint } = reading(sample, !quality, showDns)
   const fields = quality && sample.result ? attributes(sample.result) : []
   return (
     <article className="min-w-0 rounded-lg border bg-card p-3 wrap-anywhere">
@@ -57,7 +59,7 @@ function Result({ name, sample, quality }: { name: string; sample: Sample; quali
           ))}
         </dl>
       )}
-      {sample.at > 0 && <p className="mt-2 text-[11px] text-muted-foreground">{dateTime(sample.at)}</p>}
+      {showTime && sample.at > 0 && <p className="mt-2 text-[11px] text-muted-foreground">{dateTime(sample.at)}</p>}
     </article>
   )
 }
@@ -68,6 +70,8 @@ export function DiagnosticsPanel({ report, kind, id, online, authed }: {
   const [preferred, setPreferred] = useState(4)
   const quality = kind === "quality"
   const names = quality ? sources : services
+  const showTime = report.show_time !== false
+  const showDns = report.show_dns !== false
   const updated = quality ? report.quality_at : report.media_at
   const changes = report.enabled.history === true && Array.isArray(report.changes)
     ? report.changes.filter(c => c?.kind === kind && Object.hasOwn(names, c.key)) : []
@@ -90,7 +94,7 @@ export function DiagnosticsPanel({ report, kind, id, online, authed }: {
             ))}
           </div>
         )}
-        <span className="text-muted-foreground">最近检测 · {dateTime(updated)}</span>
+        {showTime && <span className="text-muted-foreground">最近检测 · {dateTime(updated)}</span>}
         {authed && <RunButton key={id + "-" + updated} id={id} online={online} />}
       </div>
       {quality && authed && typeof row?.ip === "string" && row.ip && (
@@ -99,11 +103,13 @@ export function DiagnosticsPanel({ report, kind, id, online, authed }: {
       {entries.length ? (
         <>
           <div className={quality ? "grid items-start gap-3 sm:grid-cols-2 lg:grid-cols-3" : "grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"}>
-            {entries.map(([key, name]) => <Result key={key} name={name} sample={readings[key]} quality={quality} />)}
+            {entries.map(([key, name]) => (
+              <Result key={key} name={name} sample={readings[key]} quality={quality} showTime={showTime} showDns={showDns} />
+            ))}
           </div>
           <p className="leading-5 text-muted-foreground">
             {quality ? "各数据源独立提供结果。黑名单仅查询 SpamCop，TCP 25 仅检测出站连接。" :
-              "网页可达、片目可见或地区观测均无法保证实际播放。DNS 提示仅供参考。"}
+              "网页可达、片目可见或地区观测均无法保证实际播放。" + (showDns ? "DNS 提示仅供参考。" : "")}
           </p>
         </>
       ) : <p role="status" className="rounded-lg border border-dashed py-8 text-center text-muted-foreground">暂无检测结果</p>}

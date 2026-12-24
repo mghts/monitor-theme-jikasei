@@ -117,7 +117,7 @@ type Resource = { capacity: number; sampledCapacity: number; used: number; repor
 type Count = { label: string; count: number }
 
 const unreported = "未上报"
-const unidentified = "未识别"
+const unidentified = "Unknown"
 const missingFact = /^(?:unknown|n\/?a|-)?$/i
 const architectures = new Map([
   ["x86_64", "x86_64"], ["amd64", "x86_64"], ["x64", "x86_64"],

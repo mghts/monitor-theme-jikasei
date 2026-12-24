@@ -176,7 +176,7 @@ const OVERVIEW = {
     ['NL', 'Amsterdam · 阿姆斯特丹', '欧洲', 'x86_64', 'kvm', 'Debian 12', 'AMD EPYC 7313', 4],
     ['GB', 'London · 伦敦', '欧洲', 'x86_64', 'vmware', 'Ubuntu 24.04 LTS', 'Intel Xeon Gold', 8],
     ['US', 'Los Angeles · 洛杉矶', '美洲', 'x86_64', 'kvm', 'Ubuntu 24.04 LTS', 'AMD EPYC 9454', 8],
-    ['CA', 'Toronto · 多伦多', '美洲', 'i686', 'lxc', 'Debian 12', 'Intel Atom', 2],
+    ['CA', 'Toronto · 多伦多', '美洲', 'i686', 'lxc', 'Debian 12', 'QEMU Virtual CPU', 2],
     ['BR', 'São Paulo · 圣保罗', '美洲', 'aarch64', 'kvm', 'AlmaLinux 9.5', 'Ampere Altra', 4],
     ['', '备用节点', '', '', 'unknown', '', '', 4],
   ].map(([country, name, group, arch, virt, os, cpu_name, cpu_cores], i) => {
@@ -1032,7 +1032,8 @@ let classicNet = null
   const sameNodes = (view, indexes) => JSON.stringify(view.nodeNames) === JSON.stringify(indexes.map((i) => OVERVIEW.nodes[i].name))
   for (const [column, label, indexes] of [
     ['虚拟化', 'KVM', [0, 1, 2, 4, 6, 8, 10]], ['架构', 'ARM64', [1, 4, 10]],
-    ['操作系统', 'Debian', [0, 2, 6, 9]], ['CPU', 'AMD', [0, 5, 6, 8]],
+    ['操作系统', 'Debian', [0, 2, 6, 9]], ['CPU', 'Unknown', [9]], ['CPU', '未上报', [11]],
+    ['CPU', 'AMD', [0, 5, 6, 8]],
   ]) {
     const button = specButton(column, label)
     const selected = await press(button)

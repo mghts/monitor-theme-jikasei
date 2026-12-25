@@ -38,7 +38,7 @@ export function MediaSummary({ id, span }: { id: number; span?: number }) {
   const lines = rows.map(({ mode, items }) => {
     let detail = ""
     const badges = items.map(({ key, family, sample }) => {
-      const { text, hint } = reading(sample, region)
+      const { text, hint } = reading(sample, region, true, key)
       const time = sample.at ? dateTime(sample.at) : ""
       const label = [services[key], "IPv" + family, text, hint, time].filter(Boolean).join(" · ")
       const tag = family + key

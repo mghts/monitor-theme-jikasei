@@ -3,7 +3,7 @@ import { RefreshCw } from "lucide-react"
 
 import { StatusIcon } from "@/components/MediaSummary"
 import { api, ApiError } from "@/lib/api"
-import { attributes, dateTime, describe, reading, services, sources, type Kind, type Report, type Sample } from "@/lib/diagnostics"
+import { attributes, dateTime, describe, qualityChanges, qualityRows, reading, services, sources, type Kind, type Report, type Sample } from "@/lib/diagnostics"
 
 function RunButton({ id, online }: { id: number; online: boolean }) {
   const [busy, setBusy] = useState(false)
@@ -36,11 +36,13 @@ function RunButton({ id, online }: { id: number; online: boolean }) {
   )
 }
 
-function Result({ name, sample, quality, showTime, showDns }: {
-  name: string; sample: Sample; quality: boolean; showTime: boolean; showDns: boolean
+function Result({ name, site, sample, quality, showTime, showDns }: {
+  name: string; site: string; sample: Sample; quality: boolean; showTime: boolean; showDns: boolean
 }) {
-  const { text, hint } = reading(sample, !quality, showDns)
-  const fields = quality && sample.result ? attributes(sample.result) : []
+  const { text, hint } = reading(sample, !quality, showDns, site)
+  const latest = sample.attempt?.result ?? (sample.error ? null : sample.result)
+  const fields = quality && latest ? [...qualityRows(latest), ...attributes(latest)] : []
+  const timestamp = sample.attempt?.at ?? sample.at
   return (
     <article className="min-w-0 rounded-lg border bg-card p-3 wrap-anywhere">
       <div className="flex items-center justify-between gap-2">
@@ -54,12 +56,13 @@ function Result({ name, sample, quality, showTime, showDns }: {
           {fields.map(([key, value]) => (
             <div key={key} className="flex justify-between gap-4">
               <dt className="shrink-0 text-muted-foreground">{key}</dt>
-              <dd className="text-right">{value}</dd>
+              <dd className={value === "已命中" || value === "未连通" ? "text-right text-rose-600 dark:text-rose-400"
+                : value === "已连通" ? "text-right text-emerald-700 dark:text-emerald-400" : "text-right"}>{value}</dd>
             </div>
           ))}
         </dl>
       )}
-      {showTime && sample.at > 0 && <p className="mt-2 text-[11px] text-muted-foreground">{dateTime(sample.at)}</p>}
+      {showTime && timestamp > 0 && <p className="mt-2 text-[11px] text-muted-foreground">{sample.error && !sample.attempt && "上次有效 · "}{dateTime(timestamp)}</p>}
     </article>
   )
 }
@@ -102,13 +105,13 @@ export function DiagnosticsPanel({ report, kind, id, online, authed }: {
       )}
       {entries.length ? (
         <>
-          <div className={quality ? "grid items-start gap-3 sm:grid-cols-2 lg:grid-cols-3" : "grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"}>
+          <div className={quality ? "grid items-start gap-3 sm:grid-cols-2" : "grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"}>
             {entries.map(([key, name]) => (
-              <Result key={key} name={name} sample={readings[key]} quality={quality} showTime={showTime} showDns={showDns} />
+              <Result key={key} site={key} name={name} sample={readings[key]} quality={quality} showTime={showTime} showDns={showDns} />
             ))}
           </div>
           <p className="leading-5 text-muted-foreground">
-            {quality ? "各数据源独立提供结果。黑名单仅查询 SpamCop，TCP 25 仅检测出站连接。" :
+            {quality ? "黑名单仅检测 IPv4。TCP 25 仅测试出站连接，无法保证邮件投递。" :
               "网页可达、片目可见或地区观测均无法保证实际播放。" + (showDns ? "DNS 提示仅供参考。" : "")}
           </p>
         </>
@@ -121,7 +124,8 @@ export function DiagnosticsPanel({ report, kind, id, online, authed }: {
             <div key={index} className="flex flex-wrap items-baseline gap-x-4 gap-y-1 border-t px-4 py-3 leading-5 wrap-anywhere">
               <span className="text-muted-foreground">{dateTime(c.ts)}</span>
               <span className="font-medium">{names[c.key]}</span>
-              <span>{describe(c.before, quality)} → {describe(c.after, quality)}</span>
+              <span>{describe(c.before, quality, true, c.key)} → {describe(c.after, quality, true, c.key)}</span>
+              {quality && qualityChanges(c.before, c.after).map(line => <span key={line} className="basis-full">{line}</span>)}
             </div>
           ))}
         </details>

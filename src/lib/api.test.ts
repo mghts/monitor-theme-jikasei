@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import assert from "node:assert/strict"
 import { groupView, groupsOf, safeNodes, sample, speedHistory, type Node } from "./api.ts"
-import { attributes, describe, homeRows, reading, services, type Overview, type Sample } from "./diagnostics.ts"
+import { attributes, describe, homeRows, qualityChanges, qualityRows, reading, services, type Overview, type Sample } from "./diagnostics.ts"
 import { sortNodes } from "./node-sort.ts"
 import { pinnedFirst } from "./node-marks.ts"
 import { nodeIpv4A } from "./node-address.ts"
@@ -141,3 +141,16 @@ assert.match(reading(error, true, false).hint, /上次有效结果/)
 assert.equal(describe({ status: "partial", areas: { CN: true, HKMOTW: false, TW: false } }), "部分可见 · 大陆 ✓ · 港澳台 × · 台湾 ×")
 assert.deepEqual(attributes({ status: "observed", vpn: false, score: 0, ip: "192.0.2.1" }), [["滥用置信分", "0"], ["VPN", "否"]])
 console.log("diagnostic selection, fallback, visibility and previous results")
+
+assert.equal(describe({ status: "restricted" }, false, true, "prime"), "地区受限")
+assert.deepEqual(qualityChanges(
+  { status: "connected", providers: { gmail: "timeout", qq: "connected" } },
+  { status: "connected", providers: { gmail: "connected", qq: "timeout" } },
+), ["Gmail 连接超时 → 已连通", "QQ 已连通 → 连接超时"])
+const incomplete = { status: "unknown", sources: { "bl.spamcop.net": false, "all.s5h.net": null } }
+assert.deepEqual(qualityRows(incomplete), [["SpamCop", "未命中"], ["S5H", "查询失败"]])
+assert.equal(reading({ ...error, attempt: { at: 1, result: incomplete }, error: "dns_error" }).text, "无法判断 · 已查 1/2 · DNS 查询失败")
+assert.equal(reading({ ...error, error: "tls" }).text, "检测异常 · TLS 校验或握手失败")
+assert.equal(reading({ ...error, error: "challenge" }).text, "无法判断 · 触发验证")
+assert.equal(describe({ status: "connected", providers: { gmail: "timeout", qq: "connected" } }), "已连通 · 1/2")
+assert.deepEqual(qualityRows({ status: "clear" }), [])

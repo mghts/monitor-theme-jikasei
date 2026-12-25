@@ -1,8 +1,8 @@
 {
   "name": "Monitor M",
   "short": "jikasei",
-  "description": "Monitor 第三方主题，提供节点地图、五种列表布局、资源与延迟图表、流媒体解锁与 IP 质量、月度预算和到期提醒。",
-  "version": "1.78.0",
+  "description": "Monitor 第三方主题，提供节点地图、五种列表布局、资源与延迟图表、月度预算和到期提醒。",
+  "version": "1.75.2",
   "author": "mghts · 原作 akanotanin",
   "url": "https://github.com/mghts/monitor-theme-jikasei",
   "settings_palette": "neutral",

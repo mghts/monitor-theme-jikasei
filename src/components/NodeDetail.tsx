@@ -3,10 +3,6 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { Dialog } from "radix-ui"
 import { ArrowDownToLine, Grid2X2, Info, History } from "lucide-react"
 
-import { DiagnosticsPanel } from "@/components/DiagnosticsPanel"
-import { useDiagnostics } from "@/lib/use-diagnostics"
-import { isPrivateNode } from "@/lib/node-privacy"
-import type { Kind, Report } from "@/lib/diagnostics"
 import { HistoryExport } from "@/components/HistoryExport"
 import { IncidentTimeline } from "@/components/IncidentTimeline"
 import { DetailTimeline } from "@/components/DetailTimeline"
@@ -112,10 +108,9 @@ function Fact({ label, value }: { label: string; value?: string | number | null 
   )
 }
 
-export function NodeDetail({ node, ipv4A, authed = false, embedded = false, onOpenDetail, historyDays, remarkPlacement }: {
+export function NodeDetail({ node, ipv4A, embedded = false, onOpenDetail, historyDays, remarkPlacement }: {
   node: Node
   ipv4A?: string
-  authed?: boolean
   /** 紧凑形态点开一行时的就地渲染：省掉身份行与规格，直接落在延迟上，高度写死。 */
   embedded?: boolean
   /** 就地展开时通往整页详情的口子。不传就不画那个链接。 */
@@ -152,9 +147,6 @@ export function NodeDetail({ node, ipv4A, authed = false, embedded = false, onOp
   }, [peekOpen])
   // 就地展开只讲延迟（那一格点开就是为了看延迟），所以页签默认落在延迟而不是资源。
   const [tab, setTab] = useState<(typeof TABS)[number]["key"]>(embedded ? "latency" : "resources")
-  const report = useDiagnostics<Report>(embedded || isPrivateNode(node) ? null : "/nodes/" + node.id + "/diagnostics", authed)
-  const [diagnosticTab, setDiagnosticTab] = useState<Kind | null>(null)
-  const activeKind = diagnosticTab && report?.enabled?.[diagnosticTab] === true ? diagnosticTab : null
   // Each tab keeps its own range: a 7-day trend and a 1-hour trace answer
   // different questions.
   const [ranges, setRanges] = useState({ resources: 6, latency: 6 })
@@ -214,7 +206,6 @@ export function NodeDetail({ node, ipv4A, authed = false, embedded = false, onOp
   }
 
   useEffect(() => {
-    if (activeKind) return
     let active = true
     let busy = false
     let hadData = false
@@ -281,7 +272,7 @@ export function NodeDetail({ node, ipv4A, authed = false, embedded = false, onOp
       document.removeEventListener("visibilitychange", onVisible)
       reload.current = () => {}
     }
-  }, [node.id, hours, tab, activeKind])
+  }, [node.id, hours, tab])
 
   const m = node.metrics
   // One series per probe that reported, labelled from the names the samples
@@ -460,29 +451,25 @@ export function NodeDetail({ node, ipv4A, authed = false, embedded = false, onOp
       <Dialog.Root>
       <div className={embedded ? "space-y-2" : "space-y-2 border-t pt-4"}>
         {!embedded && (
-        <div className="flex flex-wrap gap-1">
+        <div className="flex gap-1">
           {TABS.map((t) => (
-            <Tab key={t.key} active={!activeKind && tab === t.key} onClick={() => { setDiagnosticTab(null); changeWindow(t.key, ranges[t.key]) }}>
+            <Tab key={t.key} active={tab === t.key} onClick={() => changeWindow(t.key, ranges[t.key])}>
               {t.label}
             </Tab>
           ))}
-          {report?.enabled?.media === true &&
-            <Tab active={activeKind === "media"} onClick={() => setDiagnosticTab("media")}>流媒体解锁</Tab>}
-          {report?.enabled?.quality === true &&
-            <Tab active={activeKind === "quality"} onClick={() => setDiagnosticTab("quality")}>IP 质量</Tab>}
-          {!activeKind && tab === "resources" && !!data?.metrics.length && (
+          {tab === "resources" && !!data?.metrics.length && (
             <Dialog.Trigger data-incident-trigger=""
               className="tap tap-y-6 ml-auto flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground">
               <History className="size-3.5" />异常时间线
             </Dialog.Trigger>
           )}
-          {!activeKind && tab === "latency" && (
+          {tab === "latency" && (
             <button type="button" aria-pressed={heatmap} onClick={() => setHeatmap(!heatmap)}
               className="tap tap-y-6 ml-auto flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs text-muted-foreground hover:bg-muted aria-pressed:bg-muted aria-pressed:text-foreground">
               <Grid2X2 className="size-3.5" />热力图
             </button>
           )}
-          {!activeKind && !!(tab === "latency" ? data?.ping.length : data?.metrics.length) && (
+          {!!(tab === "latency" ? data?.ping.length : data?.metrics.length) && (
             <button type="button" data-export-trigger="" aria-label="导出历史数据" title="导出历史数据"
               aria-haspopup="dialog" aria-expanded={exportOpen} onClick={e => openExport(e.currentTarget)}
               className="tap tap-y-6 flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground">
@@ -491,7 +478,6 @@ export function NodeDetail({ node, ipv4A, authed = false, embedded = false, onOp
           )}
         </div>
         )}
-        {!activeKind && (<>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <div className="flex gap-1">
             {RANGES_FOR[tab].map((r) => (
@@ -614,12 +600,8 @@ export function NodeDetail({ node, ipv4A, authed = false, embedded = false, onOp
             刷新失败，显示上次结果。<button className="ml-1 underline" title={failed} onClick={() => reload.current()}>重试</button>
           </p>
         )}
-        </>)}
       </div>
 
-      {activeKind && report ? (
-        <DiagnosticsPanel report={report} kind={activeKind} id={node.id} online={node.online} authed={authed} />
-      ) : (
       <DetailTimeline key={node.id + ":" + hours} id={node.id} hours={hours} latency={tab === "latency"}
         embedded={embedded} onExport={openExport} data={data} hidden={hiddenProbes} updatedAt={updatedAt} rows={tab === "latency" ? pingRows : metricRows}>
       {!data ? (
@@ -897,7 +879,6 @@ export function NodeDetail({ node, ipv4A, authed = false, embedded = false, onOp
         </Dialog.Root>
       )}
       </DetailTimeline>
-      )}
       </Dialog.Root>
     </div>
   )

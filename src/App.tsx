@@ -2,7 +2,6 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExt
 import { Eye, EyeOff, Globe as GlobeIcon, Moon, Star, Sun, Wrench } from "lucide-react"
 
 import { CardStyleMenu } from "@/components/CardStyleMenu"
-import { MediaProvider } from "@/components/MediaSummary"
 import { NodeCard } from "@/components/NodeCard"
 import { CompareButton, NodeCompare } from "@/components/NodeCompare"
 import { ListTransition, useListReturn, useNodeRoute, type ListPlace } from "@/components/NodeTransitions"
@@ -584,7 +583,7 @@ export default function App() {
             <Suspense fallback={<DetailSkeleton hasRemarks={hasDetailRemarks(selected, config.remarkPlacement)} />}>
               {/* 整页详情与紧凑展开里是同一个组件：保留天数也要一起给它，
                   否则「展开里有 30 天、点进去只有 7 天」会显得不一致。 */}
-              <DetailLoader key={selected.id + "-" + me.authed} authed={me.authed} node={selected} ipv4A={nodeIpv4A(selected, me.authed)} historyDays={me.history_days}
+              <DetailLoader node={selected} ipv4A={nodeIpv4A(selected, me.authed)} historyDays={me.history_days}
                 remarkPlacement={config.remarkPlacement} onLoadFailureBack={() => go(null)} />
             </Suspense>
           ) : (
@@ -641,16 +640,14 @@ export default function App() {
                 controls={[group, mapFilter, query, activeSpecification, overviewFilter, favoritesOnly, issueFilter,
                   nodeSort, marks.pin, favoritesOnly && marks.favorite]}>
                 <IssueReasons.Provider value={issueFilter ? issues.reasons : null}>
-                  <MediaProvider privacy={privacy} authed={me.authed}>
-                    <NodeList privacy={privacy} view={listView} authed={me.authed} group={group} onGroup={setGroup} sort={nodeSort} onSort={chooseNodeSort} onReverseSort={reverseNodeSort}
-                      returnPlace={returnPlace} onOpen={(id) => go(id, true)} onWarm={warmDetail}
-                      marks={marks} favoritesOnly={favoritesOnly} favoriteCount={favoriteCount} onFavoritesOnly={setFavoritesOnly}
-                      issues={{ filter: issueFilter, counts: issues.counts, onPick: setIssueFilter }}
-                      latencyLines={config.pingLines}
-                      cardStyle={cardStyle}
-                      historyDays={me.history_days}
-                      remarkPlacement={config.remarkPlacement} />
-                  </MediaProvider>
+                  <NodeList privacy={privacy} view={listView} authed={me.authed} group={group} onGroup={setGroup} sort={nodeSort} onSort={chooseNodeSort} onReverseSort={reverseNodeSort}
+                    returnPlace={returnPlace} onOpen={(id) => go(id, true)} onWarm={warmDetail}
+                    marks={marks} favoritesOnly={favoritesOnly} favoriteCount={favoriteCount} onFavoritesOnly={setFavoritesOnly}
+                    issues={{ filter: issueFilter, counts: issues.counts, onPick: setIssueFilter }}
+                    latencyLines={config.pingLines}
+                    cardStyle={cardStyle}
+                    historyDays={me.history_days}
+                    remarkPlacement={config.remarkPlacement} />
                 </IssueReasons.Provider>
               </ListTransition>
             </NodeCompare>

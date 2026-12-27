@@ -471,6 +471,12 @@
   /* Reserve the scrollbar's width on every page: without it, leaving a route
      whose content exceeds the fold widens the page. */
   html { scrollbar-gutter: stable; }
+  /* 分组栏继承页面的滚动条配色，宽度需单独指定。 */
+  html.dark {
+    color-scheme: dark;
+    scrollbar-color: color-mix(in srgb, var(--muted-foreground) 65%, transparent) transparent;
+  }
+  html.dark, .dark .group-tabs { scrollbar-width: thin; }
   body { @apply bg-background text-foreground; }
 }
 

@@ -773,7 +773,7 @@ function NodeList({ privacy, view, returnPlace, issues, authed, group, onGroup, 
       {(total > 0 || favoritesOnly || issues.filter) && (
         <div data-node-toolbar className="-mt-2 mb-3 flex items-start justify-end gap-3">
           {showTabs && groups.length > 0 && (
-            <div role="group" aria-label="分组" className="-ml-1 mr-auto flex min-w-0 gap-1 overflow-x-auto p-1">
+            <div role="group" aria-label="分组" className="group-tabs -ml-1 mr-auto flex min-w-0 gap-1 overflow-x-auto p-1">
               {tabs.map(([value, label, count]) => (
                 <Button
                   // 分组名是自由文本，给键加前缀以避开「全部」的键。
